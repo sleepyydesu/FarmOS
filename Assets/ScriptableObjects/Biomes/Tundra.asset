@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 03b1e4e3a2b6dd0428bcc9b7cbdf024e, type: 3}
+  m_Name: Tundra
+  m_EditorClassIdentifier: Assembly-CSharp::BiomeDefinition
+  biomeName: Tundra
+  biomeType: 7
+  lowColor: {r: 0.53, g: 0.5, b: 0.47, a: 1}
+  midColor: {r: 0.5, g: 0.56, b: 0.63, a: 1}
+  highColor: {r: 0.85, g: 0.88, b: 0.91, a: 1}
+  heightScale: 0.8
+  treeDensity: 0.1
+  rockDensity: 0.5

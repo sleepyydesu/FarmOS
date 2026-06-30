@@ -1,0 +1,24 @@
+# Unity generated
+Library/
+Temp/
+obj/
+Logs/
+Build/
+
+#IDEs
+.vs/
+*.vsconfig
+
+# User-specific
+UserSettings/
+
+# Auto-generated Visual Studio files
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj

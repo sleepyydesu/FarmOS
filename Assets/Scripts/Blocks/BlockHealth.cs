@@ -1,0 +1,106 @@
+// Scripts/Blocks/BlockHealth.cs
+//
+// Server-authoritative durability — probability + time-decay model:
+//   • damage >= maxDurability  → instant break (one-shot rule).
+//   • damage < maxDurability   → accumulates stress; break chance = stress / maxDurability.
+//   • No hit for StressDecayTime seconds → stress resets (zero ongoing memory cost).
+//
+// All damage logic is guarded by IsServerInitialized so clients never break
+// blocks locally. The server despawns the NetworkObject, which replicates to
+// all clients automatically.
+using System.Collections;
+using FishNet.Object;
+using UnityEngine;
+
+[RequireComponent(typeof(BaseBlock))]
+public class BlockHealth : NetworkBehaviour
+{
+    private const float StressDecayTime = 4f;
+
+    public int  MaxDurability    { get; private set; }
+    public bool IsIndestructible => MaxDurability <= 0;
+
+    private float     accumulatedDamage;
+    private Coroutine decayRoutine;
+    private BaseBlock block;
+
+    private void Awake() => block = GetComponent<BaseBlock>();
+
+    // ── Setup ─────────────────────────────────────────────────────────────────
+    public void Initialise()
+    {
+        if (block?.definition == null) return;
+        MaxDurability     = block.definition.blockDurability;
+        accumulatedDamage = 0f;
+    }
+
+    // ── Public API ────────────────────────────────────────────────────────────
+    /// <summary>
+    /// Apply damage. Server only — clients call this via an RPC on the attacker.
+    /// </summary>
+    public void TakeDamage(float damage)
+    {
+        // Guard: only the server runs damage resolution
+        if (!IsServerInitialized) return;
+        if (IsIndestructible || damage <= 0f) return;
+
+        if (damage >= MaxDurability) { BreakBlock(); return; }
+
+        accumulatedDamage += damage;
+
+        float breakChance = Mathf.Clamp01(accumulatedDamage / MaxDurability);
+        if (Random.value < breakChance) { BreakBlock(); return; }
+
+        if (decayRoutine != null) StopCoroutine(decayRoutine);
+        decayRoutine = StartCoroutine(DecayAfterDelay());
+    }
+
+    // ── Internal ──────────────────────────────────────────────────────────────
+    private IEnumerator DecayAfterDelay()
+    {
+        yield return new WaitForSeconds(StressDecayTime);
+        accumulatedDamage = 0f;
+        decayRoutine = null;
+    }
+
+    private void BreakBlock()
+    {
+        if (decayRoutine != null) { StopCoroutine(decayRoutine); decayRoutine = null; }
+
+        DropItem();
+
+        // Despawn via server → replicates removal to all clients
+        if (BlockPlacer.Instance != null)
+            BlockPlacer.Instance.RemoveBlock(block);
+        else if (TryGetComponent<NetworkObject>(out var netObj))
+            ServerManager.Despawn(netObj);
+        else
+        {
+            block.OnRemoved();
+            Destroy(gameObject);
+        }
+    }
+
+    private void DropItem()
+    {
+        if (block?.definition == null) return;
+        // The block's definition IS the ItemDefinition — drop it directly
+        SpawnDrop(block.definition);
+    }
+
+    private void SpawnDrop(ItemDefinition item)
+    {
+        GameObject prop = item.heldPrefab != null ? item.heldPrefab : item.blockPrefab;
+        if (prop == null) return;
+
+        GameObject drop = Instantiate(prop, transform.position + Vector3.up * 0.4f, Random.rotation);
+        if (!drop.TryGetComponent<Rigidbody>(out var rb)) rb = drop.AddComponent<Rigidbody>();
+        rb.AddForce(Vector3.up * 2f + Random.insideUnitSphere, ForceMode.VelocityChange);
+
+        // Spawn so all clients see the dropped prop
+        if (drop.TryGetComponent<NetworkObject>(out var netObj))
+            ServerManager.Spawn(netObj);
+
+        Destroy(drop, 30f);
+    }
+}

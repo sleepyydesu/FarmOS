@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e215ca787ae0d4c4091f9c826be4fc56, type: 3}
+  m_Name: TreeResource
+  m_EditorClassIdentifier: Assembly-CSharp::ResourceDefinition
+  resourceName: Tree
+  gizmoColor: {r: 0.2, g: 0.8, b: 0.25, a: 1}
+  dropItem: {fileID: 11400000, guid: e50d4413c43e20c4493cb92fc613735a, type: 2}
+  dropMinCount: 2
+  dropMaxCount: 4
+  hitsToDestroy: 3

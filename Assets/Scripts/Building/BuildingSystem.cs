@@ -1,0 +1,319 @@
+﻿using UnityEngine;
+using System.Collections.Generic;
+
+public class BuildingSystem : MonoBehaviour
+{
+    public static BuildingSystem Instance { get; private set; }
+
+    [Header("References")]
+    public GhostPreview ghostPreview;
+    public BlockPlacer blockPlacer;
+
+    [Header("Placement")]
+    public LayerMask placementMask;
+    public float placeRange = 20f;
+    public int maxDragBlocks = 256;
+
+    [Header("TEST ONLY")]
+    public GameObject testBlockPrefab;
+
+    private GameObject selectedPrefab = null;
+    private GameObject fallbackSelectedPrefab = null;
+    public bool HasBlockSelected => selectedPrefab != null;
+
+    private int buildPlaneStep = 0;
+
+    private PlacementInfo currentInfo;
+    private bool hasTarget = false;
+    private RaycastHit lastHit;
+
+    private RaycastHit lockedHit;
+    private PlacementInfo dragInfo;
+    private bool isDragging = false;
+    private bool hasLockedHit = false;
+
+    private bool isDeleteDragging = false;
+    private Vector3 deleteStartPos;
+    private Vector3 deleteAxisA;
+    private Vector3 deleteAxisB;
+    private bool deleteUsesBlockGrid;
+
+    void Awake() => Instance = this;
+
+    void Start()
+    {
+        if (testBlockPrefab != null)
+            SelectBlock(testBlockPrefab);
+    }
+
+    void Update()
+    {
+        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen)
+        {
+            ghostPreview.ClearGhosts();
+            return;
+        }
+
+        SyncSelectedBlockFromInventory();
+        HandleRotationInput();
+        hasTarget = UpdateCurrentTarget();
+
+        if (HasBlockSelected) HandlePlacement();
+        HandleDeletion();
+    }
+
+    void HandleRotationInput()
+    {
+        if (InputManager.Instance.RotateForward)
+            buildPlaneStep = GridSnap.NormalizePlaneStep(buildPlaneStep + 1);
+
+        if (InputManager.Instance.RotateBack)
+            buildPlaneStep = GridSnap.NormalizePlaneStep(buildPlaneStep - 1);
+    }
+
+    private static Camera ActiveCamera
+    {
+        get
+        {
+            if (PlayerCamera.Instance != null)
+            {
+                var t = PlayerCamera.Instance.ActiveCameraTransform;
+                if (t != null) return t.GetComponent<Camera>();
+            }
+            return Camera.main;
+        }
+    }
+
+    bool UpdateCurrentTarget()
+    {
+        Camera cam = ActiveCamera;
+        if (cam == null) return false;
+
+        Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+
+        if (!Physics.Raycast(ray, out RaycastHit hit, placeRange, placementMask))
+        {
+            if (!isDragging && !isDeleteDragging) ghostPreview.ClearGhosts();
+            return false;
+        }
+
+        lastHit = hit;
+        currentInfo = GridSnap.GetPlacementInfo(hit, buildPlaneStep);
+        return true;
+    }
+
+    void HandlePlacement()
+    {
+        if (InputManager.Instance.PlacePressed && hasTarget)
+        {
+            lockedHit = lastHit;
+            hasLockedHit = true;
+            isDragging = true;
+        }
+
+        if (isDragging && hasLockedHit)
+        {
+            dragInfo = GridSnap.GetPlacementInfo(lockedHit, buildPlaneStep);
+
+            Vector3 cursor = GetCursorWorldPos();
+            Vector3[] positions = GridSnap.GetDragVolume(
+                dragInfo, cursor, placeRange * GridSnap.GridSize);
+
+            bool valid = ArePositionsValid(positions);
+            Vector3[] previewPositions = GetPreviewPositions(positions);
+            ghostPreview.UpdatePreview(
+                selectedPrefab, previewPositions, dragInfo.rotation, valid);
+
+            if (InputManager.Instance.PlaceReleased)
+            {
+                isDragging = false;
+                hasLockedHit = false;
+
+                if (valid)
+                {
+                    int hotbar = InventorySystem.Instance != null
+                        ? InventorySystem.Instance.SelectedHotbarIndex : 0;
+                    blockPlacer.RpcRequestPlace(positions, dragInfo.rotation, hotbar);
+                }
+
+                ghostPreview.ClearGhosts();
+            }
+        }
+        else if (hasTarget)
+        {
+            bool valid = !blockPlacer.IsOccupiedAt(currentInfo.position);
+            ghostPreview.UpdateSinglePreview(
+                selectedPrefab, currentInfo.position,
+                currentInfo.rotation, valid);
+        }
+        else
+        {
+            ghostPreview.ClearGhosts();
+        }
+    }
+
+    Vector3 GetCursorWorldPos()
+    {
+        Camera c = ActiveCamera ?? Camera.main;
+        Ray ray = new Ray(c.transform.position, c.transform.forward);
+        Plane plane = GridSnap.GetPlacementPlane(dragInfo);
+
+        if (plane.Raycast(ray, out float dist))
+        {
+            Vector3 point = ray.GetPoint(dist);
+            return dragInfo.onBlock ? point : GridSnap.Snap(point);
+        }
+
+        return dragInfo.position;
+    }
+
+    void HandleDeletion()
+    {
+        RaycastHit? blockHit = GetBlockHit();
+        BaseBlock hitBlock = blockHit.HasValue
+            ? GridSnap.FindBlock(blockHit.Value.collider.transform)
+            : null;
+
+        if (InputManager.Instance.RemovePressed && hitBlock != null)
+        {
+            isDeleteDragging = true;
+            deleteStartPos = hitBlock.transform.position;
+            CacheDeleteAxes(blockHit.Value);
+        }
+
+        if (!isDeleteDragging) return;
+
+        if (blockHit.HasValue)
+            CacheDeleteAxes(blockHit.Value);
+
+        Vector3 endPos = hitBlock != null
+            ? hitBlock.transform.position
+            : deleteStartPos;
+
+        List<BaseBlock> targets = CollectDeleteTargets(
+            deleteStartPos, endPos, deleteAxisA, deleteAxisB);
+
+        ghostPreview.UpdateDeletePreview(targets);
+
+        if (InputManager.Instance.RemoveReleased)
+        {
+            isDeleteDragging = false;
+            ghostPreview.ClearGhosts();
+
+            foreach (var b in targets)
+                blockPlacer.RpcRequestRemove(b.transform.position);
+        }
+    }
+
+    void CacheDeleteAxes(RaycastHit hit)
+    {
+        deleteUsesBlockGrid = GridSnap.FindBlock(hit.collider.transform) != null;
+        GridSnap.GetHitFaceAxes(hit, buildPlaneStep,
+                                out deleteAxisA, out deleteAxisB);
+    }
+
+    List<BaseBlock> CollectDeleteTargets(Vector3 startPos, Vector3 endPos,
+                                          Vector3 axisA, Vector3 axisB)
+    {
+        Vector3 diff = endPos - startPos;
+        float extent = placeRange * GridSnap.GridSize;
+
+        int stepsA = Mathf.RoundToInt(
+            Mathf.Clamp(Vector3.Dot(diff, axisA), -extent, extent)
+            / GridSnap.GridSize);
+        int stepsB = Mathf.RoundToInt(
+            Mathf.Clamp(Vector3.Dot(diff, axisB), -extent, extent)
+            / GridSnap.GridSize);
+
+        int minA = Mathf.Min(0, stepsA), maxA = Mathf.Max(0, stepsA);
+        int minB = Mathf.Min(0, stepsB), maxB = Mathf.Max(0, stepsB);
+
+        var found = new List<BaseBlock>();
+
+        for (int i = minA; i <= maxA; i++)
+            for (int j = minB; j <= maxB; j++)
+            {
+                Vector3 pos = startPos
+                            + axisA * (i * GridSnap.GridSize)
+                            + axisB * (j * GridSnap.GridSize);
+
+                if (!deleteUsesBlockGrid)
+                    pos = GridSnap.Snap(pos);
+
+                BaseBlock b = blockPlacer.GetBlockAt(pos);
+                if (b != null && !found.Contains(b))
+                    found.Add(b);
+            }
+
+        return found;
+    }
+
+    RaycastHit? GetBlockHit()
+    {
+        Camera c = ActiveCamera ?? Camera.main;
+        if (c == null) return null;
+        Ray ray = new Ray(c.transform.position, c.transform.forward);
+
+        return Physics.Raycast(ray, out RaycastHit hit,
+                   placeRange, LayerMask.GetMask("Block"))
+            ? hit : (RaycastHit?)null;
+    }
+
+    bool ArePositionsValid(Vector3[] positions)
+    {
+        if (positions == null || positions.Length == 0)
+            return false;
+
+        if (maxDragBlocks > 0 && positions.Length > maxDragBlocks)
+            return false;
+
+        foreach (var pos in positions)
+            if (blockPlacer.IsOccupiedAt(pos))
+                return false;
+
+        return true;
+    }
+
+    Vector3[] GetPreviewPositions(Vector3[] positions)
+    {
+        if (positions == null || maxDragBlocks <= 0 || positions.Length <= maxDragBlocks)
+            return positions;
+
+        Vector3[] limited = new Vector3[maxDragBlocks];
+        System.Array.Copy(positions, limited, maxDragBlocks);
+        return limited;
+    }
+
+    public void SelectBlock(GameObject prefab)
+    {
+        fallbackSelectedPrefab = prefab;
+        selectedPrefab = prefab;
+        buildPlaneStep = 0;
+        ghostPreview.ClearGhosts();
+    }
+
+    public void DeselectBlock()
+    {
+        fallbackSelectedPrefab = null;
+        selectedPrefab = null;
+        ghostPreview.ClearGhosts();
+    }
+
+    private void SyncSelectedBlockFromInventory()
+    {
+        if (InventorySystem.Instance == null)
+        {
+            selectedPrefab = fallbackSelectedPrefab;
+            return;
+        }
+
+        GameObject inventoryBlockPrefab = InventorySystem.Instance.SelectedBlockPrefab;
+        if (selectedPrefab == inventoryBlockPrefab) return;
+
+        selectedPrefab = inventoryBlockPrefab;
+        buildPlaneStep = 0;
+
+        if (selectedPrefab == null)
+            ghostPreview.ClearGhosts();
+    }
+}

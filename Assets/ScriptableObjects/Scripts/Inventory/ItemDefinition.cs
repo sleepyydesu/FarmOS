@@ -1,0 +1,49 @@
+// Scripts/Inventory/ItemDefinition.cs
+//
+// One asset covers everything: tools, blocks, consumables, resources.
+// For Block items, fill in the Block Properties section.
+// BlockDefinition is no longer needed — delete any existing ones.
+using UnityEngine;
+
+public enum ItemCategory { Tool, Block, Interactive, Part, Consumable, Resource }
+
+[CreateAssetMenu(fileName = "NewItem", menuName = "Game/Item")]
+public class ItemDefinition : ScriptableObject
+{
+    [Header("Identity")]
+    public string itemName;
+    [TextArea(2, 5)] public string description;
+    public Sprite icon;
+    public ItemCategory category;
+
+    [Header("Stack & Weight")]
+    [Min(1)] public int maxStack = 100;
+    [Tooltip("Weight in kg. For blocks, use Block Weight below instead.")]
+    [Min(0f)] public float weight = 1f;
+
+    [Header("Held Model")]
+    [Tooltip("3D model shown in the player's hand. Leave null = nothing shown.")]
+    public GameObject heldPrefab;
+
+    [Header("Block Properties  (fill when category = Block)")]
+    [Tooltip("The 3D prefab placed in the world.")]
+    public GameObject blockPrefab;
+    [Tooltip("Mass in kg this block contributes to a vehicle.")]
+    [Min(0f)] public float blockWeight = 10f;
+    [Tooltip("0 = sinks  •  1 = perfectly buoyant  •  >1 = floats upward")]
+    [Min(0f)] public float buoyancy = 0f;
+    [Tooltip("Max HP when placed. 0 = indestructible.")]
+    [Min(0)] public int blockDurability = 100;
+
+    [Header("Tool / Weapon Properties")]
+    [Tooltip("Durability for tools/weapons. 0 = unbreakable.")]
+    [Min(0)] public int toolDurability = 0;
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+    public bool  IsBlock            => category == ItemCategory.Block && blockPrefab != null;
+    public bool  HasHeldModel       => heldPrefab != null;
+    public int   MaxStack           => Mathf.Max(1, maxStack);
+    public float EffectiveWeight    => IsBlock ? blockWeight : weight;
+    public int   EffectiveDurability => IsBlock ? blockDurability : toolDurability;
+    public float Buoyancy           => IsBlock ? buoyancy : 0f;
+}
