@@ -89,7 +89,9 @@ Shader "FarmOS/TerrainTriplanar"
 
                 float  sandMask = saturate(IN.color.a);
                 float3 tex      = lerp(grass, sand, sandMask);
-                float3 tint     = lerp(float3(1,1,1), IN.color.rgb * 1.6, _TintStrength);
+                // Tint grass by the biome colour, but leave sand (mask = 1) untinted so
+                // all sand reads as one consistent colour with no biome-boundary seams.
+                float3 tint     = lerp(float3(1,1,1), IN.color.rgb * 1.6, _TintStrength * (1.0 - sandMask));
                 float3 albedo   = tex * tint;
 
                 InputData inputData = (InputData)0;
