@@ -19,6 +19,7 @@ public class MainMenuManager : MonoBehaviour
     private GameObject mainPanel;
     private GameObject multiPanel;
     private GameObject joinPanel;
+    private GameObject settingsPanel;
     private Text       statusText;
     private InputField ipInput;
     private bool       _hosting;
@@ -63,24 +64,41 @@ public class MainMenuManager : MonoBehaviour
         Fill(bg.rectTransform);
 
         // Panels
-        mainPanel  = MakePanel(root, "MainPanel");
-        multiPanel = MakePanel(root, "MultiPanel");
-        joinPanel  = MakePanel(root, "JoinPanel");
+        mainPanel     = MakePanel(root, "MainPanel");
+        multiPanel    = MakePanel(root, "MultiPanel");
+        joinPanel     = MakePanel(root, "JoinPanel");
+        settingsPanel = MakePanel(root, "SettingsPanel");
 
         // ── Main panel ────────────────────────────────────────────────────────
         var title = MakeText(mainPanel.GetComponent<RectTransform>(), "FarmOS",
-            48, TextAnchor.UpperCenter, new Vector2(0, -80));
+            48, TextAnchor.UpperCenter, new Vector2(0, 150));
 
         MakeButton(mainPanel.GetComponent<RectTransform>(), "Singleplayer",
             new Vector2(0, 40),  OnSingleplayer);
         MakeButton(mainPanel.GetComponent<RectTransform>(), "Multiplayer",
             new Vector2(0, -30), () => Show(multiPanel));
+        MakeButton(mainPanel.GetComponent<RectTransform>(), "Settings",
+            new Vector2(0, -100), () => Show(settingsPanel));
         MakeButton(mainPanel.GetComponent<RectTransform>(), "Quit",
-            new Vector2(0, -100), Application.Quit);
+            new Vector2(0, -170), Application.Quit);
+
+        // ── Settings panel ────────────────────────────────────────────────────
+        MakeText(settingsPanel.GetComponent<RectTransform>(), "Settings",
+            36, TextAnchor.UpperCenter, new Vector2(0, 120));
+
+        MakeText(settingsPanel.GetComponent<RectTransform>(), "Foliage Quality",
+            18, TextAnchor.MiddleCenter, new Vector2(0, 20));
+        MakeCycler(settingsPanel.GetComponent<RectTransform>(), new Vector2(0, -25),
+            new[] { "Off", "Low", "Medium", "High", "Very High" },
+            (int)GraphicsSettings.FoliageQuality,
+            i => GraphicsSettings.FoliageQuality = (FoliageQuality)i);
+
+        MakeButton(settingsPanel.GetComponent<RectTransform>(), "Back",
+            new Vector2(0, -100), () => Show(mainPanel));
 
         // ── Multi panel ───────────────────────────────────────────────────────
         MakeText(multiPanel.GetComponent<RectTransform>(), "Multiplayer",
-            36, TextAnchor.UpperCenter, new Vector2(0, -80));
+            36, TextAnchor.UpperCenter, new Vector2(0, 120));
         MakeButton(multiPanel.GetComponent<RectTransform>(), "Host Game",
             new Vector2(0,  40), OnHostGame);
         MakeButton(multiPanel.GetComponent<RectTransform>(), "Join Game",
@@ -90,7 +108,7 @@ public class MainMenuManager : MonoBehaviour
 
         // ── Join panel ────────────────────────────────────────────────────────
         MakeText(joinPanel.GetComponent<RectTransform>(), "Join Game",
-            36, TextAnchor.UpperCenter, new Vector2(0, -80));
+            36, TextAnchor.UpperCenter, new Vector2(0, 120));
 
         ipInput = MakeInputField(joinPanel.GetComponent<RectTransform>(),
             "Enter IP Address...", new Vector2(0, 30));
@@ -152,9 +170,10 @@ public class MainMenuManager : MonoBehaviour
     // ── UI helpers ────────────────────────────────────────────────────────────
     private void Show(GameObject panel)
     {
-        mainPanel .SetActive(panel == mainPanel);
-        multiPanel.SetActive(panel == multiPanel);
-        joinPanel .SetActive(panel == joinPanel);
+        mainPanel    .SetActive(panel == mainPanel);
+        multiPanel   .SetActive(panel == multiPanel);
+        joinPanel    .SetActive(panel == joinPanel);
+        settingsPanel.SetActive(panel == settingsPanel);
     }
 
     private void SetStatus(string msg)
@@ -269,6 +288,68 @@ public class MainMenuManager : MonoBehaviour
         field.textComponent = txt;
 
         return field;
+    }
+
+    /// <summary>
+    /// A "&lt; Value &gt;" row that cycles through <paramref name="options"/> — used instead of
+    /// Unity's built-in Dropdown because that component needs a fiddly Template/Viewport/Content/
+    /// Mask hierarchy to render its popup list correctly; a hand-built one silently showed an
+    /// empty list in testing. This is simpler and has no failure mode beyond "text doesn't update".
+    /// </summary>
+    private static Text MakeCycler(RectTransform parent, Vector2 pos,
+                                   string[] options, int initialIndex,
+                                   UnityEngine.Events.UnityAction<int> onChanged)
+    {
+        int index = Mathf.Clamp(initialIndex, 0, options.Length - 1);
+
+        var valueText = MakeText(parent, options[index], 20, TextAnchor.MiddleCenter, pos);
+        valueText.rectTransform.sizeDelta = new Vector2(180, 45);
+
+        MakeArrowButton(parent, "<", pos + new Vector2(-130, 0), () =>
+        {
+            index = (index - 1 + options.Length) % options.Length;
+            valueText.text = options[index];
+            onChanged(index);
+        });
+        MakeArrowButton(parent, ">", pos + new Vector2(130, 0), () =>
+        {
+            index = (index + 1) % options.Length;
+            valueText.text = options[index];
+            onChanged(index);
+        });
+
+        return valueText;
+    }
+
+    private static void MakeArrowButton(RectTransform parent, string label,
+                                        Vector2 pos, UnityEngine.Events.UnityAction action)
+    {
+        var go = new GameObject("Arrow_" + label, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = new Vector2(45, 45);
+        rt.anchoredPosition = pos;
+
+        var img = go.AddComponent<Image>();
+        img.color = new Color(0.15f, 0.15f, 0.15f);
+
+        var btn = go.AddComponent<Button>();
+        var colors = btn.colors;
+        colors.highlightedColor = new Color(0.25f, 0.25f, 0.25f);
+        colors.pressedColor     = new Color(0.08f, 0.08f, 0.08f);
+        btn.colors = colors;
+        btn.onClick.AddListener(action);
+
+        var textGo = new GameObject("Label", typeof(RectTransform));
+        textGo.transform.SetParent(go.transform, false);
+        Fill(textGo.GetComponent<RectTransform>());
+        var txt = textGo.AddComponent<Text>();
+        txt.text      = label;
+        txt.font      = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        txt.fontSize  = 24;
+        txt.alignment = TextAnchor.MiddleCenter;
+        txt.color     = Color.white;
     }
 
     private static void Fill(RectTransform rt, Vector2 padding = default)

@@ -14,10 +14,10 @@ OcclusionCullingSettings:
 RenderSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 10
-  m_Fog: 0
+  m_Fog: 1
   m_FogColor: {r: 0.8240024, g: 0.65999633, b: 0.5839923, a: 1}
   m_FogMode: 3
-  m_FogDensity: 0.01
+  m_FogDensity: 0.0055
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
   m_AmbientSkyColor: {r: 0.38999635, g: 0.35599488, b: 0.3799945, a: 1}
@@ -524,7 +524,7 @@ MonoBehaviour:
     lacunarity: 2
     offset: {x: 0, y: 0}
   worldBorderRadius: 4000
-  startingIslandRadius: 1500
+  startingIslandRadius: 900
   mediumIslandCount: 4
   smallIslandCount: 3
   minIslandGap: 200
@@ -583,6 +583,75 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: -572.0176, y: -0.00002, z: 248.0164}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &698396704
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 698396706}
+  - component: {fileID: 698396705}
+  m_Layer: 0
+  m_Name: FoliageScatter
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &698396705
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 698396704}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2c0715824c1e18546b9b679d6bdf231d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FoliageScatter
+  grassMeshes:
+  - {fileID: 4774448767599759465, guid: d66693875ad4d524d8719f5cb6512fc0, type: 3}
+  - {fileID: -8226763051888485606, guid: d6796f3bb29639449b95b2eedeb51b28, type: 3}
+  - {fileID: -1059168057646369251, guid: 1944877ce6d56304dbcb341af4f29b85, type: 3}
+  - {fileID: 167117236917656713, guid: 3ea251d4d17d4284383d9ac6bd8b20ac, type: 3}
+  - {fileID: -6658645671396130500, guid: a4b6c38c052deee42b65c090b56a9801, type: 3}
+  - {fileID: 8918651398125177301, guid: 6ef1ae7e8c51aa742b21b8bf8147b3c5, type: 3}
+  beachPropMeshes:
+  - {fileID: -6791188609689720807, guid: 01da3aa344bacd04abf704420d53acf1, type: 3}
+  - {fileID: -1504827462420628937, guid: a71b4c576ae14b448a0b55de80efec46, type: 3}
+  - {fileID: 1539448866293819715, guid: 2e9677c38a81f7b42aae91a0402a5700, type: 3}
+  sparsePropMeshes:
+  - {fileID: 8049398336714237840, guid: 3b70269d561986b42a545b668ebc9ac4, type: 3}
+  - {fileID: 2521292691966486111, guid: feb9647f346f28446a4e604a16407bde, type: 3}
+  grassMaterial: {fileID: 2100000, guid: b39def3a23321904787f181b54f5c77d, type: 2}
+  propMaterial: {fileID: 2100000, guid: caa652f5c22373f489f46b3b1a3276c5, type: 2}
+  sampleStep: 3
+  grassChance: 0.3
+  beachPropChance: 0.05
+  sparsePropChance: 0.015
+  maxSlope: 0.3
+  waterClearance: 0.03
+  beachBand: 0.1
+  maxFoliageRadius: 1300
+  uniformScaleRange: {x: 0.85, y: 1.35}
+--- !u!4 &698396706
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 698396704}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1140,25 +1209,39 @@ MonoBehaviour:
   oilDepositPrefab: {fileID: 5088784389818136963, guid: f82faacd42db871458d294d7e11bbfbf, type: 3}
   waterSourcePrefab: {fileID: 662791022158632207, guid: e036306a0a428a34dba8393b526442b6, type: 3}
   treePrefabs:
-  - {fileID: 8016778279400050384, guid: 9b5f516ee3df4c8458808e9fe313bc17, type: 3}
+  - {fileID: 3377398580447038244, guid: f29ded7ff81712a4494618b437f25407, type: 3}
+  - {fileID: 1062538083613867548, guid: 340b4de4cff512c48949715ecdebe8b5, type: 3}
+  - {fileID: 1958892388593966751, guid: e06923384acdd3c469d2a72848efef7f, type: 3}
+  - {fileID: 9056953749342346852, guid: 0a37d11cc9438d6479d569e249f5ee1e, type: 3}
+  - {fileID: 427668976735400343, guid: fe20d22f5f47c134ba000da034eac211, type: 3}
+  - {fileID: 5234776075751532855, guid: 86f4924fc8f606c4c84f8c2ba7d2f893, type: 3}
+  - {fileID: 5383808242306836840, guid: 8eca2ae61e65c5e47a84912438ee10e9, type: 3}
+  - {fileID: 8800251434362517605, guid: c5dacd898745e9c428795d1e2c8886de, type: 3}
+  - {fileID: 2508691269678711223, guid: d4e212c47d96ea04da1e36bc0b706ee8, type: 3}
   rockPrefabs:
-  - {fileID: 2598886351451469231, guid: 62c3f1688d448874296c488c5f29578c, type: 3}
+  - {fileID: 1371434761779019388, guid: 0c38c369887d56d4b9af4aa3b771d177, type: 3}
+  - {fileID: 2117470138272223698, guid: 655410310fbe75d47ada636ce3f79e51, type: 3}
+  - {fileID: 5289838821922137362, guid: 989316c5e36d15e49b45bc1dded17b3a, type: 3}
+  - {fileID: 4503638221974036952, guid: cb6896f2baa71f240966086c64860287, type: 3}
+  - {fileID: 5097373022735381629, guid: 69597ff3cb4769a44b49b3a8ff81651d, type: 3}
+  - {fileID: 93658367870666138, guid: da96bb6e4c7793a40b19f559bc20d264, type: 3}
   oreRules: []
   oilDepositCount: 4
   oilMinEdgeDist: 0.6
   waterSourceCount: 6
   waterMaxHeight: 0.25
   treeDefinition: {fileID: 11400000, guid: ee0e36d6bbdee884bb9a6adb000bcf03, type: 2}
-  treeCount: 80
-  treeMinHeight: 0.15
-  treeMaxHeight: 0.55
-  treeMaxSlope: 0.25
+  treeCount: 700
+  treeMinHeight: 0.52
+  treeMaxHeight: 0.85
+  treeMaxSlope: 0.35
   rockDefinition: {fileID: 11400000, guid: bf40264fb3b422945a3ef03dd9064321, type: 2}
-  rockCount: 40
-  rockMinHeight: 0.35
-  rockMaxHeight: 0.9
-  rockMaxSlope: 0.5
-  minResourceSpacing: 20
+  rockCount: 280
+  rockMinHeight: 0.52
+  rockMaxHeight: 0.95
+  rockMaxSlope: 0.6
+  minResourceSpacing: 7
+  waterClearance: 0.03
 --- !u!4 &1470317938
 Transform:
   m_ObjectHideFlags: 0
@@ -1313,17 +1396,18 @@ Transform:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
+  - {fileID: 855211058}
+  - {fileID: 301785094}
   - {fileID: 410087041}
-  - {fileID: 832575519}
-  - {fileID: 904432083}
   - {fileID: 592342822}
-  - {fileID: 1470317938}
+  - {fileID: 686504745}
+  - {fileID: 698396706}
+  - {fileID: 742840102}
   - {fileID: 772164593}
   - {fileID: 785564118}
+  - {fileID: 832575519}
+  - {fileID: 904432083}
+  - {fileID: 1470317938}
+  - {fileID: 1708231095}
   - {fileID: 1803636282}
   - {fileID: 2118395542}
-  - {fileID: 1708231095}
-  - {fileID: 686504745}
-  - {fileID: 742840102}
-  - {fileID: 301785094}
-  - {fileID: 855211058}

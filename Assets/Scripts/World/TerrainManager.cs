@@ -40,8 +40,11 @@ public class TerrainManager : MonoBehaviour
     public float worldBorderRadius = 4000f;
 
     [Header("Island Layout")]
-    [Tooltip("Radius of the starting island at (0,0) in world units.")]
-    public float startingIslandRadius = 1500f;
+    [Tooltip("Radius of the starting island at (0,0) in world units.\n" +
+             "Kept smaller than the old 1500 on purpose — tree/rock/resource/foliage counts " +
+             "are fixed totals (see ResourceSpawner), not area-scaled, so a smaller island " +
+             "reads as noticeably denser for the same content.")]
+    public float startingIslandRadius = 900f;
     public int   mediumIslandCount    = 4;
     public int   smallIslandCount     = 3;
     [Tooltip("Minimum gap between island edges (ocean space between islands).")]
@@ -374,6 +377,10 @@ public class TerrainManager : MonoBehaviour
 
         obj.GetComponent<MeshRenderer>().material = terrainMaterial;
         chunks[new Vector2Int(cx, cz)] = chunk;
+
+        // Ground-detail pass (grass/ferns/shoreline props) — optional, no-ops if no
+        // FoliageScatter is present in the scene.
+        FoliageScatter.Instance?.ScatterChunk(chunk, worldX, worldZ);
     }
 
     // ── Utility queries ───────────────────────────────────────────────────────
@@ -448,6 +455,22 @@ public class TerrainManager : MonoBehaviour
     {
         Vector2Int idx = WorldToHeightmapIndex(worldX, worldZ);
         return OceanMap[idx.x, idx.y];
+    }
+
+    /// <summary>
+    /// Normalised (0-1) height of the water surface — matches the threshold
+    /// TerrainChunk uses to paint water. Anything at or below this is submerged,
+    /// whether it's real ocean or an inland pond carved by the height noise.
+    /// </summary>
+    public float WaterLevelNormalized => terrainSettings.heightMultiplier > 0f
+        ? terrainSettings.waterLevel / terrainSettings.heightMultiplier
+        : 0f;
+
+    /// <summary>True if the given heightmap cell's terrain sits at or below the water surface.</summary>
+    public bool IsUnderwater(float worldX, float worldZ)
+    {
+        Vector2Int idx = WorldToHeightmapIndex(worldX, worldZ);
+        return HeightMap[idx.x, idx.y] <= WaterLevelNormalized;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

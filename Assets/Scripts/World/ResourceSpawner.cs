@@ -30,23 +30,30 @@ public class ResourceSpawner : MonoBehaviour
 
     [Header("Tree Settings")]
     public ResourceDefinition treeDefinition;
-    public int treeCount = 80;
-    [Tooltip("Normalised height range for tree spawning (grassy mid-elevation).")]
-    public float treeMinHeight = 0.15f;
-    public float treeMaxHeight = 0.55f;
-    public float treeMaxSlope  = 0.25f;
+    public int treeCount = 700;
+    [Tooltip("Normalised height range for tree spawning. Min is superseded by the water " +
+             "guard anyway; max is deliberately wide so forest covers hillsides too, not just a thin coastal band.")]
+    public float treeMinHeight = 0.52f;
+    public float treeMaxHeight = 0.85f;
+    public float treeMaxSlope  = 0.35f;
 
     [Header("Rock Settings")]
     public ResourceDefinition rockDefinition;
-    public int rockCount = 40;
+    public int rockCount = 280;
     [Tooltip("Normalised height range for rock spawning (higher/stonier terrain).")]
-    public float rockMinHeight = 0.35f;
-    public float rockMaxHeight = 0.90f;
-    public float rockMaxSlope  = 0.50f;
+    public float rockMinHeight = 0.52f;
+    public float rockMaxHeight = 0.95f;
+    public float rockMaxSlope  = 0.60f;
 
     [Header("Spacing")]
     [Tooltip("Minimum world-space distance between any two spawned resources.")]
-    public float minResourceSpacing = 8f;
+    public float minResourceSpacing = 7f;
+
+    [Header("Water Safety")]
+    [Tooltip("Extra normalised clearance land resources (ore/trees/rocks/oil) must clear above the " +
+             "water line, on top of their own min-height setting. Guards against pond-carving dipping " +
+             "a cell below water even when its nominal height range looks dry.")]
+    public float waterClearance = 0.03f;
 
     // ── Internal ──────────────────────────────────────────────────────────────
     private List<Vector3> spawnedPositions = new();
@@ -75,6 +82,8 @@ public class ResourceSpawner : MonoBehaviour
 
     void SpawnOreNodes()
     {
+        if (oreNodePrefab == null) { Debug.LogWarning("ResourceSpawner: oreNodePrefab is not assigned — skipping ore."); return; }
+
         foreach (var rule in oreRules)
         {
             int spawned = 0, attempts = 0;
@@ -102,6 +111,8 @@ public class ResourceSpawner : MonoBehaviour
 
     void SpawnOilDeposits()
     {
+        if (oilDepositPrefab == null) { Debug.LogWarning("ResourceSpawner: oilDepositPrefab is not assigned — skipping oil."); return; }
+
         int mapW = terrain.HeightMap.GetLength(0);
         int mapH = terrain.HeightMap.GetLength(1);
         int spawned = 0, attempts = 0;
@@ -125,6 +136,12 @@ public class ResourceSpawner : MonoBehaviour
                     : NextInt(Mathf.RoundToInt(mapH * (1f - edge)), mapH - 1))
                 : NextInt(0, mapH - 1);
 
+            // Edge-biased candidates land in open ocean more often than not —
+            // this loop had no height check at all before, so skip anything at
+            // or under the water line instead of dropping a rig in the sea.
+            float heightNorm = terrain.HeightMap[ix, iz];
+            if (heightNorm < terrain.WaterLevelNormalized + waterClearance) continue;
+
             Vector3 pos = terrain.HeightmapToWorld(ix, iz);
             if (!IsFarEnough(pos)) continue;
 
@@ -138,12 +155,16 @@ public class ResourceSpawner : MonoBehaviour
 
     void SpawnWaterSources()
     {
+        if (waterSourcePrefab == null) { Debug.LogWarning("ResourceSpawner: waterSourcePrefab is not assigned — skipping water sources."); return; }
+
         int spawned = 0, attempts = 0;
 
         while (spawned < waterSourceCount && attempts < waterSourceCount * 20)
         {
             attempts++;
-            Vector3? pos = FindFlatSpot(0f, waterMaxHeight, 0.1f);
+            // Water sources are meant to sit at/under the water line — don't
+            // apply the dry-land clearance the other resource types use.
+            Vector3? pos = FindFlatSpot(0f, waterMaxHeight, 0.1f, requireDry: false);
             if (pos == null) continue;
 
             Instantiate(waterSourcePrefab, pos.Value, Quaternion.identity, transform);
@@ -156,7 +177,18 @@ public class ResourceSpawner : MonoBehaviour
 
     void SpawnTrees()
     {
-        if (treePrefabs == null || treePrefabs.Length == 0) { Debug.LogWarning("ResourceSpawner: treePrefabs is empty."); return; }
+        // Filter out null/missing entries (e.g. a prefab that was deleted or never
+        // rebuilt) so one bad array slot can't crash the whole spawn pass.
+        var validTrees = treePrefabs != null ? System.Array.FindAll(treePrefabs, p => p != null) : null;
+        if (validTrees == null || validTrees.Length == 0)
+        {
+            Debug.LogWarning("ResourceSpawner: treePrefabs has no valid entries — " +
+                              "run FarmOS ▸ Build Tree Variations, or assign prefabs manually.");
+            return;
+        }
+        if (validTrees.Length < treePrefabs.Length)
+            Debug.LogWarning($"ResourceSpawner: treePrefabs had {treePrefabs.Length - validTrees.Length} " +
+                              "missing/null entries — ignoring them. Re-run FarmOS ▸ Build Tree Variations to fix.");
 
         int spawned = 0, attempts = 0;
 
@@ -167,13 +199,19 @@ public class ResourceSpawner : MonoBehaviour
             if (pos == null) continue;
 
             // Pick a random variant, random Y rotation
-            GameObject prefab = treePrefabs[rng.Next(treePrefabs.Length)];
+            GameObject prefab = validTrees[rng.Next(validTrees.Length)];
             Quaternion rot = Quaternion.Euler(0f, (float)(rng.NextDouble() * 360f), 0f);
             GameObject obj = Instantiate(prefab, pos.Value, rot, transform);
 
-            // Assign definition if the prefab has a TreeNode component
-            if (treeDefinition != null && obj.TryGetComponent(out TreeNode tree))
-                tree.definition = treeDefinition;
+            // Tree prefabs are split into a Stump (StumpNode) + Trunk (TreeNode)
+            // sibling pair, not a single root component — assign both.
+            if (treeDefinition != null)
+            {
+                foreach (var tree in obj.GetComponentsInChildren<TreeNode>())
+                    tree.definition = treeDefinition;
+                foreach (var stump in obj.GetComponentsInChildren<StumpNode>())
+                    stump.definition = treeDefinition;
+            }
 
             spawnedPositions.Add(pos.Value);
             spawned++;
@@ -186,7 +224,16 @@ public class ResourceSpawner : MonoBehaviour
 
     void SpawnRocks()
     {
-        if (rockPrefabs == null || rockPrefabs.Length == 0) { Debug.LogWarning("ResourceSpawner: rockPrefabs is empty."); return; }
+        var validRocks = rockPrefabs != null ? System.Array.FindAll(rockPrefabs, p => p != null) : null;
+        if (validRocks == null || validRocks.Length == 0)
+        {
+            Debug.LogWarning("ResourceSpawner: rockPrefabs has no valid entries — " +
+                              "run FarmOS ▸ Build Rock Variations, or assign prefabs manually.");
+            return;
+        }
+        if (validRocks.Length < rockPrefabs.Length)
+            Debug.LogWarning($"ResourceSpawner: rockPrefabs had {rockPrefabs.Length - validRocks.Length} " +
+                              "missing/null entries — ignoring them. Re-run FarmOS ▸ Build Rock Variations to fix.");
 
         int spawned = 0, attempts = 0;
 
@@ -196,7 +243,7 @@ public class ResourceSpawner : MonoBehaviour
             Vector3? pos = FindFlatSpot(rockMinHeight, rockMaxHeight, rockMaxSlope);
             if (pos == null) continue;
 
-            GameObject prefab = rockPrefabs[rng.Next(rockPrefabs.Length)];
+            GameObject prefab = validRocks[rng.Next(validRocks.Length)];
             Quaternion rot = Quaternion.Euler(
                 (float)(rng.NextDouble() * 20f - 10f),   // slight X/Z tilt for natural look
                 (float)(rng.NextDouble() * 360f),
@@ -217,10 +264,17 @@ public class ResourceSpawner : MonoBehaviour
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /// Finds a random world position within height and slope constraints.
-    Vector3? FindFlatSpot(float minH, float maxH, float maxSlope)
+    /// <paramref name="requireDry"/> additionally rejects any cell at or below the
+    /// actual water line (real ocean or a carved-out inland pond), regardless of
+    /// how minH/maxH are configured — set false only for water-seeking spawns.
+    Vector3? FindFlatSpot(float minH, float maxH, float maxSlope, bool requireDry = true)
     {
         int mapW = terrain.HeightMap.GetLength(0);
         int mapH = terrain.HeightMap.GetLength(1);
+
+        float effectiveMinH = requireDry
+            ? Mathf.Max(minH, terrain.WaterLevelNormalized + waterClearance)
+            : minH;
 
         for (int attempt = 0; attempt < 30; attempt++)
         {
@@ -228,7 +282,7 @@ public class ResourceSpawner : MonoBehaviour
             int iz = NextInt(2, mapH - 2);
 
             float heightNorm = terrain.HeightMap[ix, iz];
-            if (heightNorm < minH || heightNorm > maxH) continue;
+            if (heightNorm < effectiveMinH || heightNorm > maxH) continue;
 
             // Centred world position (terrain is centred on origin, not 0..N).
             Vector3 pos = terrain.HeightmapToWorld(ix, iz);

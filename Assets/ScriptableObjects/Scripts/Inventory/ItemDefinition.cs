@@ -38,6 +38,10 @@ public class ItemDefinition : ScriptableObject
     [Header("Tool / Weapon Properties")]
     [Tooltip("Durability for tools/weapons. 0 = unbreakable.")]
     [Min(0)] public int toolDurability = 0;
+    [Tooltip("Axe tier this tool counts as, for chopping gated resources (e.g. stumps).\n" +
+             "0 = not an axe (fists / non-axe tools). 1 = Wood Axe, 2 = Stone Axe, 3 = Iron Axe, etc.\n" +
+             "A resource requiring tier N is satisfied by any axe with axeTier >= N.")]
+    [Min(0)] public int axeTier = 0;
 
     // ── Helpers ───────────────────────────────────────────────────────────────
     public bool  IsBlock            => category == ItemCategory.Block && blockPrefab != null;

@@ -20,6 +20,12 @@ public abstract class HarvestableResource : MonoBehaviour
     {
         if (isDestroying || definition == null) return;
 
+        if (!CanHit())
+        {
+            OnHitRejected();
+            return;
+        }
+
         hitsTaken++;
         StopCoroutine(nameof(HitShake));
         StartCoroutine(HitShake());
@@ -47,6 +53,16 @@ public abstract class HarvestableResource : MonoBehaviour
 
     /// <summary>Called when hits reach the destroy threshold. Run destruction animation then call FinishDestroy().</summary>
     protected abstract void OnDestroyResource();
+
+    /// <summary>
+    /// Gate for whether a hit is allowed to register at all (e.g. requiring a
+    /// minimum tool tier). Checked before anything else in Hit(). Defaults to
+    /// always allowed — override to add a requirement.
+    /// </summary>
+    protected virtual bool CanHit() => true;
+
+    /// <summary>Called instead of registering a hit when CanHit() returns false. Override for feedback.</summary>
+    protected virtual void OnHitRejected() { }
 
     // ── Shared helpers ────────────────────────────────────────────────────────
 
