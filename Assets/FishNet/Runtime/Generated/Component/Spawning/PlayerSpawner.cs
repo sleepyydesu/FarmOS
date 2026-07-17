@@ -65,7 +65,9 @@ namespace FishNet.Component.Spawning
 
         private void OnDestroy()
         {
-            if (_networkManager != null)
+            // SceneManager can already be destroyed during teardown (scene
+            // unload / application quit), so null-check it as well.
+            if (_networkManager != null && _networkManager.SceneManager != null)
                 _networkManager.SceneManager.OnClientLoadedStartScenes -= SceneManager_OnClientLoadedStartScenes;
         }
 

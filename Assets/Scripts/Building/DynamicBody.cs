@@ -5,6 +5,13 @@ public class DynamicBody : MonoBehaviour
 {
     public Rigidbody Rb { get; set; }
 
+    /// <summary>
+    /// True while a LiftController is holding this body (kinematic, frozen in
+    /// place for building). RefreshMassFromChildren respects this so placing
+    /// blocks on a lifted creation doesn't wake its physics.
+    /// </summary>
+    public bool IsHeldByLift { get; set; }
+
     private BuoyancyBody buoyancy;
 
     private void Awake()
@@ -32,8 +39,8 @@ public class DynamicBody : MonoBehaviour
         }
 
         Rb.mass        = Mathf.Max(1f, totalMass);
-        Rb.isKinematic = false;
-        Rb.WakeUp();
+        Rb.isKinematic = IsHeldByLift;
+        if (!IsHeldByLift) Rb.WakeUp();
 
         // Keep buoyancy in sync
         buoyancy ??= GetComponent<BuoyancyBody>();

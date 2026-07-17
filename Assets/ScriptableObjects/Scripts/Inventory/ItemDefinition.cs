@@ -7,6 +7,9 @@ using UnityEngine;
 
 public enum ItemCategory { Tool, Block, Interactive, Part, Consumable, Resource }
 
+/// <summary>Special behaviour a held Tool item activates (see VehicleToolController).</summary>
+public enum ToolBehaviour { None, Connector, Lift }
+
 [CreateAssetMenu(fileName = "NewItem", menuName = "Game/Item")]
 public class ItemDefinition : ScriptableObject
 {
@@ -34,6 +37,11 @@ public class ItemDefinition : ScriptableObject
     [Min(0f)] public float buoyancy = 0f;
     [Tooltip("Max HP when placed. 0 = indestructible.")]
     [Min(0)] public int blockDurability = 100;
+
+    [Header("Tool Behaviour")]
+    [Tooltip("Special behaviour while this Tool is the selected hotbar item.\n" +
+             "Connector = wire vehicle parts together. Lift = place/adjust a vehicle lift.")]
+    public ToolBehaviour toolBehaviour = ToolBehaviour.None;
 
     [Header("Tool / Weapon Properties")]
     [Tooltip("Durability for tools/weapons. 0 = unbreakable.")]

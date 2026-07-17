@@ -20,8 +20,12 @@ public class MainMenuManager : MonoBehaviour
     private GameObject multiPanel;
     private GameObject joinPanel;
     private GameObject settingsPanel;
+    private GameObject newWorldPanel;
+    private GameObject newWorldReturnPanel; // panel Back returns to (mainPanel or multiPanel)
     private Text       statusText;
     private InputField ipInput;
+    private InputField seedInput;
+    private Difficulty newWorldDifficulty;
     private bool       _hosting;
 
     private void Start()
@@ -68,19 +72,46 @@ public class MainMenuManager : MonoBehaviour
         multiPanel    = MakePanel(root, "MultiPanel");
         joinPanel     = MakePanel(root, "JoinPanel");
         settingsPanel = MakePanel(root, "SettingsPanel");
+        newWorldPanel = MakePanel(root, "NewWorldPanel");
 
         // ── Main panel ────────────────────────────────────────────────────────
         var title = MakeText(mainPanel.GetComponent<RectTransform>(), "FarmOS",
             48, TextAnchor.UpperCenter, new Vector2(0, 150));
 
         MakeButton(mainPanel.GetComponent<RectTransform>(), "Singleplayer",
-            new Vector2(0, 40),  OnSingleplayer);
+            new Vector2(0, 40),  () => OpenNewWorldPanel(mainPanel));
         MakeButton(mainPanel.GetComponent<RectTransform>(), "Multiplayer",
             new Vector2(0, -30), () => Show(multiPanel));
         MakeButton(mainPanel.GetComponent<RectTransform>(), "Settings",
             new Vector2(0, -100), () => Show(settingsPanel));
         MakeButton(mainPanel.GetComponent<RectTransform>(), "Quit",
             new Vector2(0, -170), Application.Quit);
+
+        // ── New World panel ───────────────────────────────────────────────────
+        // Reached from both Singleplayer and Multiplayer ▸ Host Game — those two flows
+        // converge on the same StartHost() call, they only differ in which panel Back
+        // returns to. There's no "Load World" option yet — that arrives with the save
+        // system; for now this is the only way into a game.
+        MakeText(newWorldPanel.GetComponent<RectTransform>(), "New World",
+            36, TextAnchor.UpperCenter, new Vector2(0, 150));
+
+        MakeText(newWorldPanel.GetComponent<RectTransform>(), "Seed (leave blank for random)",
+            16, TextAnchor.MiddleCenter, new Vector2(0, 70));
+        seedInput = MakeInputField(newWorldPanel.GetComponent<RectTransform>(),
+            "Random", new Vector2(0, 30));
+
+        MakeText(newWorldPanel.GetComponent<RectTransform>(), "Difficulty",
+            16, TextAnchor.MiddleCenter, new Vector2(0, -25));
+        newWorldDifficulty = DifficultySettings.LastUsed;
+        MakeCycler(newWorldPanel.GetComponent<RectTransform>(), new Vector2(0, -65),
+            new[] { "Easy", "Normal", "Hard" },
+            (int)newWorldDifficulty,
+            i => newWorldDifficulty = (Difficulty)i);
+
+        MakeButton(newWorldPanel.GetComponent<RectTransform>(), "Start",
+            new Vector2(0, -130), OnStartNewWorld);
+        MakeButton(newWorldPanel.GetComponent<RectTransform>(), "Back",
+            new Vector2(0, -195), () => Show(newWorldReturnPanel));
 
         // ── Settings panel ────────────────────────────────────────────────────
         MakeText(settingsPanel.GetComponent<RectTransform>(), "Settings",
@@ -100,7 +131,7 @@ public class MainMenuManager : MonoBehaviour
         MakeText(multiPanel.GetComponent<RectTransform>(), "Multiplayer",
             36, TextAnchor.UpperCenter, new Vector2(0, 120));
         MakeButton(multiPanel.GetComponent<RectTransform>(), "Host Game",
-            new Vector2(0,  40), OnHostGame);
+            new Vector2(0,  40), () => OpenNewWorldPanel(multiPanel));
         MakeButton(multiPanel.GetComponent<RectTransform>(), "Join Game",
             new Vector2(0, -30), () => Show(joinPanel));
         MakeButton(multiPanel.GetComponent<RectTransform>(), "Back",
@@ -127,13 +158,41 @@ public class MainMenuManager : MonoBehaviour
     }
 
     // ── Button handlers ───────────────────────────────────────────────────────
-    private void OnSingleplayer() => StartHost();
-    private void OnHostGame()     => StartHost();
+    private void OpenNewWorldPanel(GameObject returnPanel)
+    {
+        newWorldReturnPanel = returnPanel;
+        if (seedInput != null) seedInput.text = "";
+        Show(newWorldPanel);
+    }
+
+    private void OnStartNewWorld()
+    {
+        int seed = ParseSeed(seedInput != null ? seedInput.text : "");
+        DifficultySettings.LastUsed = newWorldDifficulty;
+        PendingWorldSettings.Set(seed, newWorldDifficulty);
+
+        LoadingScreenController.Show();
+        StartHost();
+    }
+
+    /// <summary>Blank → 0 (WorldGenerator picks a random seed). A plain integer is used
+    /// as-is. Anything else (a word, a phrase) is hashed to an int so players can type a
+    /// memorable seed instead of only accepting numbers.</summary>
+    private static int ParseSeed(string text)
+    {
+        text = text?.Trim() ?? "";
+        if (text.Length == 0) return 0;
+        if (int.TryParse(text, out int n)) return n;
+        int hash = text.GetHashCode();
+        if (hash == int.MinValue) hash = int.MaxValue; // Math.Abs(int.MinValue) overflows
+        return hash == 0 ? 1 : System.Math.Abs(hash);  // WorldGenerator treats 0 as "random"
+    }
 
     private void OnJoin()
     {
         string ip = string.IsNullOrWhiteSpace(ipInput?.text) ? "127.0.0.1" : ipInput.text.Trim();
         SetStatus($"Connecting to {ip}…");
+        LoadingScreenController.Show(); // shown now; hides itself once the synced scene finishes loading
         InstanceFinder.NetworkManager.ClientManager.StartConnection(ip, port);
     }
 
@@ -163,6 +222,7 @@ public class MainMenuManager : MonoBehaviour
         else if (args.ConnectionState == LocalConnectionState.Stopped)
         {
             _hosting = false;
+            LoadingScreenController.Hide(); // in case a join attempt failed before any scene load started
             SetStatus("Connection failed. Check the IP and try again.");
         }
     }
@@ -174,6 +234,7 @@ public class MainMenuManager : MonoBehaviour
         multiPanel   .SetActive(panel == multiPanel);
         joinPanel    .SetActive(panel == joinPanel);
         settingsPanel.SetActive(panel == settingsPanel);
+        newWorldPanel.SetActive(panel == newWorldPanel);
     }
 
     private void SetStatus(string msg)
@@ -360,3 +421,4 @@ public class MainMenuManager : MonoBehaviour
         rt.offsetMax = new Vector2(-padding.x, -padding.y);
     }
 }
+

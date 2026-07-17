@@ -738,6 +738,9 @@ GameObject:
   - component: {fileID: 772164593}
   - component: {fileID: 772164592}
   - component: {fileID: 772164594}
+  - component: {fileID: 772164595}
+  - component: {fileID: 772164596}
+  - component: {fileID: 772164597}
   m_Layer: 0
   m_Name: BuildingSystem
   m_TagString: Untagged
@@ -840,6 +843,50 @@ MonoBehaviour:
   _preventDespawnOnDisconnect: 0
   _defaultDespawnType: 0
   _initializedTimestamp: 0
+--- !u!114 &772164595
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 772164591}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9044baa44b2b41a41941e57fa160024b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::VehicleToolController
+  connectorRange: 10
+  liftRange: 25
+  selectedColor: {r: 1, g: 0.75, b: 0.1, a: 1}
+  wireColor: {r: 0.2, g: 0.9, b: 1, a: 1}
+--- !u!114 &772164596
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 772164591}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e1b94eb07351ef24486a665cfcf9673a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PartMenuUI
+--- !u!114 &772164597
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 772164591}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1b7666ecf028a441bc05ceda555bc6b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerInteraction
+  interactRange: 5
+  interactMask:
+    serializedVersion: 2
+    m_Bits: 448
 --- !u!1 &785564116
 GameObject:
   m_ObjectHideFlags: 0
@@ -1092,6 +1139,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1303904386}
   - component: {fileID: 1303904387}
+  - component: {fileID: 1303904388}
   m_Layer: 0
   m_Name: BlockPlacer
   m_TagString: Untagged
@@ -1129,6 +1177,22 @@ MonoBehaviour:
   _componentIndexCache: 255
   _addedNetworkObject: {fileID: 772164594}
   _networkObjectCache: {fileID: 0}
+--- !u!114 &1303904388
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1303904385}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d11745ed4bd24ef4980bd77eccc45245, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::VehicleManager
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 772164594}
+  _networkObjectCache: {fileID: 0}
+  liftPrefab: {fileID: 1499948641156476115, guid: 1246fd3829b1dc34c94b31103da60742, type: 3}
 --- !u!1 &1375564778
 GameObject:
   m_ObjectHideFlags: 0

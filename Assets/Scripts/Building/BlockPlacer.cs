@@ -220,6 +220,10 @@ public class BlockPlacer : NetworkBehaviour
             {
                 BaseBlock nb = GridSnap.FindBlock(hit.transform);
                 if (nb == null || nb == block || !allBlocks.Contains(nb)) continue;
+
+                // A bearing/suspension child face is a joint, not a rigid link.
+                if (MountJointBlock.SplitsLink(block, nb)) continue;
+
                 if (!block.connectedNeighbours.Contains(nb)) block.connectedNeighbours.Add(nb);
                 if (!nb.connectedNeighbours.Contains(block)) nb.connectedNeighbours.Add(block);
             }

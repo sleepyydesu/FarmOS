@@ -24,6 +24,16 @@ public class PlayerController : NetworkBehaviour
 
     public bool IsRunning { get; private set; }
 
+    // ── Seated (vehicle driver seat) ──────────────────────────────────────────
+    public bool IsSeated => currentSeat != null;
+    private DriverSeatBlock currentSeat;
+
+    // Movement is held off until the player has been snapped onto the generated
+    // terrain — otherwise gravity accumulates while the world is still building
+    // and the player falls through / spawns inside terrain that is higher than
+    // the spawn point.
+    private bool spawnGrounded;
+
     void Awake()
     {
         cc = GetComponent<CharacterController>();
@@ -42,16 +52,95 @@ public class PlayerController : NetworkBehaviour
         // Only the owning client drives this controller
         if (IsOwner) Instance = this;
         cc.enabled = IsOwner; // disable CC on remote players so they don't block physics
+
+        if (IsOwner) StartCoroutine(SnapToTerrainWhenReady());
+        else spawnGrounded = true;
+    }
+
+    // ── Spawn grounding ───────────────────────────────────────────────────────
+
+    private System.Collections.IEnumerator SnapToTerrainWhenReady()
+    {
+        spawnGrounded = false;
+
+        // Give WorldGenerator a few frames to register (scene load order).
+        for (int i = 0; i < 10 && WorldGenerator.Instance == null; i++)
+            yield return null;
+
+        // Scenes with runtime terrain: wait until generation is complete so
+        // chunk colliders exist before we place the player on them.
+        if (WorldGenerator.Instance != null)
+        {
+            while (!WorldGenerator.Instance.IsComplete)
+                yield return null;
+        }
+
+        if (TerrainManager.Instance != null)
+        {
+            Vector3 p = transform.position;
+            float ground = TerrainManager.Instance.SampleHeight(p.x, p.z);
+
+            cc.enabled = false;
+            transform.position = new Vector3(p.x, ground + cc.height * 0.5f + 1f, p.z);
+            cc.enabled = true;
+        }
+
+        velocity = Vector3.zero;
+        spawnGrounded = true;
     }
 
     void Update()
     {
         if (!IsOwner) return;
-        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen) return;
+        if (!spawnGrounded) return;
+        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen) return;
+
+        if (IsSeated)
+        {
+            HandleSeated();
+            return;
+        }
 
         HandleMovement();
         HandleJump();
         ApplyGravity();
+    }
+
+    // ── Vehicle seat ──────────────────────────────────────────────────────────
+
+    /// <summary>Called (locally, on the owner) by DriverSeatBlock when this player becomes its occupant.</summary>
+    public void EnterSeat(DriverSeatBlock seat)
+    {
+        currentSeat = seat;
+        velocity = Vector3.zero;
+        cc.enabled = false;
+    }
+
+    /// <summary>Called (locally, on the owner) when the player leaves the seat.</summary>
+    public void ExitSeat(Vector3 exitPosition)
+    {
+        currentSeat = null;
+        cc.enabled = false;                 // ensure teleport isn't blocked by CC
+        transform.position = exitPosition;
+        transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+        cc.enabled = true;
+        velocity = Vector3.zero;
+    }
+
+    void HandleSeated()
+    {
+        // Follow the seat (the seat may be moving with a vehicle).
+        transform.SetPositionAndRotation(
+            currentSeat.SeatAnchorPosition, currentSeat.SeatAnchorRotation);
+
+        // Drive input → server (server-authoritative vehicle physics).
+        Vector2 move = InputManager.Instance.MoveInput;
+        bool brake = InputManager.Instance.JumpPressed || InputManager.Instance.IsSprinting;
+        VehicleManager.Instance?.SendDriveInput(currentSeat, move, brake);
+
+        // E exits the seat.
+        if (InputManager.Instance.InteractPressed)
+            VehicleManager.Instance?.RequestExitSeat(currentSeat);
     }
 
     void HandleMovement()

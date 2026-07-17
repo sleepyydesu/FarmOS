@@ -60,29 +60,53 @@ public class ResourceSpawner : MonoBehaviour
     private TerrainManager terrain;
     private System.Random rng;
 
+    // Progress reporting for the loading screen.
+    public int ItemsSpawnedCount { get; private set; }
+    public int TotalItemCount    { get; private set; }
+
     // ── Entry point called by WorldGenerator ──────────────────────────────────
 
+    /// <summary>Synchronous entry point — drains SpawnRoutine() immediately with no yields,
+    /// matching the old blocking behaviour for any caller that doesn't care about progress.</summary>
     public void Spawn(TerrainManager terrainManager, int seed)
     {
-        terrain = terrainManager;
-        rng     = new System.Random(seed);
-
-        SpawnOreNodes();
-        SpawnOilDeposits();
-        SpawnWaterSources();
-        SpawnTrees();
-        SpawnRocks();
+        var routine = SpawnRoutine(terrainManager, seed);
+        while (routine.MoveNext()) { }
     }
 
     // Keep legacy overload so existing scenes don't break
     public void Spawn(TerrainManager terrainManager)
         => Spawn(terrainManager, 0);
 
+    /// <summary>Coroutine version — yields periodically across all five spawn passes so a
+    /// loading screen can animate smoothly instead of the app freezing for a few seconds.</summary>
+    public System.Collections.IEnumerator SpawnRoutine(TerrainManager terrainManager, int seed)
+    {
+        terrain = terrainManager;
+        rng     = new System.Random(seed);
+
+        int oreTotal = 0;
+        if (oreRules != null) foreach (var rule in oreRules) oreTotal += rule.count;
+        TotalItemCount   = oreTotal + oilDepositCount + waterSourceCount + treeCount + rockCount;
+        ItemsSpawnedCount = 0;
+
+        // Drain each sub-phase's enumerator directly (not via StartCoroutine) so this works
+        // identically whether SpawnRoutine itself is run through Unity's coroutine engine or
+        // drained manually by the synchronous Spawn() wrapper above — StartCoroutine's "wait
+        // for nested coroutine" behaviour only applies when the outer routine is engine-driven,
+        // and silently doesn't wait at all when manually drained via MoveNext().
+        foreach (var e in new System.Collections.IEnumerator[]
+                 { SpawnOreNodes(), SpawnOilDeposits(), SpawnWaterSources(), SpawnTrees(), SpawnRocks() })
+        {
+            while (e.MoveNext()) yield return null;
+        }
+    }
+
     // ── Ore Nodes ─────────────────────────────────────────────────────────────
 
-    void SpawnOreNodes()
+    System.Collections.IEnumerator SpawnOreNodes()
     {
-        if (oreNodePrefab == null) { Debug.LogWarning("ResourceSpawner: oreNodePrefab is not assigned — skipping ore."); return; }
+        if (oreNodePrefab == null) { Debug.LogWarning("ResourceSpawner: oreNodePrefab is not assigned — skipping ore."); yield break; }
 
         foreach (var rule in oreRules)
         {
@@ -101,6 +125,8 @@ public class ResourceSpawner : MonoBehaviour
 
                 spawnedPositions.Add(pos.Value);
                 spawned++;
+                ItemsSpawnedCount++;
+                if (spawned % 5 == 0) yield return null;
             }
 
             Debug.Log($"Spawned {spawned}/{rule.count} {rule.oreDefinition?.oreName} nodes");
@@ -109,9 +135,9 @@ public class ResourceSpawner : MonoBehaviour
 
     // ── Oil Deposits ──────────────────────────────────────────────────────────
 
-    void SpawnOilDeposits()
+    System.Collections.IEnumerator SpawnOilDeposits()
     {
-        if (oilDepositPrefab == null) { Debug.LogWarning("ResourceSpawner: oilDepositPrefab is not assigned — skipping oil."); return; }
+        if (oilDepositPrefab == null) { Debug.LogWarning("ResourceSpawner: oilDepositPrefab is not assigned — skipping oil."); yield break; }
 
         int mapW = terrain.HeightMap.GetLength(0);
         int mapH = terrain.HeightMap.GetLength(1);
@@ -148,14 +174,16 @@ public class ResourceSpawner : MonoBehaviour
             Instantiate(oilDepositPrefab, pos, Quaternion.identity, transform);
             spawnedPositions.Add(pos);
             spawned++;
+            ItemsSpawnedCount++;
+            yield return null;
         }
     }
 
     // ── Water Sources ─────────────────────────────────────────────────────────
 
-    void SpawnWaterSources()
+    System.Collections.IEnumerator SpawnWaterSources()
     {
-        if (waterSourcePrefab == null) { Debug.LogWarning("ResourceSpawner: waterSourcePrefab is not assigned — skipping water sources."); return; }
+        if (waterSourcePrefab == null) { Debug.LogWarning("ResourceSpawner: waterSourcePrefab is not assigned — skipping water sources."); yield break; }
 
         int spawned = 0, attempts = 0;
 
@@ -170,12 +198,14 @@ public class ResourceSpawner : MonoBehaviour
             Instantiate(waterSourcePrefab, pos.Value, Quaternion.identity, transform);
             spawnedPositions.Add(pos.Value);
             spawned++;
+            ItemsSpawnedCount++;
+            yield return null;
         }
     }
 
     // ── Trees ─────────────────────────────────────────────────────────────────
 
-    void SpawnTrees()
+    System.Collections.IEnumerator SpawnTrees()
     {
         // Filter out null/missing entries (e.g. a prefab that was deleted or never
         // rebuilt) so one bad array slot can't crash the whole spawn pass.
@@ -184,7 +214,7 @@ public class ResourceSpawner : MonoBehaviour
         {
             Debug.LogWarning("ResourceSpawner: treePrefabs has no valid entries — " +
                               "run FarmOS ▸ Build Tree Variations, or assign prefabs manually.");
-            return;
+            yield break;
         }
         if (validTrees.Length < treePrefabs.Length)
             Debug.LogWarning($"ResourceSpawner: treePrefabs had {treePrefabs.Length - validTrees.Length} " +
@@ -215,6 +245,8 @@ public class ResourceSpawner : MonoBehaviour
 
             spawnedPositions.Add(pos.Value);
             spawned++;
+            ItemsSpawnedCount++;
+            if (spawned % 20 == 0) yield return null;
         }
 
         Debug.Log($"Spawned {spawned}/{treeCount} trees");
@@ -222,14 +254,14 @@ public class ResourceSpawner : MonoBehaviour
 
     // ── Rocks ─────────────────────────────────────────────────────────────────
 
-    void SpawnRocks()
+    System.Collections.IEnumerator SpawnRocks()
     {
         var validRocks = rockPrefabs != null ? System.Array.FindAll(rockPrefabs, p => p != null) : null;
         if (validRocks == null || validRocks.Length == 0)
         {
             Debug.LogWarning("ResourceSpawner: rockPrefabs has no valid entries — " +
                               "run FarmOS ▸ Build Rock Variations, or assign prefabs manually.");
-            return;
+            yield break;
         }
         if (validRocks.Length < rockPrefabs.Length)
             Debug.LogWarning($"ResourceSpawner: rockPrefabs had {rockPrefabs.Length - validRocks.Length} " +
@@ -256,6 +288,8 @@ public class ResourceSpawner : MonoBehaviour
 
             spawnedPositions.Add(pos.Value);
             spawned++;
+            ItemsSpawnedCount++;
+            if (spawned % 20 == 0) yield return null;
         }
 
         Debug.Log($"Spawned {spawned}/{rockCount} rocks");

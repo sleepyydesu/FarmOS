@@ -92,7 +92,23 @@ public class TerrainManager : MonoBehaviour
 
     // ── Public entry point ────────────────────────────────────────────────────
 
+    // Progress reporting for the loading screen — chunk-spawning is the one phase of Init()
+    // worth yielding through (it's the slowest part and has a known item count up front).
+    public int ChunksSpawnedCount { get; private set; }
+    public int TotalChunkCount => chunksX * chunksZ;
+
+    /// <summary>Synchronous entry point — drains InitRoutine() immediately with no yields,
+    /// so behaviour matches the old blocking Init() for any caller that doesn't care about
+    /// progress (editor tools, tests).</summary>
     public void Init()
+    {
+        var routine = InitRoutine();
+        while (routine.MoveNext()) { }
+    }
+
+    /// <summary>Coroutine version — yields every few chunks so a loading screen can animate
+    /// smoothly and the app doesn't hard-freeze during the slow part of world generation.</summary>
+    public System.Collections.IEnumerator InitRoutine()
     {
         // Compute chunk grid to cover the world border (square grid, centred)
         float worldDiameter = worldBorderRadius * 2f;
@@ -119,10 +135,18 @@ public class TerrainManager : MonoBehaviour
         // 5. Per-biome height scaling
         ApplyBiomeHeightScale();
 
-        // 6. Spawn chunks
+        // 6. Spawn chunks — this is the expensive part (mesh build + foliage scatter per chunk),
+        // so yield periodically instead of doing it all in one frame.
+        ChunksSpawnedCount = 0;
         for (int z = 0; z < chunksZ; z++)
+        {
             for (int x = 0; x < chunksX; x++)
+            {
                 SpawnChunk(x, z);
+                ChunksSpawnedCount++;
+                if (ChunksSpawnedCount % 4 == 0) yield return null;
+            }
+        }
     }
 
     // ── Island placement ──────────────────────────────────────────────────────

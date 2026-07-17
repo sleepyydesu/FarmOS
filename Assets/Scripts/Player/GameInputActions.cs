@@ -154,6 +154,24 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
                     ""processors"": """",
                     ""interactions"": """",
                     ""initialStateCheck"": false
+                },
+                {
+                    ""name"": ""GetItems"",
+                    ""type"": ""Button"",
+                    ""id"": ""05c3b416-b1ae-426b-ab8b-239899d09308"",
+                    ""expectedControlType"": """",
+                    ""processors"": """",
+                    ""interactions"": """",
+                    ""initialStateCheck"": false
+                },
+                {
+                    ""name"": ""LiftOperations"",
+                    ""type"": ""Value"",
+                    ""id"": ""69d949f5-39bc-4405-a8b1-c98b7e7044d6"",
+                    ""expectedControlType"": ""Axis"",
+                    ""processors"": """",
+                    ""interactions"": """",
+                    ""initialStateCheck"": true
                 }
             ],
             ""bindings"": [
@@ -277,6 +295,50 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
                     ""action"": ""Look"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
+                },
+                {
+                    ""name"": """",
+                    ""id"": ""a5999b3a-32e5-4266-bc2a-6a7f25559edc"",
+                    ""path"": ""<Keyboard>/g"",
+                    ""interactions"": """",
+                    ""processors"": """",
+                    ""groups"": """",
+                    ""action"": ""GetItems"",
+                    ""isComposite"": false,
+                    ""isPartOfComposite"": false
+                },
+                {
+                    ""name"": ""Up/Down"",
+                    ""id"": ""b56898bf-fd7d-422d-b522-98a138f88f78"",
+                    ""path"": ""1DAxis"",
+                    ""interactions"": """",
+                    ""processors"": """",
+                    ""groups"": """",
+                    ""action"": ""LiftOperations"",
+                    ""isComposite"": true,
+                    ""isPartOfComposite"": false
+                },
+                {
+                    ""name"": ""negative"",
+                    ""id"": ""b0e82f6a-1044-4942-876f-48a021db8ac4"",
+                    ""path"": ""<Keyboard>/downArrow"",
+                    ""interactions"": """",
+                    ""processors"": """",
+                    ""groups"": """",
+                    ""action"": ""LiftOperations"",
+                    ""isComposite"": false,
+                    ""isPartOfComposite"": true
+                },
+                {
+                    ""name"": ""positive"",
+                    ""id"": ""921054dc-add1-4f86-84ac-0c5c1d047dbb"",
+                    ""path"": ""<Keyboard>/upArrow"",
+                    ""interactions"": """",
+                    ""processors"": """",
+                    ""groups"": """",
+                    ""action"": ""LiftOperations"",
+                    ""isComposite"": false,
+                    ""isPartOfComposite"": true
                 }
             ]
         },
@@ -428,6 +490,8 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
         m_Player_Interact = m_Player.FindAction("Interact", throwIfNotFound: true);
         m_Player_ToggleCamera = m_Player.FindAction("ToggleCamera", throwIfNotFound: true);
         m_Player_ToggleLaptop = m_Player.FindAction("ToggleLaptop", throwIfNotFound: true);
+        m_Player_GetItems = m_Player.FindAction("GetItems", throwIfNotFound: true);
+        m_Player_LiftOperations = m_Player.FindAction("LiftOperations", throwIfNotFound: true);
         // Building
         m_Building = asset.FindActionMap("Building", throwIfNotFound: true);
         m_Building_PlaceBlock = m_Building.FindAction("PlaceBlock", throwIfNotFound: true);
@@ -527,6 +591,8 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
     private readonly InputAction m_Player_Interact;
     private readonly InputAction m_Player_ToggleCamera;
     private readonly InputAction m_Player_ToggleLaptop;
+    private readonly InputAction m_Player_GetItems;
+    private readonly InputAction m_Player_LiftOperations;
     /// <summary>
     /// Provides access to input actions defined in input action map "Player".
     /// </summary>
@@ -566,6 +632,14 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
         /// Provides access to the underlying input action "Player/ToggleLaptop".
         /// </summary>
         public InputAction @ToggleLaptop => m_Wrapper.m_Player_ToggleLaptop;
+        /// <summary>
+        /// Provides access to the underlying input action "Player/GetItems".
+        /// </summary>
+        public InputAction @GetItems => m_Wrapper.m_Player_GetItems;
+        /// <summary>
+        /// Provides access to the underlying input action "Player/LiftOperations".
+        /// </summary>
+        public InputAction @LiftOperations => m_Wrapper.m_Player_LiftOperations;
         /// <summary>
         /// Provides access to the underlying input action map instance.
         /// </summary>
@@ -613,6 +687,12 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
             @ToggleLaptop.started += instance.OnToggleLaptop;
             @ToggleLaptop.performed += instance.OnToggleLaptop;
             @ToggleLaptop.canceled += instance.OnToggleLaptop;
+            @GetItems.started += instance.OnGetItems;
+            @GetItems.performed += instance.OnGetItems;
+            @GetItems.canceled += instance.OnGetItems;
+            @LiftOperations.started += instance.OnLiftOperations;
+            @LiftOperations.performed += instance.OnLiftOperations;
+            @LiftOperations.canceled += instance.OnLiftOperations;
         }
 
         /// <summary>
@@ -645,6 +725,12 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
             @ToggleLaptop.started -= instance.OnToggleLaptop;
             @ToggleLaptop.performed -= instance.OnToggleLaptop;
             @ToggleLaptop.canceled -= instance.OnToggleLaptop;
+            @GetItems.started -= instance.OnGetItems;
+            @GetItems.performed -= instance.OnGetItems;
+            @GetItems.canceled -= instance.OnGetItems;
+            @LiftOperations.started -= instance.OnLiftOperations;
+            @LiftOperations.performed -= instance.OnLiftOperations;
+            @LiftOperations.canceled -= instance.OnLiftOperations;
         }
 
         /// <summary>
@@ -970,6 +1056,20 @@ public partial class @GameInputActions: IInputActionCollection2, IDisposable
         /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
         /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
         void OnToggleLaptop(InputAction.CallbackContext context);
+        /// <summary>
+        /// Method invoked when associated input action "GetItems" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
+        /// </summary>
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.started" />
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
+        void OnGetItems(InputAction.CallbackContext context);
+        /// <summary>
+        /// Method invoked when associated input action "LiftOperations" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
+        /// </summary>
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.started" />
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
+        void OnLiftOperations(InputAction.CallbackContext context);
     }
     /// <summary>
     /// Interface to implement callback methods for all input action callbacks associated with input actions defined by "Building" which allows adding and removing callbacks.

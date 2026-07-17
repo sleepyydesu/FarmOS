@@ -11,17 +11,36 @@ public class PlayerInteraction : MonoBehaviour
 
     public GameObject HoveredObject { get; private set; }
 
-    private Camera mainCam;
-
     void Awake()
     {
         Instance = this;
-        mainCam = Camera.main;
+
+        // Sensible default when added programmatically (mask left at Nothing)
+        if (interactMask.value == 0)
+            interactMask = LayerMask.GetMask("Resource", "OreNode", "Block");
+    }
+
+    // The player + camera spawn over the network AFTER scene objects Awake,
+    // so never cache Camera.main — resolve the active camera every use.
+    private Transform CamTransform
+    {
+        get
+        {
+            if (PlayerCamera.Instance != null)
+            {
+                Transform t = PlayerCamera.Instance.ActiveCameraTransform;
+                if (t != null) return t;
+            }
+            return Camera.main != null ? Camera.main.transform : null;
+        }
     }
 
     void Update()
     {
-        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen) return;
+        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen) return;
+
+        // While driving, PlayerController owns the Interact key (it exits the seat).
+        if (PlayerController.Instance != null && PlayerController.Instance.IsSeated) return;
 
         UpdateHover();
 
@@ -31,8 +50,10 @@ public class PlayerInteraction : MonoBehaviour
 
     void UpdateHover()
     {
-        Ray ray = new Ray(mainCam.transform.position,
-                          mainCam.transform.forward);
+        Transform cam = CamTransform;
+        if (cam == null) { HoveredObject = null; return; }
+
+        Ray ray = new Ray(cam.position, cam.forward);
 
         HoveredObject = Physics.Raycast(ray, out RaycastHit hit,
                             interactRange, interactMask)
@@ -42,6 +63,10 @@ public class PlayerInteraction : MonoBehaviour
 
     void HandleInteract()
     {
+        // ── Vehicle interactions (own raycast — Block layer may not be in
+        //    interactMask): driver seats and lifts ─────────────────────────────
+        if (TryVehicleInteract()) return;
+
         if (HoveredObject == null) return;
 
         // ── Harvestable resources: trees and rocks ────────────────────────────
@@ -69,10 +94,49 @@ public class PlayerInteraction : MonoBehaviour
         }
     }
 
+    bool TryVehicleInteract()
+    {
+        Transform cam = CamTransform;
+        if (cam == null) return false;
+
+        Ray ray = new Ray(cam.position, cam.forward);
+        if (!Physics.Raycast(ray, out RaycastHit hit, interactRange * 1.5f,
+                LayerMask.GetMask("Block")))
+            return false;
+
+        BaseBlock block = GridSnap.FindBlock(hit.collider.transform);
+
+        // F on a driver seat → sit down
+        if (block is DriverSeatBlock seat)
+        {
+            VehicleManager.Instance?.RequestEnterSeat(seat);
+            return true;
+        }
+
+        // F on an engine or fuel container → settings menu
+        if (block is EngineBlock || block is FuelContainerBlock)
+        {
+            PartMenuUI.Instance?.Open((VehiclePart)block);
+            return true;
+        }
+
+        // F on a lift → toggle hold/release
+        LiftController lift = hit.collider.GetComponentInParent<LiftController>();
+        if (lift != null)
+        {
+            VehicleManager.Instance?.RequestLiftInteract(lift);
+            return true;
+        }
+
+        return false;
+    }
+
     public bool GetWorldRaycast(out RaycastHit hit, LayerMask mask)
     {
-        Ray ray = new Ray(mainCam.transform.position,
-                          mainCam.transform.forward);
+        Transform cam = CamTransform;
+        if (cam == null) { hit = default; return false; }
+
+        Ray ray = new Ray(cam.position, cam.forward);
         return Physics.Raycast(ray, out hit, interactRange * 3f, mask);
     }
 }

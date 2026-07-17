@@ -74,7 +74,7 @@ public class PlayerCamera : MonoBehaviour
     {
         if (!active) return;
 
-        bool uiOpen = LaptopUI.IsOpen || InventorySystem.IsInventoryOpen;
+        bool uiOpen = LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen;
         LockCursor(!uiOpen);
         if (uiOpen) return;
 

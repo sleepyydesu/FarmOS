@@ -22,6 +22,11 @@ public class BuildingSystem : MonoBehaviour
     public bool HasBlockSelected => selectedPrefab != null;
 
     private int buildPlaneStep = 0;
+    private int rotationStep = 0;      // yaw step for vehicle-part placement
+
+    /// <summary>Vehicle parts place one at a time with rotation (no drag volumes).</summary>
+    private bool PartSelected =>
+        selectedPrefab != null && selectedPrefab.GetComponent<VehiclePart>() != null;
 
     private PlacementInfo currentInfo;
     private bool hasTarget = false;
@@ -48,7 +53,7 @@ public class BuildingSystem : MonoBehaviour
 
     void Update()
     {
-        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen)
+        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen)
         {
             ghostPreview.ClearGhosts();
             return;
@@ -58,17 +63,72 @@ public class BuildingSystem : MonoBehaviour
         HandleRotationInput();
         hasTarget = UpdateCurrentTarget();
 
-        if (HasBlockSelected) HandlePlacement();
+        if (HasBlockSelected)
+        {
+            if (PartSelected) HandlePartPlacement();
+            else HandlePlacement();
+        }
         HandleDeletion();
     }
 
     void HandleRotationInput()
     {
+        // Vehicle parts: R rotates the part (90° yaw steps).
+        // Normal blocks:  R cycles the drag plane (as before).
+        if (PartSelected)
+        {
+            if (InputManager.Instance.RotateForward)
+                rotationStep = GridSnap.NormalizeRotationStep(rotationStep + 1);
+
+            if (InputManager.Instance.RotateBack)
+                rotationStep = GridSnap.NormalizeRotationStep(rotationStep - 1);
+            return;
+        }
+
         if (InputManager.Instance.RotateForward)
             buildPlaneStep = GridSnap.NormalizePlaneStep(buildPlaneStep + 1);
 
         if (InputManager.Instance.RotateBack)
             buildPlaneStep = GridSnap.NormalizePlaneStep(buildPlaneStep - 1);
+    }
+
+    // ── Vehicle-part placement: single block per click, with rotation ─────────
+
+    void HandlePartPlacement()
+    {
+        if (!hasTarget)
+        {
+            ghostPreview.ClearGhosts();
+            return;
+        }
+
+        Quaternion rot = GetPartRotation(currentInfo);
+        bool valid = !blockPlacer.IsOccupiedAt(currentInfo.position);
+
+        ghostPreview.UpdateSinglePreview(
+            selectedPrefab, currentInfo.position, rot, valid);
+
+        if (InputManager.Instance.PlacePressed && valid)
+        {
+            int hotbar = InventorySystem.Instance != null
+                ? InventorySystem.Instance.SelectedHotbarIndex : 0;
+            blockPlacer.RpcRequestPlace(
+                new[] { currentInfo.position }, rot, hotbar);
+        }
+    }
+
+    Quaternion GetPartRotation(PlacementInfo info)
+    {
+        // Bearings/suspensions mount onto the face you aim at (local +Y = out
+        // of the face), then R spins them around that axis.
+        if (selectedPrefab.GetComponent<MountJointBlock>() != null)
+            return GridSnap.GetFaceRotation(info.faceNormal, rotationStep);
+
+        // Other parts (seat, engine, wheel, ...) keep the construct/world
+        // orientation, with R applying 90° yaw steps.
+        return info.onBlock
+            ? GridSnap.GetConstructRotation(info.rotation, rotationStep)
+            : GridSnap.GetWorldBuildRotation(rotationStep);
     }
 
     private static Camera ActiveCamera
@@ -289,6 +349,7 @@ public class BuildingSystem : MonoBehaviour
         fallbackSelectedPrefab = prefab;
         selectedPrefab = prefab;
         buildPlaneStep = 0;
+        rotationStep = 0;
         ghostPreview.ClearGhosts();
     }
 
@@ -312,6 +373,7 @@ public class BuildingSystem : MonoBehaviour
 
         selectedPrefab = inventoryBlockPrefab;
         buildPlaneStep = 0;
+        rotationStep = 0;
 
         if (selectedPrefab == null)
             ghostPreview.ClearGhosts();

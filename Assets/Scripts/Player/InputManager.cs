@@ -14,7 +14,7 @@ public class InputManager : MonoBehaviour
     public bool JumpPressed { get; private set; }
     public bool IsSprinting { get; private set; }
 
-    // ?? One-frame events — true only the frame they fire ?????????????????????
+    // ?? One-frame events ï¿½ true only the frame they fire ?????????????????????
     public bool InteractPressed { get; private set; }
     public bool ToggleCameraPressed { get; private set; }
     public bool ToggleLaptopPressed { get; private set; }
@@ -26,6 +26,14 @@ public class InputManager : MonoBehaviour
     public bool RemoveReleased { get; private set; }
     public bool RotateForward { get; private set; }
     public bool RotateBack { get; private set; }
+
+    // ?? Lift height (axis: +1 raise, -1 lower) ????????????????????????????????
+    // Reads the "LiftOperations" action if it exists in the Input Action Asset
+    // (1D axis: positive = Up Arrow, negative = Down Arrow). Falls back to the
+    // arrow keys directly until that action is added.
+    public float LiftUpDown { get; private set; }
+    private InputAction liftAction;
+    private bool liftActionSearched;
 
     void Awake()
     {
@@ -47,6 +55,7 @@ public class InputManager : MonoBehaviour
         RemovePressed = false;
         RotateForward = false;
         RotateBack = false;
+        LiftUpDown = 0f;
 
         // if laptop is open, only read UI input
         if (LaptopUI.IsOpen)
@@ -75,6 +84,25 @@ public class InputManager : MonoBehaviour
         RemoveReleased = actions.Building.RemoveBlock.WasReleasedThisFrame();
         RotateForward = actions.Building.RotateCycleForward.WasPressedThisFrame();
         RotateBack = actions.Building.RotateCycleBack.WasPressedThisFrame();
+
+        LiftUpDown = ReadLiftUpDown();
+    }
+
+    private float ReadLiftUpDown()
+    {
+        if (!liftActionSearched)
+        {
+            liftActionSearched = true;
+            liftAction = actions.asset.FindAction("LiftOperations", throwIfNotFound: false);
+        }
+
+        if (liftAction != null)
+            return liftAction.ReadValue<float>();
+
+        // fallback: arrow keys, until the LiftOperations action is added
+        var k = Keyboard.current;
+        if (k == null) return 0f;
+        return (k.upArrowKey.isPressed ? 1f : 0f) - (k.downArrowKey.isPressed ? 1f : 0f);
     }
 
     void OnDestroy() => actions.Disable();

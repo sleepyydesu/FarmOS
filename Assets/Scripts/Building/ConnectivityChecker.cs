@@ -32,6 +32,10 @@ public class ConnectivityChecker : MonoBehaviour
         foreach (var block in allBlocks)
             RebuildNeighbours(block);
 
+        // Blocks sitting on a bearing/suspension's child face always belong to
+        // a dynamic (jointed) body, even if they touch the ground.
+        HashSet<BaseBlock> spinChildren = CollectMountChildren(allBlocks);
+
         var visited = new HashSet<BaseBlock>();
 
         foreach (var block in allBlocks)
@@ -43,14 +47,44 @@ public class ConnectivityChecker : MonoBehaviour
 
             bool touchesGround = ClusterTouchesGround(cluster);
             bool wasDynamicConstruct = ClusterWasDynamic(cluster);
+            bool hangsOnBearing = ClusterContainsAny(cluster, spinChildren);
 
-            if (touchesGround && !wasDynamicConstruct)
+            if (touchesGround && !wasDynamicConstruct && !hangsOnBearing)
                 MakeStatic(cluster);
             else
                 MakeDynamic(cluster);
         }
 
         CleanupEmptyBodies();
+
+        // Bodies may have been rebuilt — bearings/suspensions recreate joints.
+        MountJointBlock.RefreshAllJoints();
+    }
+
+    HashSet<BaseBlock> CollectMountChildren(List<BaseBlock> allBlocks)
+    {
+        var result = new HashSet<BaseBlock>();
+
+        foreach (var block in allBlocks)
+        {
+            if (block is not MountJointBlock mount) continue;
+
+            BaseBlock child = mount.FindMountChild();
+            if (child != null) result.Add(child);
+        }
+
+        return result;
+    }
+
+    static bool ClusterContainsAny(List<BaseBlock> cluster, HashSet<BaseBlock> set)
+    {
+        if (set.Count == 0) return false;
+
+        foreach (var block in cluster)
+            if (block != null && set.Contains(block))
+                return true;
+
+        return false;
     }
 
     void RebuildNeighbours(BaseBlock block)
@@ -77,6 +111,9 @@ public class ConnectivityChecker : MonoBehaviour
             {
                 BaseBlock neighbour = GridSnap.FindBlock(hit.transform);
                 if (neighbour == null || neighbour == block) continue;
+
+                // A bearing/suspension child face is a joint, not a rigid link.
+                if (MountJointBlock.SplitsLink(block, neighbour)) continue;
 
                 if (!block.connectedNeighbours.Contains(neighbour))
                     block.connectedNeighbours.Add(neighbour);
