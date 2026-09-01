@@ -139,19 +139,28 @@ public static class VehicleSystemSetup
     static GameObject BuildBearingPrefab() =>
         BuildPartPrefab("Bearing", typeof(BearingBlock), root =>
         {
-            // Mounts on local -Y (the face it's placed against, auto-oriented);
-            // the disc points up (+Y) toward the cell that will spin.
+            // GHOST / flush mount (Scrap Mechanic style): the bearing's origin
+            // sits ON the face between two cells and takes no grid space, so the
+            // host block and the block on the bearing end up directly adjacent.
+            // Everything is modelled around y = 0 and made slightly WIDER than a
+            // block so a rim shows in the seam and can still be aimed at.
+            // The ring is deliberately WIDER than a 1 m block so a visible collar
+            // sticks out all the way round the seam — otherwise a flush mount
+            // sandwiched between two blocks would be completely invisible. A big
+            // enough tyre or block still covers it, which is the intent.
             AddVisual(root, PrimitiveType.Cylinder, "Base",
-                new Vector3(0f, -0.42f, 0f), Quaternion.identity,
-                new Vector3(0.5f, 0.05f, 0.5f), Mat("Vehicle_Metal", new Color(0.5f, 0.5f, 0.55f)));
+                new Vector3(0f, -0.05f, 0f), Quaternion.identity,
+                new Vector3(1.15f, 0.05f, 1.15f), Mat("Vehicle_Metal", new Color(0.5f, 0.5f, 0.55f)));
             AddVisual(root, PrimitiveType.Cylinder, "Disc",
-                new Vector3(0f, -0.28f, 0f), Quaternion.identity,
-                new Vector3(0.7f, 0.08f, 0.7f), Mat("Vehicle_Bearing", new Color(0.15f, 0.4f, 0.9f)));
+                new Vector3(0f, 0.05f, 0f), Quaternion.identity,
+                new Vector3(1.3f, 0.06f, 1.3f), Mat("Vehicle_Bearing", new Color(0.15f, 0.4f, 0.9f)));
 
-            // TRIGGER: keeps grid placement/adjacency working without physical collision
+            // TRIGGER: keeps aiming/adjacency working without physical collision.
+            // Matches the ring so the visible rim is what you actually click, and
+            // stays thin enough never to reach into either neighbouring cell.
             var col = root.AddComponent<BoxCollider>();
-            col.center = new Vector3(0f, -0.2f, 0f);
-            col.size = new Vector3(0.9f, 0.6f, 0.9f);
+            col.center = Vector3.zero;
+            col.size = new Vector3(1.3f, 0.22f, 1.3f);
             col.isTrigger = true;
         });
 
@@ -185,20 +194,27 @@ public static class VehicleSystemSetup
             var visual = new GameObject("Visual");
             visual.transform.SetParent(root.transform, false);
 
+            // Bigger than one cell (1.5 m across) so the chassis actually clears
+            // the ground and the car is drivable. The cylinder's own axis is Y,
+            // so the 90° Z rotation puts the axle on local X.
             AddVisual(visual, PrimitiveType.Cylinder, "Tire",
                 Vector3.zero, Quaternion.Euler(0f, 0f, 90f),
-                new Vector3(1f, 0.2f, 1f), Mat("Vehicle_Tire", new Color(0.1f, 0.1f, 0.1f)));
+                new Vector3(1.5f, 0.25f, 1.5f), Mat("Vehicle_Tire", new Color(0.1f, 0.1f, 0.1f)));
             AddVisual(visual, PrimitiveType.Cylinder, "Hub",
                 Vector3.zero, Quaternion.Euler(0f, 0f, 90f),
-                new Vector3(0.4f, 0.21f, 0.4f), Mat("Vehicle_Metal", new Color(0.5f, 0.5f, 0.55f)));
+                new Vector3(0.6f, 0.26f, 0.6f), Mat("Vehicle_Metal", new Color(0.5f, 0.5f, 0.55f)));
 
-            // TRIGGER: suspension raycast carries the vehicle, not this collider
+            // TRIGGER: suspension raycast carries the vehicle, not this collider.
+            // Kept inside one cell so grid placement stays predictable even
+            // though the tyre visual overhangs it.
             var col = root.AddComponent<BoxCollider>();
             col.size = new Vector3(0.9f, 0.9f, 0.9f);
             col.isTrigger = true;
 
             var wheelBlock = root.GetComponent<WheelBlock>();
             wheelBlock.visual = visual.transform;
+            wheelBlock.wheelRadius = 0.75f;      // matches the 1.5 m tyre
+            wheelBlock.suspensionRest = 0.5f;
         });
 
     static GameObject BuildLiftPrefab()

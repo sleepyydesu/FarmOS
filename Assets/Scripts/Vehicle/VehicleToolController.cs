@@ -4,9 +4,13 @@
 // ItemDefinition.toolBehaviour decides the mode):
 //
 //   Connector tool:
+//     Holding it shows EVERY connection point in range as a marker drawn on top
+//     of the world, plus every existing wire between them — so a flush bearing
+//     buried in a seam is still visible and selectable. Parts are picked by
+//     proximity to the crosshair on screen rather than by a raycast, which is
+//     what makes hidden parts reachable.
 //     LMB on part A, then LMB on part B  → connect (LMB again on the pair disconnects)
 //     RMB                                → cancel selection / clear aimed part's wiring
-//     Existing wiring of the aimed part is shown with lines.
 //
 //   Lift tool:
 //     LMB on a dynamic creation → place a lift under it (server grabs it)
@@ -28,14 +32,37 @@ public class VehicleToolController : MonoBehaviour
     [Header("Feedback Colors")]
     public Color selectedColor = new(1f, 0.75f, 0.1f);
     public Color wireColor = new(0.2f, 0.9f, 1f);
+    public Color pointColor = new(0.55f, 0.95f, 1f);
+    public Color outOfRangeColor = new(1f, 0.3f, 0.25f);
+
+    [Header("Connection Points")]
+    [Tooltip("Marker size (m) for each connection point.")]
+    public float markerSize = 0.16f;
+    [Tooltip("How close to the crosshair (px) a marker must be to be selectable.")]
+    public float pickRadius = 70f;
 
     private VehiclePart selectedPart;
     private readonly List<LineRenderer> linePool = new();
-    private Material lineMaterial;
+    private readonly List<MeshRenderer> markerPool = new();
+    private readonly List<VehiclePart> partsInRange = new();
+    private readonly HashSet<VehiclePart> partsInRangeSet = new();
+    private readonly List<(Vector3 a, Vector3 b, Color c)> lineBuffer = new();
+    private readonly Dictionary<Color, Material> lineMaterials = new();
+    private Material markerIdleMat;
+    private Material markerAimedMat;
+    private Material markerSelectedMat;
+
+    [Header("Lift")]
+    [Tooltip("Seconds of held right-click on a lift before it is picked up.")]
+    public float liftRemoveHoldTime = 0.5f;
 
     // lift height input (hold-to-repeat)
     private float nextLiftRepeat;
     private int lastLiftDir;
+
+    // hold-right-click-to-remove
+    private LiftController rmbLift;
+    private float rmbHeldSince;
 
     private static Camera ActiveCamera
     {
@@ -55,13 +82,16 @@ public class VehicleToolController : MonoBehaviour
         if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen ||
             InventorySystem.Instance == null || InputManager.Instance == null)
         {
-            ClearFeedback();
+            // Hide, don't reset — opening the inventory mid-wiring shouldn't
+            // throw away the part you already picked.
+            HideFeedback();
             return;
         }
 
         // Lift height (Up/Down arrows / LiftOperations action) works no matter
         // which item is held — target the lift you aim at, or the nearest one.
         HandleLiftHeightInput();
+        HandleLiftRemoveHold();
 
         ItemDefinition item = InventorySystem.Instance.SelectedItem;
         ToolBehaviour mode = item != null ? item.toolBehaviour : ToolBehaviour.None;
@@ -69,7 +99,7 @@ public class VehicleToolController : MonoBehaviour
         switch (mode)
         {
             case ToolBehaviour.Connector: UpdateConnector(); break;
-            case ToolBehaviour.Lift: UpdateLift(); ClearLines(); break;
+            case ToolBehaviour.Lift: UpdateLift(); ClearFeedback(); break;
             default: ClearFeedback(); break;
         }
     }
@@ -80,9 +110,14 @@ public class VehicleToolController : MonoBehaviour
 
     void UpdateConnector()
     {
-        VehiclePart aimed = RaycastPart(connectorRange);
+        Camera cam = ActiveCamera;
+        if (cam == null) { ClearFeedback(); return; }
 
-        DrawConnectorFeedback(aimed);
+        CollectPartsInRange(cam);
+        VehiclePart aimed = PickPart(cam);
+
+        DrawConnectionPoints(aimed);
+        DrawConnectorFeedback(aimed, cam);
 
         if (InputManager.Instance.PlacePressed && aimed != null)
         {
@@ -92,8 +127,13 @@ public class VehicleToolController : MonoBehaviour
             }
             else if (aimed != selectedPart)
             {
-                VehicleManager.Instance?.RequestToggleConnection(selectedPart, aimed);
-                selectedPart = null;
+                // The server drops anything over MaxConnectDistance — don't
+                // pretend it worked (the pending wire already shows red).
+                if (InConnectRange(selectedPart, aimed))
+                {
+                    VehicleManager.Instance?.RequestToggleConnection(selectedPart, aimed);
+                    selectedPart = null;
+                }
             }
             else
             {
@@ -108,50 +148,138 @@ public class VehicleToolController : MonoBehaviour
         }
 
         // drop selection if the part got destroyed or we walked away
-        Camera camRef = ActiveCamera;
-        if (selectedPart != null && camRef != null &&
-            Vector3.Distance(selectedPart.transform.position, camRef.transform.position) >
+        if (selectedPart != null &&
+            Vector3.Distance(selectedPart.transform.position, cam.transform.position) >
             VehiclePart.MaxConnectDistance * 2f)
             selectedPart = null;
     }
 
-    void DrawConnectorFeedback(VehiclePart aimed)
-    {
-        var lines = new List<(Vector3 a, Vector3 b, Color c)>();
+    /// <summary>Mirrors the server's check in VehicleManager.RpcRequestToggleConnection.</summary>
+    static bool InConnectRange(VehiclePart a, VehiclePart b) =>
+        a != null && b != null &&
+        Vector3.Distance(a.transform.position, b.transform.position)
+            <= VehiclePart.MaxConnectDistance;
 
-        // existing wiring of whichever part we're looking at
-        VehiclePart focus = aimed != null ? aimed : selectedPart;
-        if (focus != null)
-            foreach (var c in focus.connections)
-                if (c != null)
-                    lines.Add((focus.transform.position, c.transform.position, wireColor));
+    /// <summary>Every vehicle part near the player — including ones inside geometry.</summary>
+    void CollectPartsInRange(Camera cam)
+    {
+        partsInRange.Clear();
+        partsInRangeSet.Clear();
+
+        Collider[] hits = Physics.OverlapSphere(
+            cam.transform.position, connectorRange, LayerMask.GetMask("Block"),
+            QueryTriggerInteraction.Collide);
+
+        foreach (var hit in hits)
+        {
+            if (GridSnap.FindBlock(hit.transform) is not VehiclePart part) continue;
+            if (partsInRangeSet.Add(part)) partsInRange.Add(part);
+        }
+    }
+
+    /// <summary>
+    /// The part nearest the crosshair on screen. Deliberately NOT a raycast: a
+    /// flush bearing sits inside the seam between two blocks, so nothing would
+    /// ever hit it. Ties near the crosshair go to whichever part is closer.
+    /// </summary>
+    VehiclePart PickPart(Camera cam)
+    {
+        // WorldToScreenPoint is in the CAMERA's pixel rect, which is not the
+        // screen when the camera doesn't fill it.
+        Vector2 center = cam.pixelRect.center;
+
+        VehiclePart best = null;
+        float bestScore = float.MaxValue;
+
+        foreach (var part in partsInRange)
+        {
+            if (part == null) continue;
+
+            Vector3 sp = cam.WorldToScreenPoint(part.transform.position);
+            if (sp.z <= 0.05f) continue;                 // behind the camera
+
+            float pixels = Vector2.Distance(new Vector2(sp.x, sp.y), center);
+            if (pixels > pickRadius) continue;
+
+            // Rank by offset RELATIVE TO APPARENT SIZE (pixels × distance).
+            // Raw pixel distance would let a part 10 m away that happens to sit
+            // dead centre beat the one filling your screen right in front.
+            float score = pixels * sp.z;
+            if (score >= bestScore) continue;
+
+            best = part;
+            bestScore = score;
+        }
+
+        return best;
+    }
+
+    void DrawConnectionPoints(VehiclePart aimed)
+    {
+        EnsureMarkerMaterials();
+
+        while (markerPool.Count < partsInRange.Count)
+            markerPool.Add(CreateMarker());
+
+        for (int i = 0; i < markerPool.Count; i++)
+        {
+            MeshRenderer marker = markerPool[i];
+            if (marker == null) continue;
+
+            VehiclePart part = i < partsInRange.Count ? partsInRange[i] : null;
+            marker.gameObject.SetActive(part != null);
+            if (part == null) continue;
+
+            bool highlight = part == aimed || part == selectedPart;
+
+            marker.transform.position = part.transform.position;
+            marker.transform.localScale =
+                Vector3.one * markerSize * (highlight ? 1.7f : 1f);
+            marker.sharedMaterial = part == selectedPart ? markerSelectedMat
+                                  : part == aimed ? markerAimedMat
+                                  : markerIdleMat;
+        }
+    }
+
+    void DrawConnectorFeedback(VehiclePart aimed, Camera cam)
+    {
+        lineBuffer.Clear();
+
+        // Every existing wire between parts in range, drawn once per pair.
+        foreach (var part in partsInRange)
+        {
+            if (part == null) continue;
+
+            foreach (var other in part.connections)
+            {
+                if (other == null) continue;
+
+                // Dedupe pairs where BOTH ends are on screen; a wire running off
+                // to a part outside the radius is only ever seen from this side.
+                if (partsInRangeSet.Contains(other) &&
+                    part.GetInstanceID() > other.GetInstanceID()) continue;
+
+                bool focused = part == aimed || other == aimed ||
+                               part == selectedPart || other == selectedPart;
+
+                lineBuffer.Add((part.transform.position, other.transform.position,
+                                focused ? selectedColor : wireColor));
+            }
+        }
 
         // pending connection: selected part → cursor / aimed part
         if (selectedPart != null)
         {
-            Camera cam = ActiveCamera;
             Vector3 end = aimed != null
                 ? aimed.transform.position
-                : (cam != null
-                    ? cam.transform.position + cam.transform.forward * 4f
-                    : selectedPart.transform.position);
-            lines.Add((selectedPart.transform.position, end, selectedColor));
+                : cam.transform.position + cam.transform.forward * 4f;
+
+            bool reachable = aimed == null || InConnectRange(selectedPart, aimed);
+            lineBuffer.Add((selectedPart.transform.position, end,
+                            reachable ? selectedColor : outOfRangeColor));
         }
 
-        DrawLines(lines);
-    }
-
-    /// <summary>The VehiclePart the camera is aiming at (Block layer), or null.</summary>
-    VehiclePart RaycastPart(float range)
-    {
-        Camera cam = ActiveCamera;
-        if (cam == null) return null;
-
-        Ray ray = new(cam.transform.position, cam.transform.forward);
-        if (!Physics.Raycast(ray, out RaycastHit hit, range, LayerMask.GetMask("Block")))
-            return null;
-
-        return GridSnap.FindBlock(hit.collider.transform) as VehiclePart;
+        DrawLines(lineBuffer);
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -195,6 +323,54 @@ public class VehicleToolController : MonoBehaviour
     }
 
     // ══════════════════════════════════════════════════════════════════════════
+    //  Hold right-click on a lift to pick it up (always active)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    void HandleLiftRemoveHold()
+    {
+        if (PlayerController.Instance != null && PlayerController.Instance.IsSeated)
+        {
+            rmbLift = null;
+            return;
+        }
+
+        if (!InputManager.Instance.RemoveHeld)
+        {
+            rmbLift = null;
+            return;
+        }
+
+        LiftController aimed = RaycastLift();
+
+        // Aiming somewhere else (or at a different lift) restarts the hold.
+        if (aimed == null || aimed != rmbLift)
+        {
+            rmbLift = aimed;
+            rmbHeldSince = Time.time;
+            return;
+        }
+
+        if (Time.time - rmbHeldSince < liftRemoveHoldTime) return;
+
+        VehicleManager.Instance?.RequestRemoveLift(rmbLift);
+        rmbLift = null;
+    }
+
+    /// <summary>The lift directly under the crosshair, or null.</summary>
+    LiftController RaycastLift()
+    {
+        Camera cam = ActiveCamera;
+        if (cam == null) return null;
+
+        Ray ray = new(cam.transform.position, cam.transform.forward);
+        int mask = LayerMask.GetMask("Block", "Terrain", "Default");
+
+        return Physics.Raycast(ray, out RaycastHit hit, liftRange, mask)
+            ? hit.collider.GetComponentInParent<LiftController>()
+            : null;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
     //  Lift height input (always active)
     // ══════════════════════════════════════════════════════════════════════════
 
@@ -222,18 +398,10 @@ public class VehicleToolController : MonoBehaviour
     /// <summary>The lift being aimed at, or the nearest one within range.</summary>
     LiftController FindTargetLift()
     {
-        Camera cam = ActiveCamera;
+        LiftController aimed = RaycastLift();
+        if (aimed != null) return aimed;
 
-        if (cam != null)
-        {
-            Ray ray = new(cam.transform.position, cam.transform.forward);
-            int mask = LayerMask.GetMask("Block", "Terrain", "Default");
-            if (Physics.Raycast(ray, out RaycastHit hit, liftRange, mask))
-            {
-                LiftController aimed = hit.collider.GetComponentInParent<LiftController>();
-                if (aimed != null) return aimed;
-            }
-        }
+        Camera cam = ActiveCamera;
 
         // fallback: nearest lift within range of the player
         Vector3 origin = cam != null ? cam.transform.position : transform.position;
@@ -254,14 +422,11 @@ public class VehicleToolController : MonoBehaviour
 
     void DrawLines(List<(Vector3 a, Vector3 b, Color c)> lines)
     {
-        EnsureLineMaterial();
-
         while (linePool.Count < lines.Count)
         {
             var go = new GameObject("ConnectorLine");
             go.transform.SetParent(transform, false);
             var lr = go.AddComponent<LineRenderer>();
-            lr.material = lineMaterial;
             lr.startWidth = lr.endWidth = 0.05f;
             lr.positionCount = 2;
             lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -276,15 +441,76 @@ public class VehicleToolController : MonoBehaviour
 
             linePool[i].SetPosition(0, lines[i].a);
             linePool[i].SetPosition(1, lines[i].b);
+
+            // The overlay shader doesn't multiply by vertex colour, so the
+            // colour has to come from the material, not startColor/endColor.
+            linePool[i].sharedMaterial = LineMaterialFor(lines[i].c);
             linePool[i].startColor = linePool[i].endColor = lines[i].c;
         }
     }
 
-    void EnsureLineMaterial()
+    Material LineMaterialFor(Color color)
     {
-        if (lineMaterial != null) return;
-        Shader s = Shader.Find("Sprites/Default");
-        lineMaterial = new Material(s != null ? s : Shader.Find("Unlit/Color"));
+        if (!lineMaterials.TryGetValue(color, out Material mat) || mat == null)
+        {
+            mat = MakeOverlayMaterial(color);
+            lineMaterials[color] = mat;
+        }
+        return mat;
+    }
+
+    void EnsureMarkerMaterials()
+    {
+        if (markerIdleMat != null) return;
+
+        markerIdleMat = MakeOverlayMaterial(pointColor);
+        markerAimedMat = MakeOverlayMaterial(Color.white);
+        markerSelectedMat = MakeOverlayMaterial(selectedColor);
+    }
+
+    /// <summary>
+    /// Unlit material that ignores the depth buffer, so connection points and
+    /// wires stay visible through blocks — the whole point of the overlay is
+    /// finding parts you cannot see, like a bearing inside a seam.
+    /// </summary>
+    static Material MakeOverlayMaterial(Color color)
+    {
+        Shader shader = Shader.Find("Universal Render Pipeline/Unlit")
+                     ?? Shader.Find("Unlit/Color")
+                     ?? Shader.Find("Sprites/Default");
+
+        var mat = new Material(shader);
+
+        // Set whichever colour property this shader actually declares.
+        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+        if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+
+        if (mat.HasProperty("_ZTest"))
+            mat.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
+        if (mat.HasProperty("_ZWrite")) mat.SetInt("_ZWrite", 0);
+
+        mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Overlay;
+
+        return mat;
+    }
+
+    MeshRenderer CreateMarker()
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        go.name = "ConnectionPoint";
+        go.layer = 2;                                   // Ignore Raycast
+        go.transform.SetParent(transform, false);
+
+        // Never let the marker take part in placement queries or physics.
+        var col = go.GetComponent<Collider>();
+        if (col != null) Destroy(col);
+
+        var mr = go.GetComponent<MeshRenderer>();
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = false;
+        mr.sharedMaterial = markerIdleMat;
+
+        return mr;
     }
 
     void ClearLines()
@@ -293,9 +519,34 @@ public class VehicleToolController : MonoBehaviour
             if (lr != null) lr.gameObject.SetActive(false);
     }
 
+    void ClearMarkers()
+    {
+        foreach (var mr in markerPool)
+            if (mr != null) mr.gameObject.SetActive(false);
+    }
+
+    void HideFeedback()
+    {
+        partsInRange.Clear();
+        partsInRangeSet.Clear();
+        ClearLines();
+        ClearMarkers();
+    }
+
     void ClearFeedback()
     {
         selectedPart = null;
-        ClearLines();
+        HideFeedback();
+    }
+
+    void OnDestroy()
+    {
+        foreach (var mat in lineMaterials.Values)
+            if (mat != null) Destroy(mat);
+        lineMaterials.Clear();
+
+        if (markerIdleMat != null) Destroy(markerIdleMat);
+        if (markerAimedMat != null) Destroy(markerAimedMat);
+        if (markerSelectedMat != null) Destroy(markerSelectedMat);
     }
 }

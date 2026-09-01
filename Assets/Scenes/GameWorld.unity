@@ -859,6 +859,11 @@ MonoBehaviour:
   liftRange: 25
   selectedColor: {r: 1, g: 0.75, b: 0.1, a: 1}
   wireColor: {r: 0.2, g: 0.9, b: 1, a: 1}
+  pointColor: {r: 0.55, g: 0.95, b: 1, a: 1}
+  outOfRangeColor: {r: 1, g: 0.3, b: 0.25, a: 1}
+  markerSize: 0.16
+  pickRadius: 70
+  liftRemoveHoldTime: 0.5
 --- !u!114 &772164596
 MonoBehaviour:
   m_ObjectHideFlags: 0

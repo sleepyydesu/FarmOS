@@ -518,6 +518,8 @@ MonoBehaviour:
   stepHeight: 0.5
   platform: {fileID: 551150862893465771}
   pillar: {fileID: 5095084844200152985}
+  platformThickness: 0.15
+  platformRadius: 0.9
 --- !u!65 &5769434494209736134
 BoxCollider:
   m_ObjectHideFlags: 0

@@ -103,28 +103,75 @@ public class BuildingSystem : MonoBehaviour
         }
 
         Quaternion rot = GetPartRotation(currentInfo);
-        bool valid = !blockPlacer.IsOccupiedAt(currentInfo.position);
+        Vector3 pos = GetPartPosition(currentInfo);
+        bool valid = IsPartPlacementValid(currentInfo, pos);
 
-        ghostPreview.UpdateSinglePreview(
-            selectedPrefab, currentInfo.position, rot, valid);
+        ghostPreview.UpdateSinglePreview(selectedPrefab, pos, rot, valid);
 
         if (InputManager.Instance.PlacePressed && valid)
         {
             int hotbar = InventorySystem.Instance != null
                 ? InventorySystem.Instance.SelectedHotbarIndex : 0;
             blockPlacer.RpcRequestPlace(
-                new[] { currentInfo.position }, rot, hotbar);
+                new[] { pos }, rot, hotbar, LiftNob(currentInfo));
         }
+    }
+
+    /// <summary>Prefab's flush-mount component, or null if it isn't one.</summary>
+    MountJointBlock FlushMountPrefab
+    {
+        get
+        {
+            if (selectedPrefab == null) return null;
+            var mount = selectedPrefab.GetComponent<MountJointBlock>();
+            return mount != null && mount.IsFlushMount ? mount : null;
+        }
+    }
+
+    /// <summary>
+    /// Flush mounts (bearings) go ON the face rather than in the next cell, so
+    /// nothing is wasted between the host block and whatever gets mounted.
+    /// </summary>
+    Vector3 GetPartPosition(PlacementInfo info)
+    {
+        if (FlushMountPrefab == null) return info.position;
+        return info.position - info.faceNormal * (GridSnap.GridSize * 0.5f);
+    }
+
+    bool IsPartPlacementValid(PlacementInfo info, Vector3 pos)
+    {
+        if (FlushMountPrefab == null)
+            return !blockPlacer.IsOccupiedAt(pos);
+
+        // A bearing needs a block to bolt onto, and one face takes one bearing.
+        return info.hitBlock != null &&
+               info.hitBlock.OccupiesGridCell &&
+               MountJointBlock.FlushMountAt(pos) == null;
+    }
+
+    /// <summary>NetworkObject of the lift we're building on, or null.</summary>
+    static FishNet.Object.NetworkObject LiftNob(PlacementInfo info)
+    {
+        if (info.lift == null) return null;
+        return info.lift.GetComponent<FishNet.Object.NetworkObject>();
     }
 
     Quaternion GetPartRotation(PlacementInfo info)
     {
-        // Bearings/suspensions mount onto the face you aim at (local +Y = out
-        // of the face), then R spins them around that axis.
+        // Bearings/suspensions mount onto the face you aim at (local +Y points
+        // out of it), then R spins them around that axis. Solved in the
+        // construct's frame, so a part bolted to a tilted body stays square with
+        // that body instead of snapping back to global axes.
         if (selectedPrefab.GetComponent<MountJointBlock>() != null)
-            return GridSnap.GetFaceRotation(info.faceNormal, rotationStep);
+            return GridSnap.GetMountRotation(info, Vector3.up, rotationStep);
 
-        // Other parts (seat, engine, wheel, ...) keep the construct/world
+        // Wheels: on a vertical face the AXLE (local X) points out of it, so a
+        // wheel on the side of a chassis stands up instead of lying flat; on a
+        // top/bottom face it stays upright. R spins it either way.
+        if (selectedPrefab.GetComponent<WheelBlock>() != null)
+            return GridSnap.GetWheelRotation(info, rotationStep);
+
+        // Other parts (seat, engine, fuel, ...) keep the construct/world
         // orientation, with R applying 90° yaw steps.
         return info.onBlock
             ? GridSnap.GetConstructRotation(info.rotation, rotationStep)
@@ -193,7 +240,8 @@ public class BuildingSystem : MonoBehaviour
                 {
                     int hotbar = InventorySystem.Instance != null
                         ? InventorySystem.Instance.SelectedHotbarIndex : 0;
-                    blockPlacer.RpcRequestPlace(positions, dragInfo.rotation, hotbar);
+                    blockPlacer.RpcRequestPlace(positions, dragInfo.rotation, hotbar,
+                                                LiftNob(dragInfo));
                 }
 
                 ghostPreview.ClearGhosts();
@@ -236,6 +284,15 @@ public class BuildingSystem : MonoBehaviour
 
         if (InputManager.Instance.RemovePressed && hitBlock != null)
         {
+            // Flush mounts live between cells — a drag volume makes no sense for
+            // them, so a click just removes the one you're aiming at.
+            if (!hitBlock.OccupiesGridCell)
+            {
+                blockPlacer.RpcRequestRemove(hitBlock.transform.position);
+                ghostPreview.ClearGhosts();
+                return;
+            }
+
             isDeleteDragging = true;
             deleteStartPos = hitBlock.transform.position;
             CacheDeleteAxes(blockHit.Value);

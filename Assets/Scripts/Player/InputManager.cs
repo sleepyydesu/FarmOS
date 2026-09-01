@@ -23,6 +23,7 @@ public class InputManager : MonoBehaviour
     public bool PlaceHeld { get; private set; }
     public bool PlaceReleased { get; private set; }
     public bool RemovePressed { get; private set; }
+    public bool RemoveHeld { get; private set; }
     public bool RemoveReleased { get; private set; }
     public bool RotateForward { get; private set; }
     public bool RotateBack { get; private set; }
@@ -34,6 +35,14 @@ public class InputManager : MonoBehaviour
     public float LiftUpDown { get; private set; }
     private InputAction liftAction;
     private bool liftActionSearched;
+
+    // -- Camera distance (axis: +1 pull the camera back, -1 bring it closer) --
+    // Reads the "CameraZoom" action if it exists in the Input Action Asset
+    // (1D axis: positive = X, negative = C). Falls back to those keys directly
+    // until that action is added.
+    public float CameraZoom { get; private set; }
+    private InputAction zoomAction;
+    private bool zoomActionSearched;
 
     void Awake()
     {
@@ -51,11 +60,14 @@ public class InputManager : MonoBehaviour
         ToggleLaptopPressed = false;
         ToggleBuildPressed = false;
         PlacePressed = false;
+        PlaceHeld = false;
         PlaceReleased = false;
         RemovePressed = false;
+        RemoveHeld = false;
         RotateForward = false;
         RotateBack = false;
         LiftUpDown = 0f;
+        CameraZoom = 0f;
 
         // if laptop is open, only read UI input
         if (LaptopUI.IsOpen)
@@ -81,11 +93,30 @@ public class InputManager : MonoBehaviour
         PlaceHeld = actions.Building.PlaceBlock.IsPressed();
         PlaceReleased = actions.Building.PlaceBlock.WasReleasedThisFrame();
         RemovePressed = actions.Building.RemoveBlock.WasPressedThisFrame();
+        RemoveHeld = actions.Building.RemoveBlock.IsPressed();
         RemoveReleased = actions.Building.RemoveBlock.WasReleasedThisFrame();
         RotateForward = actions.Building.RotateCycleForward.WasPressedThisFrame();
         RotateBack = actions.Building.RotateCycleBack.WasPressedThisFrame();
 
         LiftUpDown = ReadLiftUpDown();
+        CameraZoom = ReadCameraZoom();
+    }
+
+    private float ReadCameraZoom()
+    {
+        if (!zoomActionSearched)
+        {
+            zoomActionSearched = true;
+            zoomAction = actions.asset.FindAction("CameraZoom", throwIfNotFound: false);
+        }
+
+        if (zoomAction != null)
+            return zoomAction.ReadValue<float>();
+
+        // fallback: X pulls the camera back, C brings it closer
+        var k = Keyboard.current;
+        if (k == null) return 0f;
+        return (k.xKey.isPressed ? 1f : 0f) - (k.cKey.isPressed ? 1f : 0f);
     }
 
     private float ReadLiftUpDown()

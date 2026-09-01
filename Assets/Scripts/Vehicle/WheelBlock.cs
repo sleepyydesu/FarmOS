@@ -11,15 +11,18 @@
 //   • Lateral grip cancels sideways sliding; rolling resistance slows the
 //     vehicle when no throttle is applied.
 //
-// Orientation: the wheel expects local -Y to face the ground and local X to
-// be the axle (local Z = rolling direction). Place wheels upright.
+// Orientation: local X is the AXLE, local -Y is the suspension/ground
+// direction and local Z is the rolling direction. Placement points the axle
+// out of whichever face you mount the wheel on (GridSnap.GetMountRotation with
+// Vector3.right), so a wheel on the side of a chassis stands up correctly; R
+// spins it about the axle to pick which way is "up".
 using UnityEngine;
 
 public class WheelBlock : VehiclePart
 {
     [Header("Suspension")]
-    [Min(0.05f)] public float wheelRadius = 0.5f;
-    [Min(0.05f)] public float suspensionRest = 0.45f;   // travel length below block center
+    [Min(0.05f)] public float wheelRadius = 0.75f;      // 1.5 m tyre
+    [Min(0.05f)] public float suspensionRest = 0.5f;    // travel length below block center
     [Min(1f)]    public float springPerMass = 65f;       // spring constant per kg of supported mass
     [Min(0f)]    public float damperPerMass = 7f;
 

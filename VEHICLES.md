@@ -8,27 +8,40 @@
 
 ## Keys
 - **G** — debug: get all items (one of each tool, stacks of everything else)
+- **X / C** — camera distance: X pushes the camera back into third person, C pulls it in (past the closest distance it snaps to first person). The existing camera-toggle key still works.
 - **F** — interact: sit in a driver seat (F again exits), open engine settings, open fuel container, freeze/release a lift's creation
 - **R / Shift+R** — with a vehicle part selected: rotate the part; with a normal block: cycle the drag plane (as before)
 - **Up/Down arrows** (or LiftOperations) — raise/lower the lift you're aiming at (or the nearest one); hold to repeat
 - **LMB** — place / use tool; **RMB** — remove / clear wiring
+- **Hold RMB on a lift** — picks the lift up (0.5 s), whatever you're holding
 
 ## How to build a car (Scrap Mechanic flow)
-1. **Lift tool** (hotbar): click the ground → places a lift. Build blocks on its platform — the creation becomes a dynamic body. Press **E** on the lift to freeze/unfreeze it; **R / Shift+R** while aiming at it raises/lowers; click it again with the tool to pick it up. Clicking an existing creation places a lift under it and grabs it.
+1. **Lift tool** (hotbar): click the ground → places a lift. **You only ever have one lift** — placing a new one releases and despawns your previous one. Build blocks straight onto the platform: they snap to the *lift's own* grid, so the first block sits flush on the surface at any lift height and never has to line up with the world grid. Everything on the lift is frozen solid — bearings don't spin, suspensions don't sag. Press **E** on the lift to freeze/unfreeze; **R / Shift+R** while aiming at it raises/lowers (the creation rides along); click it again with the tool — or hold right-click on it — to pick it up. Clicking an existing creation places a lift under it and grabs it.
 2. Place **Driver Seat**, **Engine**, **Fuel Container**, **Wheels** (and optionally **Bearings** / **Suspensions**) on the creation. Parts place one per click and rotate with **R**; bearings and suspensions auto-orient onto the face you aim at. **F** on an engine opens its power-level menu (1–5); **F** on a fuel container shows fuel and a refill button.
-3. **Connector tool**: click part A, then part B to wire them. Full chain required to drive:
+3. **Connector tool**: holding it draws EVERY connection point in range as a marker on top of the world, plus every wire between them — so a bearing hidden inside a seam is still visible and clickable. Parts are picked by whichever marker is nearest your crosshair (relative to how big it looks), not by a raycast, which is what makes buried parts reachable. The pending wire turns red if the pair is too far apart to connect. Click part A, then part B to wire them. Full chain required to drive:
    - seat → engine
    - engine → wheels (directly, or engine → bearing → wheel)
    - engine → fuel container (starts full; no fuel = no power)
-   - wheels wired to the seat (or seat → bearing → wheel) steer too
+   - **seat → bearing** makes that bearing a STEERING bearing: A/D springs it to an angle and it re-centres when you let go
+   - wheels wired to the seat steer directly, unless they sit on a bearing's sub-body (then the bearing turns them and they're left alone)
    Clicking a wired pair again disconnects; right-click clears a part's wiring.
-4. Release the lift, press **E** on the seat: WASD drives (wheels ahead of the center of mass steer), Space/Sprint brakes, **E** exits.
+4. Release the lift, press **E** on the seat: **W/S** is throttle to the engines, **A/D** turns the bearings wired to the seat (and steers directly-wired wheels ahead of the centre of mass), Space/Sprint brakes, **E** exits.
+5. Drive off, then put the creation back on a lift: every bearing/suspension snaps back to the **rest pose it was built in**, so you always resume from the same state you designed.
 
 ## Design notes
 - **Server-authoritative**: all wiring, seating, drive input, and lift actions go through `VehicleManager` ServerRpcs; vehicle physics runs only on the server. Part prefabs carry server-auth `NetworkTransform`s.
 - **Wheels**: raycast spring/damper suspension (no WheelColliders — they break when `ConnectivityChecker` rebuilds bodies). Wheel/bearing colliders are **triggers**: grid placement still works, but the suspension carries the vehicle. Wheels expect local −Y toward the ground.
+- **Bearings are ghost blocks**: a bearing takes NO grid cell. It sits on the face between two cells, so the block it's bolted to and the block riding on it are directly adjacent with no gap — same as Scrap Mechanic. `BaseBlock.OccupiesGridCell` is false for them, so cell-occupancy lookups skip them; `ConnectivityChecker.RefreshFlushAttachments` caches which two blocks each bearing sits between, and `SplitsLink` uses that to cut the rigid link across it. A bearing needs a host block to bolt to (it can't be placed on bare terrain or straight onto a lift platform), one per face, and it's removed automatically if its host block is.
+- **Part orientation follows the body, not the world**: `GridSnap.GetMountRotation` solves the face alignment in the construct's frame, so a bearing (local +Y out of the face) bolted to a tilted creation stays square with that creation.
+- **Wheels** use `GridSnap.GetWheelRotation`, solved in **world** space: the AXLE (local X) follows the face normal and "up" is the body axis perpendicular to it that points most skyward, which is what the suspension raycast needs. On a top/bottom face the axle would be vertical and the wheel could never reach the ground, so it's stood up on a horizontal axle instead. **R** spins it either way. This cannot be decided in the host block's local frame: aiming at a bearing always reports the bearing's own local +Y as the face normal, so a local test reads every bearing as a "top face" and the wheel inherits the bearing's tipped-over rotation — that was the flat-tyre-on-a-bearing bug.
+- **Wheels are 1.5 m** across (radius 0.75, rest travel 0.5) so the chassis actually clears the ground. The trigger collider stays inside its 1 m cell; only the tyre visual overhangs.
+- **Bearing rings are 1.3 m** across — wider than a block on purpose. A flush mount sandwiched between two blocks would otherwise be completely invisible; the collar shows in the seam, and a big enough tyre or block covers it, which is the intent.
 - **Bearings**: they rotate for real. The block on the bearing's **disc side** and everything built off it become a separate rigidbody joined by a HingeJoint on the bearing axis. Wire an engine to the bearing and throttle spins the motor; no throttle = free spin. **Exception:** wheels mounted on a bearing stay rigid — they have their own suspension/drive physics (wire the wheel to the engine as usual). If the spin side loops back and touches the main body's blocks, it can't rotate and stays rigid.
 - **Suspension part** (Scrap Mechanic style): the block on its **piston side** becomes a separate rigidbody on a ConfigurableJoint that only slides along the piston axis, with a tunable spring (stiffness/damping/travel on the prefab). Both bearings and suspensions share the `MountJointBlock` split/joint machinery.
+- **Lift holds**, `LiftController`: a hold covers the *whole assembly* — the anchor body plus every body reachable through bearings/suspensions — not just the body you clicked. Each held block's pose is remembered relative to the platform surface, so the creation survives `ConnectivityChecker` rebuilding its container and rides the platform when you change height. Blocks built on the platform are handed to the lift by `BlockPlacer` (`ServerNoteBuiltOn`) so they can't drop off the moment they turn into a dynamic body.
+- **Lift build grid**: `GridSnap.GetPlacementInfo` detects a hit on the platform slab and routes it through `LiftController.BuildCell` — X/Z centred on the lift column, Y measured from the platform surface, rotation fixed to identity. Top-face hits always resolve to the first cell on the surface, so the platform's visual lerp can't shift placement while it's moving.
+- **Rest pose**: `MountJointBlock` records how its child sat the first time the joint formed. On lift capture the whole child body is moved rigidly back to that pose (outward from the anchor), then the joints are destroyed while held and rebuilt at rest on release — a joint created at a rotated pose would otherwise bake that pose into its anchors.
+- **One lift per player**: `LiftController.OwnerPlayer` is set on placement; `VehicleManager.ServerRemoveLiftsOwnedBy` releases and despawns the player's previous lift first.
 - **Engine settings**: power level 1–5 (F-menu), scales force and top speed; fuel refill is free for now (later: consume fuel items).
 - **Spawn fix**: `PlayerController` now waits for `WorldGenerator.IsComplete`, then snaps the owner onto `TerrainManager.SampleHeight` before enabling movement.
 

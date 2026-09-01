@@ -11,8 +11,23 @@ public abstract class BaseBlock : MonoBehaviour
     [Header("Connectivity")]
     public List<BaseBlock> connectedNeighbours = new();
 
+    /// <summary>
+    /// Flush mounts (bearings) bolted to or riding on this block. Rebuilt by
+    /// ConnectivityChecker each resolve; used to cut the rigid link across a
+    /// bearing even though the two blocks are directly adjacent.
+    /// </summary>
+    [System.NonSerialized] public List<MountJointBlock> attachedFlushMounts = new();
+
     [Header("State")]
     public bool isStatic = true;
+
+    /// <summary>
+    /// False for "ghost" parts that live on the face BETWEEN two cells instead
+    /// of filling one (flush-mounted bearings, Scrap Mechanic style). Those
+    /// never block placement and are skipped by cell-occupancy lookups, so the
+    /// blocks on either side of them stay flush with no gap.
+    /// </summary>
+    public virtual bool OccupiesGridCell => true;
 
     public virtual void OnPlaced() { }
     public virtual void OnRemoved()

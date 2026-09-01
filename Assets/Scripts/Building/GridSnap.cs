@@ -5,6 +5,18 @@ public static class GridSnap
 {
     public static float GridSize = 1f;
 
+    static int blockLayer = -1;
+
+    /// <summary>Cached index of the "Block" layer.</summary>
+    public static int BlockLayer
+    {
+        get
+        {
+            if (blockLayer < 0) blockLayer = LayerMask.NameToLayer("Block");
+            return blockLayer;
+        }
+    }
+
     public static Vector3 Snap(Vector3 p)
     {
         return new Vector3(
@@ -29,6 +41,56 @@ public static class GridSnap
         BaseBlock hitBlock = FindBlock(hit.collider.transform);
         Vector3 dominantNormal;
         Vector3 snappedPos;
+
+        // ── Lift platform: build on the LIFT'S grid, at any height ────────────
+        // The platform sits between world grid levels, so world snapping would
+        // shove the block into (or above) it. Snapping in lift space puts the
+        // first block flush on the surface and keeps everything on the lift
+        // axis-aligned with a constant rotation.
+        if (hitBlock == null && hit.collider.gameObject.layer == BlockLayer)
+        {
+            LiftController lift = hit.collider.GetComponentInParent<LiftController>();
+            if (lift != null && lift.IsBuildSurface(hit.collider))
+            {
+                dominantNormal = GetDominantWorldAxis(hit.normal);
+                Vector3 outward = hit.point + dominantNormal * (GridSize * 0.5f);
+                GetWorldBuildPlaneAxes(buildPlaneStep,
+                                       out Vector3 liftAxisA, out Vector3 liftAxisB);
+
+                return new PlacementInfo
+                {
+                    position = lift.BuildCell(outward, dominantNormal),
+                    rotation = Quaternion.identity,   // constant on the lift
+                    faceNormal = dominantNormal,
+                    faceRight = liftAxisA,
+                    faceUp = liftAxisB,
+                    onBlock = true,                   // lift-local grid: no world re-snap
+                    hitBlock = null,
+                    lift = lift
+                };
+            }
+        }
+
+        // ── Aiming at a flush mount (bearing) ────────────────────────────────
+        // It lives on a face, so "one cell along the normal" would land off-grid.
+        // Clicking a bearing means "put this on the bearing", so resolve straight
+        // to its child cell, in the mount's (construct-derived) frame.
+        if (hitBlock is MountJointBlock flush && flush.IsFlushMount)
+        {
+            GetConstructBuildPlaneAxes(flush.transform, buildPlaneStep,
+                                       out Vector3 mountAxisA, out Vector3 mountAxisB);
+
+            return new PlacementInfo
+            {
+                position = flush.ChildCellCenter,
+                rotation = flush.transform.rotation,
+                faceNormal = flush.MountAxis,
+                faceRight = mountAxisA,
+                faceUp = mountAxisB,
+                onBlock = true,
+                hitBlock = hitBlock
+            };
+        }
 
         if (hitBlock != null)
         {
@@ -115,6 +177,143 @@ public static class GridSnap
         return planeStep < 0 ? planeStep + 3 : planeStep;
     }
 
+    /// <summary>
+    /// Shortest axis-aligned rotation taking one unit axis onto another. Unlike
+    /// Quaternion.FromToRotation this stays deterministic (and axis-aligned) for
+    /// the 180° case, so parts never pick up an arbitrary roll.
+    /// </summary>
+    public static Quaternion AxisAlign(Vector3 fromAxis, Vector3 toAxis)
+    {
+        float d = Vector3.Dot(fromAxis, toAxis);
+
+        if (d > 0.999f) return Quaternion.identity;
+
+        if (d < -0.999f)
+        {
+            // Spin 180° about an axis PERPENDICULAR to fromAxis. Rotating about
+            // Cross(fromAxis, perp) instead would also flip the part's up axis —
+            // that's what put wheels on a -X face upside down, raycasting for
+            // ground above them and shoving the vehicle into the terrain.
+            Vector3 perp = Mathf.Abs(fromAxis.y) < 0.9f ? Vector3.up : Vector3.right;
+            return Quaternion.AngleAxis(180f, perp);
+        }
+
+        return Quaternion.FromToRotation(fromAxis, toAxis);
+    }
+
+    /// <summary>
+    /// Rotation that points a part's <paramref name="localMountAxis"/> out of the
+    /// face being aimed at, solved in the CONSTRUCT'S frame rather than the
+    /// world's — so a bearing bolted to a tilted body stays square with that
+    /// body instead of snapping to global axes. R spins around the face normal.
+    /// </summary>
+    public static Quaternion GetMountRotation(PlacementInfo info, Vector3 localMountAxis,
+                                              int rotationStep)
+    {
+        // Frame the part is bolted to: the block's own rotation, the lift's
+        // (always identity), or the world.
+        Quaternion frame = info.hitBlock != null
+            ? info.hitBlock.transform.rotation
+            : Quaternion.identity;
+
+        Vector3 localNormal = GetDominantWorldAxis(
+            Quaternion.Inverse(frame) * info.faceNormal);
+
+        Quaternion align = AxisAlign(localMountAxis, localNormal);
+        Quaternion spin = Quaternion.AngleAxis(
+            NormalizeRotationStep(rotationStep) * 90f, localNormal);
+
+        return frame * spin * align;
+    }
+
+    /// <summary>
+    /// Wheel orientation, solved in WORLD space.
+    ///
+    /// The axle (local X) points out of the face, so a wheel on a chassis side —
+    /// or on a bearing bolted to one — stands up like a car wheel. "Up" is then
+    /// the body axis perpendicular to the axle that points most skyward, which
+    /// is what `WheelBlock` needs: it raycasts along -up for the ground.
+    ///
+    /// Note this CANNOT be decided in the host's local frame. Aiming at a
+    /// bearing gives faceNormal == the bearing's own local +Y regardless of
+    /// which way the bearing faces, so a local test always says "top face" and
+    /// the wheel inherits the bearing's tipped-over rotation.
+    /// </summary>
+    public static Quaternion GetWheelRotation(PlacementInfo info, int rotationStep)
+    {
+        Quaternion frame = info.hitBlock != null
+            ? info.hitBlock.transform.rotation
+            : Quaternion.identity;
+
+        Vector3 axle = info.faceNormal.sqrMagnitude > 0.0001f
+            ? info.faceNormal.normalized
+            : frame * Vector3.right;
+
+        int step = NormalizeRotationStep(rotationStep);
+        Vector3 up;
+
+        if (Mathf.Abs(axle.y) > 0.85f)
+        {
+            // Face points straight up or down (under a chassis, on the ground,
+            // on the lift deck). An axle along the vertical would aim the
+            // suspension sideways and the wheel would never reach the ground —
+            // stand it up on a horizontal axle instead and let R yaw it.
+            axle = BodyAxisNearest(frame, Vector3.forward, Vector3.up);
+            axle = Quaternion.AngleAxis(step * 90f, Vector3.up) * axle;
+            up = BodyAxisNearest(frame, Vector3.up, axle);
+        }
+        else
+        {
+            up = BodyAxisNearest(frame, Vector3.up, axle);
+            up = Quaternion.AngleAxis(step * 90f, axle) * up;   // R spins the wheel on its axle
+        }
+
+        // LookRotation(f, u) puts local X on Cross(u, f); Cross(axle, up) makes
+        // that come out as the axle, which is the convention WheelBlock expects
+        // (X = axle, Y = suspension up, Z = rolling direction).
+        return Quaternion.LookRotation(Vector3.Cross(axle, up), up);
+    }
+
+    /// <summary>
+    /// The body axis (one of frame's ±X/±Y/±Z) closest to <paramref name="preferred"/>
+    /// while staying perpendicular to <paramref name="axle"/> — keeps parts square
+    /// with the creation instead of drifting off-grid.
+    /// </summary>
+    static Vector3 BodyAxisNearest(Quaternion frame, Vector3 preferred, Vector3 axle)
+    {
+        Vector3[] locals =
+        {
+            Vector3.right, Vector3.left,
+            Vector3.up, Vector3.down,
+            Vector3.forward, Vector3.back
+        };
+
+        Vector3 best = Vector3.zero;
+        float bestDot = float.NegativeInfinity;
+
+        foreach (var local in locals)
+        {
+            Vector3 world = frame * local;
+            if (Mathf.Abs(Vector3.Dot(world, axle)) > 0.5f) continue;   // not perpendicular
+
+            float dot = Vector3.Dot(world, preferred);
+            if (dot <= bestDot) continue;
+
+            bestDot = dot;
+            best = world;
+        }
+
+        if (best != Vector3.zero) return best.normalized;
+
+        // Degenerate frame — fall back to whatever is perpendicular.
+        Vector3 fallback = Vector3.ProjectOnPlane(preferred, axle);
+        if (fallback.sqrMagnitude < 0.0001f)
+            fallback = Vector3.ProjectOnPlane(Vector3.forward, axle);
+
+        return fallback.normalized;
+    }
+
+    /// <summary>World-aligned variant — kept for callers without a construct frame.</summary>
     public static Quaternion GetFaceRotation(Vector3 faceNormal, int rotationStep)
     {
         Vector3 normal = faceNormal.sqrMagnitude > 0.0001f

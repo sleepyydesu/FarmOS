@@ -273,6 +273,10 @@ public class VehicleManager : NetworkBehaviour
             return;
         }
 
+        // One lift per player: the old one is released and despawned first.
+        NetworkObject player = GetPlayerObject(conn);
+        ServerRemoveLiftsOwnedBy(player);
+
         // snap to terrain height so the lift always stands on the ground
         if (TerrainManager.Instance != null)
             groundPos.y = TerrainManager.Instance.SampleHeight(groundPos.x, groundPos.z);
@@ -280,9 +284,29 @@ public class VehicleManager : NetworkBehaviour
         NetworkObject nob = Instantiate(liftPrefab, groundPos, Quaternion.identity);
         ServerManager.Spawn(nob);
 
-        if (nob.TryGetComponent(out LiftController lift) && targetNob != null &&
-            targetNob.TryGetComponent(out BaseBlock block))
+        if (!nob.TryGetComponent(out LiftController lift)) return;
+
+        lift.OwnerPlayer = player;
+
+        if (targetNob != null && targetNob.TryGetComponent(out BaseBlock block))
             lift.ServerCapture(block);
+    }
+
+    /// <summary>Releases and despawns every lift belonging to this player.</summary>
+    [Server]
+    private void ServerRemoveLiftsOwnedBy(NetworkObject player)
+    {
+        if (player == null) return;
+
+        foreach (var lift in FindObjectsByType<LiftController>(FindObjectsSortMode.None))
+        {
+            if (lift == null || lift.OwnerPlayer != player) continue;
+
+            lift.ServerRelease();
+
+            if (lift.TryGetComponent(out NetworkObject nob) && nob.IsSpawned)
+                ServerManager.Despawn(nob);
+        }
     }
 
     [ServerRpc(RequireOwnership = false)]

@@ -29,6 +29,10 @@ public class ConnectivityChecker : MonoBehaviour
         foreach (var block in allBlocks)
             block.connectedNeighbours.Clear();
 
+        // Which blocks each flush bearing sits between — needed before adjacency
+        // so SplitsLink can cut the link across it.
+        MountJointBlock.RefreshFlushAttachments(allBlocks);
+
         foreach (var block in allBlocks)
             RebuildNeighbours(block);
 
@@ -48,8 +52,9 @@ public class ConnectivityChecker : MonoBehaviour
             bool touchesGround = ClusterTouchesGround(cluster);
             bool wasDynamicConstruct = ClusterWasDynamic(cluster);
             bool hangsOnBearing = ClusterContainsAny(cluster, spinChildren);
+            bool onLift = ClusterIsLiftHeld(cluster);
 
-            if (touchesGround && !wasDynamicConstruct && !hangsOnBearing)
+            if (touchesGround && !wasDynamicConstruct && !hangsOnBearing && !onLift)
                 MakeStatic(cluster);
             else
                 MakeDynamic(cluster);
@@ -57,8 +62,23 @@ public class ConnectivityChecker : MonoBehaviour
 
         CleanupEmptyBodies();
 
+        // Re-freeze anything standing on a lift BEFORE joints are rebuilt: the
+        // fresh rigidbodies are non-kinematic for a moment, and mount joints
+        // must see the final held state to decide whether to make a joint.
+        LiftController.ServerRefreshAllHolds();
+
         // Bodies may have been rebuilt — bearings/suspensions recreate joints.
         MountJointBlock.RefreshAllJoints();
+    }
+
+    /// <summary>Blocks a lift is holding are never treated as ground-anchored.</summary>
+    static bool ClusterIsLiftHeld(List<BaseBlock> cluster)
+    {
+        foreach (var block in cluster)
+            if (block != null && LiftController.IsHeld(block))
+                return true;
+
+        return false;
     }
 
     HashSet<BaseBlock> CollectMountChildren(List<BaseBlock> allBlocks)
@@ -69,7 +89,9 @@ public class ConnectivityChecker : MonoBehaviour
         {
             if (block is not MountJointBlock mount) continue;
 
-            BaseBlock child = mount.FindMountChild();
+            // CurrentChild (not FindMountChild) so a bearing that has already
+            // rotated its child away from the rest cell keeps it split off.
+            BaseBlock child = mount.CurrentChild();
             if (child != null) result.Add(child);
         }
 
@@ -87,18 +109,30 @@ public class ConnectivityChecker : MonoBehaviour
         return false;
     }
 
+    static readonly Vector3[] LocalDirs =
+    {
+        Vector3.right, Vector3.left,
+        Vector3.up, Vector3.down,
+        Vector3.forward, Vector3.back
+    };
+
     void RebuildNeighbours(BaseBlock block)
     {
-        Vector3[] localDirs =
+        // A flush mount (bearing) lives on a face, half a cell from anything —
+        // the normal 6-direction scan can't see its host. It belongs to the body
+        // it's bolted to and to nothing else; its child side is the joint.
+        if (block is MountJointBlock flush && flush.IsFlushMount)
         {
-            Vector3.right, Vector3.left,
-            Vector3.up, Vector3.down,
-            Vector3.forward, Vector3.back
-        };
+            if (flush.flushHost != null)
+                block.connectedNeighbours.Add(flush.flushHost);
+            else if (flush.flushChild != null)
+                block.connectedNeighbours.Add(flush.flushChild);   // host gone: ride the child
+            return;
+        }
 
         float checkR = GridSnap.GridSize * 0.49f;
 
-        foreach (var localDir in localDirs)
+        foreach (var localDir in LocalDirs)
         {
             Vector3 worldDir = block.transform.rotation * localDir;
             Vector3 checkPos = block.transform.position
@@ -111,6 +145,7 @@ public class ConnectivityChecker : MonoBehaviour
             {
                 BaseBlock neighbour = GridSnap.FindBlock(hit.transform);
                 if (neighbour == null || neighbour == block) continue;
+                if (!neighbour.OccupiesGridCell) continue;   // handled below
 
                 // A bearing/suspension child face is a joint, not a rigid link.
                 if (MountJointBlock.SplitsLink(block, neighbour)) continue;
@@ -118,7 +153,15 @@ public class ConnectivityChecker : MonoBehaviour
                 if (!block.connectedNeighbours.Contains(neighbour))
                     block.connectedNeighbours.Add(neighbour);
             }
+
         }
+
+        // A flush bearing belongs to the body it's bolted to (the other half of
+        // the link the mount itself made above).
+        foreach (var mount in block.attachedFlushMounts)
+            if (mount != null && mount.flushHost == block &&
+                !block.connectedNeighbours.Contains(mount))
+                block.connectedNeighbours.Add(mount);
     }
 
     bool ClusterTouchesGround(List<BaseBlock> cluster)

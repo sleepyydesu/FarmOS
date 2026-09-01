@@ -14,10 +14,19 @@ public class PlayerCamera : MonoBehaviour
     public float maxLookDown      = -80f;
 
     [Header("Third Person")]
+    [Tooltip("Current camera distance. X pushes it out, C pulls it in.")]
     public float tpDistance    = 4f;
     public float tpHeight      = 1.5f;
     public float tpSmoothSpeed = 10f;
     public LayerMask tpCollisionMask;
+
+    [Header("Camera Distance (X out / C in)")]
+    [Tooltip("Metres per second while holding X or C.")]
+    public float zoomSpeed   = 6f;
+    [Tooltip("Furthest the camera can pull back.")]
+    public float maxDistance = 10f;
+    [Tooltip("Closest third-person distance; pulling in past this snaps to first person.")]
+    public float minDistance = 1.5f;
 
     // ── Runtime state ─────────────────────────────────────────────────────────
     public bool      IsFirstPerson { get; private set; } = true;
@@ -81,6 +90,7 @@ public class PlayerCamera : MonoBehaviour
         if (InputManager.Instance.ToggleCameraPressed)
             SetFirstPerson(!IsFirstPerson);
 
+        HandleCameraDistance();
         HandleMouseLook();
     }
 
@@ -88,6 +98,35 @@ public class PlayerCamera : MonoBehaviour
     {
         if (!active || IsFirstPerson) return;
         UpdateThirdPersonCamera();
+    }
+
+    // ── Camera distance (X = back, C = closer) ────────────────────────────────
+
+    void HandleCameraDistance()
+    {
+        float zoom = InputManager.Instance.CameraZoom;
+        if (Mathf.Abs(zoom) < 0.01f) return;
+
+        // Pushing out from first person drops straight into third person at the
+        // closest over-the-shoulder distance; pulling in past it snaps back.
+        if (IsFirstPerson)
+        {
+            if (zoom <= 0f) return;
+            tpDistance = minDistance;
+            SetFirstPerson(false);
+            return;
+        }
+
+        tpDistance += zoom * zoomSpeed * Time.deltaTime;
+
+        if (tpDistance < minDistance)
+        {
+            tpDistance = minDistance;
+            SetFirstPerson(true);
+            return;
+        }
+
+        tpDistance = Mathf.Min(tpDistance, maxDistance);
     }
 
     // ── Mouse look ────────────────────────────────────────────────────────────
@@ -100,8 +139,16 @@ public class PlayerCamera : MonoBehaviour
         xRotation =  Mathf.Clamp(xRotation - look.y, maxLookDown, maxLookUp);
 
         // Use world rotation so a spawner parent doesn't offset us
-        transform.rotation          = Quaternion.Euler(0f,        yRotation, 0f);
-        cam.transform.localRotation = Quaternion.Euler(xRotation, 0f,        0f);
+        transform.rotation = Quaternion.Euler(0f, yRotation, 0f);
+
+        // In third person the camera is unparented, so localRotation IS world
+        // rotation — writing pitch-only there would swing its forward to +Z for
+        // the whole Update phase, and everything that raycasts from the camera
+        // (block placement, tools) would aim at nothing.
+        if (IsFirstPerson)
+            cam.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
+        else
+            cam.transform.rotation = Quaternion.Euler(xRotation, yRotation, 0f);
     }
 
     // ── First / Third person ──────────────────────────────────────────────────
@@ -119,16 +166,33 @@ public class PlayerCamera : MonoBehaviour
         else
         {
             cam.transform.SetParent(null);
+
+            // Start from the shoulder position instead of lerping in from
+            // wherever the camera happened to be left.
+            cam.transform.position = ThirdPersonTarget(out Vector3 pivot);
+            cam.transform.LookAt(pivot);
         }
+    }
+
+    Vector3 ThirdPersonTarget(out Vector3 pivot)
+    {
+        pivot = transform.position + Vector3.up * tpHeight;
+
+        // Orbit from the accumulated look angles rather than the camera's own
+        // forward — LateUpdate re-aims the camera every frame, so feeding that
+        // back in would let the rig drift.
+        Quaternion orbit = Quaternion.Euler(xRotation, yRotation, 0f);
+        Vector3 desired = pivot - orbit * Vector3.forward * tpDistance;
+
+        if (Physics.Linecast(pivot, desired, out RaycastHit hit, tpCollisionMask))
+            desired = hit.point + hit.normal * 0.2f;
+
+        return desired;
     }
 
     void UpdateThirdPersonCamera()
     {
-        Vector3 pivot   = transform.position + Vector3.up * tpHeight;
-        Vector3 desired = pivot - transform.forward * tpDistance + Vector3.up * tpHeight * 0.5f;
-
-        if (Physics.Linecast(pivot, desired, out RaycastHit hit, tpCollisionMask))
-            desired = hit.point + hit.normal * 0.2f;
+        Vector3 desired = ThirdPersonTarget(out Vector3 pivot);
 
         cam.transform.position = Vector3.Lerp(cam.transform.position, desired,
                                               Time.deltaTime * tpSmoothSpeed);

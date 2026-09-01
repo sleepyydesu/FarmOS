@@ -8,8 +8,12 @@
 //           server FixedUpdate feeds connected engines & steers wheels
 //   exit:   client E → RpcRequestExitSeat → observers clear occupant
 //
-// Wheels ahead of the vehicle's center of mass (relative to seat forward)
-// steer; the rest just drive. Engines must be wired with the Connector tool.
+// Controls: W/S is throttle to the wired engines, A/D steers.
+//   • A/D turns every BEARING wired to this seat (Scrap Mechanic style) — the
+//     bearing springs to an angle and re-centres when released.
+//   • Wheels wired to the seat and sitting on the seat's own body still steer
+//     directly, so a build with no bearings drives as before. A wheel on a
+//     bearing's sub-body is left alone: the bearing already turns it.
 using System.Collections.Generic;
 using FishNet.Object;
 using UnityEngine;
@@ -104,6 +108,13 @@ public class DriverSeatBlock : VehiclePart
         foreach (var w in GetConnected<WheelBlock>(throughBearings: true))
             if (!steerableWheels.Contains(w)) steerableWheels.Add(w);
 
+        // A/D turns the bearings wired to this seat. Kept up even when empty
+        // (steer is 0 then) so a parked vehicle holds its wheels straight
+        // instead of letting the whole steering assembly swing loose.
+        foreach (var bearing in GetConnected<BearingBlock>())
+            if (bearing != null && bearing.Body == Body)
+                bearing.SetSteer(steer);
+
         if (rb == null) return;
 
         Vector3 com = rb.worldCenterOfMass;
@@ -111,9 +122,17 @@ public class DriverSeatBlock : VehiclePart
 
         foreach (var wheel in steerableWheels)
         {
-            if (wheel == null || wheel.Body != Body) continue;
+            if (wheel == null) continue;
 
             wheel.SetBrake(brake);
+
+            // A wheel on another body hangs off a bearing — that bearing already
+            // turns it, so don't steer it a second time.
+            if (wheel.Body != Body)
+            {
+                wheel.SetSteer(0f);
+                continue;
+            }
 
             // front wheels (ahead of center of mass along seat forward) steer
             float ahead = Vector3.Dot(wheel.transform.position - com, fwd);
