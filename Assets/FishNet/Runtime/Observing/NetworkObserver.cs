@@ -132,6 +132,12 @@ namespace FishNet.Observing
         /// Becomes true if there are non-timed, normal conditions.
         /// </summary>
         private bool _hasNormalConditions;
+        /// <summary>
+        /// Conditions this NetworkObserver instantiated, and which are therefore safe to destroy.
+        /// Unity 6.5 removed Object.GetInstanceID, which was previously used to detect a clone by
+        /// its negative id, so clones are tracked explicitly instead.
+        /// </summary>
+        private readonly HashSet<ObserverCondition> _instantiatedConditions = new();
         #endregion
 
         /// <summary>
@@ -155,16 +161,16 @@ namespace FishNet.Observing
                 foreach (ObserverCondition item in _observerConditions)
                 {
                     item.Deinitialize(destroyed);
-                    /* Use GetInstanceId to ensure the object is actually
-                     * instantiated. If Id is negative, then it's instantiated
-                     * and not a reference to the original object. */
-                    if (destroyed && item.GetInstanceID() < 0)
+                    /* Only destroy conditions this component instantiated; the rest are
+                     * references to the shared ScriptableObject asset. */
+                    if (destroyed && _instantiatedConditions.Contains(item))
                         Destroy(item);
                 }
 
                 // Clean up lists.
                 if (destroyed)
                 {
+                    _instantiatedConditions.Clear();
                     _observerConditions.Clear();
                     CollectionCaches<ObserverCondition>.Store(_timedConditions);
                     CollectionCaches<NetworkConnection>.Store(_nonTimedMet);
@@ -222,6 +228,8 @@ namespace FishNet.Observing
                 List<ObserverCondition> nonTimedConditions = CollectionCaches<ObserverCondition>.RetrieveList();
                 List<ObserverCondition> timedConditions = CollectionCaches<ObserverCondition>.RetrieveList();
 
+                _instantiatedConditions.Clear();
+
                 foreach (ObserverCondition condition in _observerConditions)
                 {
                     if (condition == null)
@@ -234,6 +242,7 @@ namespace FishNet.Observing
                      * once in the scene. Double-edged sword of using scriptable
                      * objects for conditions. */
                     ObserverCondition ocCopy = Instantiate(condition);
+                    _instantiatedConditions.Add(ocCopy);
 
                     //Condition type.
                     ObserverConditionType oct = ocCopy.GetConditionType();

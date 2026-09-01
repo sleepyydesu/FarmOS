@@ -101,7 +101,9 @@ namespace WaterSystem
 
         private void OnEnable()
         {
-            _guid = gameObject.GetInstanceID();
+            // Unity 6.5: GetInstanceID is obsolete. _guid is only a local dictionary key for the
+            // wave job system, so a hash of the 64-bit EntityId is an equivalent identifier.
+            _guid = gameObject.GetEntityId().GetHashCode();
             Init();
             LocalToWorldConversion();
         }

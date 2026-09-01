@@ -46,6 +46,7 @@ GameObject:
   - component: {fileID: 6429253079928074858}
   - component: {fileID: 4588889476617258813}
   - component: {fileID: 8725317041361870439}
+  - component: {fileID: 2898799256424214500}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -217,6 +218,9 @@ MonoBehaviour:
   tpCollisionMask:
     serializedVersion: 2
     m_Bits: 0
+  zoomSpeed: 6
+  maxDistance: 10
+  minDistance: 1.5
 --- !u!114 &8725317041361870439
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -263,6 +267,23 @@ MonoBehaviour:
     X: 0
     Y: 0
     Z: 0
+--- !u!114 &2898799256424214500
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4837449565047032006}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 44f66a4519984264eb2e0c0241e7cb8b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FarmOS.DronePlacer
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 7978301740338494287}
+  _networkObjectCache: {fileID: 0}
+  placeRange: 10
+  hoverHeight: 0.8
 --- !u!1 &5504463174386830376
 GameObject:
   m_ObjectHideFlags: 0

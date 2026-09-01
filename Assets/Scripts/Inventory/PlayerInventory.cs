@@ -233,6 +233,19 @@ public class PlayerInventory : NetworkBehaviour
     public bool ServerTryAdd(ItemDefinition item, int amount = 1)
         => ServerAdd(item, amount) == 0;
 
+    /// <summary>Remove items from one slot on the server (e.g. deploying a drone). True on success.</summary>
+    [Server]
+    public bool ServerConsume(int slotIndex, int amount = 1)
+    {
+        if (!IsValidIndex(slotIndex) || amount <= 0) return false;
+        NetworkItemStack s = slots[slotIndex];
+        if (s.IsEmpty || s.amount < amount) return false;
+        slots[slotIndex] = s.amount - amount <= 0
+            ? NetworkItemStack.Empty
+            : new NetworkItemStack { itemId = s.itemId, amount = s.amount - amount };
+        return true;
+    }
+
     [Server]
     private int ServerAddToRange(ItemDefinition item, int amount, int from, int to)
     {

@@ -48,7 +48,7 @@ namespace FishNet.Serializing.Helping
             if (!a.IsValid() || !b.IsValid())
                 return false;
 
-            if (a.handle != 0 || b.handle != 0)
+            if (a.handle != SceneHandle.None || b.handle != SceneHandle.None)
                 return a.handle == b.handle;
 
             return a.name == b.name;

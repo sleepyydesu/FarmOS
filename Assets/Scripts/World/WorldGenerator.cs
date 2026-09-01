@@ -71,15 +71,60 @@ public class WorldGenerator : MonoBehaviour
         IsGenerating = true;
         IsComplete   = false;
 
-        // A menu-driven New World setup overrides the inspector seed/difficulty.
-        if (PendingWorldSettings.TryConsume(out int pendingSeed, out Difficulty pendingDifficulty))
+        // ── Multiplayer: a JOINING client must use the HOST's seed, not its own ──
+        if (FishNet.InstanceFinder.IsClientOnlyStarted)
         {
-            worldSeed        = pendingSeed;
-            ActiveDifficulty = pendingDifficulty;
+            Debug.Log("WorldGenerator: waiting for world seed from server…");
+            float waited = 0f;
+            while ((WorldSync.Instance == null || WorldSync.Instance.Seed == 0) && waited < 30f)
+            {
+                waited += Time.deltaTime;
+                yield return null;
+            }
+
+            if (WorldSync.Instance != null && WorldSync.Instance.Seed != 0)
+            {
+                ActiveSeed       = WorldSync.Instance.Seed;
+                ActiveDifficulty = WorldSync.Instance.WorldDifficulty;
+                Debug.Log($"WorldGenerator: received seed {ActiveSeed} from server.");
+            }
+            else
+            {
+                Debug.LogError("WorldGenerator: no seed from server after 30s — generating a local " +
+                               "world that will NOT match the host's. Is WorldSync in the scene?");
+                ActiveSeed = worldSeed != 0 ? worldSeed : Random.Range(1, int.MaxValue);
+            }
+        }
+        else
+        {
+            // Host / singleplayer / offline: resolve the seed locally.
+            // A menu-driven New World setup overrides the inspector seed/difficulty.
+            if (PendingWorldSettings.TryConsume(out int pendingSeed, out Difficulty pendingDifficulty))
+            {
+                worldSeed        = pendingSeed;
+                ActiveDifficulty = pendingDifficulty;
+            }
+
+            // Resolve seed: 0 → pick a random one
+            ActiveSeed = worldSeed != 0 ? worldSeed : Random.Range(1, int.MaxValue);
+
+            // Publish to joining clients (scene NetworkObjects can spawn a few
+            // frames after Start, so wait for WorldSync briefly).
+            if (FishNet.InstanceFinder.IsServerStarted)
+            {
+                float waited = 0f;
+                while ((WorldSync.Instance == null || !WorldSync.Instance.IsSpawned) && waited < 5f)
+                {
+                    waited += Time.deltaTime;
+                    yield return null;
+                }
+                if (WorldSync.Instance != null && WorldSync.Instance.IsSpawned)
+                    WorldSync.Instance.ServerSetWorld(ActiveSeed, ActiveDifficulty);
+                else
+                    Debug.LogWarning("WorldGenerator: WorldSync not found — joining clients will get the wrong world.");
+            }
         }
 
-        // Resolve seed: 0 → pick a random one
-        ActiveSeed = worldSeed != 0 ? worldSeed : Random.Range(1, int.MaxValue);
         Debug.Log($"Generating world with seed {ActiveSeed} (difficulty: {ActiveDifficulty})...");
 
         // Push seed into terrain noise settings

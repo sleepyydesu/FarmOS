@@ -34,6 +34,11 @@ public class PlayerController : NetworkBehaviour
     // the spawn point.
     private bool spawnGrounded;
 
+    // Offline / editor testing (same pattern as PlayerCamera): scenes without a
+    // NetworkManager (e.g. TestScene) never spawn network objects, so this
+    // controller takes local control instead of waiting for FishNet.
+    private bool offlineMode;
+
     void Awake()
     {
         cc = GetComponent<CharacterController>();
@@ -44,6 +49,20 @@ public class PlayerController : NetworkBehaviour
             gc.transform.SetParent(transform);
             gc.transform.localPosition = new Vector3(0f, -cc.height * 0.5f - 0.05f, 0f);
             groundCheck = gc.transform;
+        }
+    }
+
+    void Start()
+    {
+        // Offline / editor testing: without a NetworkManager in the game,
+        // FishNet can never spawn us — drive the controller locally.
+        if (FishNet.InstanceFinder.NetworkManager == null)
+        {
+            offlineMode = true;
+            Instance = this;
+            cc.enabled = true;
+            Debug.Log("PlayerController: no NetworkManager found — offline dev mode enabled.");
+            StartCoroutine(SnapToTerrainWhenReady());
         }
     }
 
@@ -91,7 +110,7 @@ public class PlayerController : NetworkBehaviour
 
     void Update()
     {
-        if (!IsOwner) return;
+        if (!offlineMode && !IsOwner) return;
         if (!spawnGrounded) return;
         if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen) return;
 

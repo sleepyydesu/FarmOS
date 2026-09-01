@@ -15,6 +15,16 @@ public class DebugItemGiver : MonoBehaviour
         if (Keyboard.current == null || !Keyboard.current.gKey.wasPressedThisFrame) return;
         if (LaptopUI.IsOpen || InventorySystem.IsSearchFocused) return;
 
+        // Route through a ServerRpc so it also works for JOINING clients —
+        // ServerAdd is a [Server] method and only works when called on the host.
+        var placer = FarmOS.DronePlacer.LocalInstance;
+        if (placer != null)
+        {
+            placer.RpcRequestDebugItems(amount);
+            Debug.Log($"DebugItemGiver: requested items from server ({amount}x stackables, 1x non-stackables).");
+            return;
+        }
+
         PlayerInventory inv = PlayerInventory.LocalInstance;
         if (inv == null) { Debug.LogWarning("DebugItemGiver: no local PlayerInventory."); return; }
 

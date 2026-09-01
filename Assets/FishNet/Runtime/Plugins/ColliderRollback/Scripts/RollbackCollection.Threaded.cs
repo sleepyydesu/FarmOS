@@ -1,8 +1,9 @@
-#if FISHNET_THREADED_COLLIDER_ROLLBACK
+﻿#if FISHNET_THREADED_COLLIDER_ROLLBACK
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using FishNet.Managing;
+using FishNet.Managing.Scened;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Jobs.LowLevel.Unsafe;
@@ -204,7 +205,7 @@ namespace FishNet.Component.ColliderRollback
 			_colliderRollbacksTAA.Add(colliderRollback.transform);
 			_colliderRollbacksSnapshots.ResizeUninitialized(newColliderRollbacksCount);
 			_colliderRollbacksRolledBackMask.Add(0);
-			_colliderRollbacksSceneHandles.Add(colliderRollback.gameObject.scene.handle);
+			_colliderRollbacksSceneHandles.Add(colliderRollback.gameObject.scene.HandleId());
 			_colliderRollbacksLerpFrames.Add(0);
 			_colliderRollbacksBoundingBoxData.Add(colliderRollback.GetBoundingBoxData());
 

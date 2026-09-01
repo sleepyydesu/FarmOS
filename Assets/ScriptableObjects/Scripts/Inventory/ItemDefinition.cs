@@ -38,6 +38,11 @@ public class ItemDefinition : ScriptableObject
     [Tooltip("Max HP when placed. 0 = indestructible.")]
     [Min(0)] public int blockDurability = 100;
 
+    [Header("Deployable  (drones, drills — programmable machines placed in the world)")]
+    [Tooltip("If set, placing this item spawns this networked prefab in the world, " +
+             "owned by the player who placed it (they control it from their laptop).")]
+    public GameObject deployablePrefab;
+
     [Header("Tool Behaviour")]
     [Tooltip("Special behaviour while this Tool is the selected hotbar item.\n" +
              "Connector = wire vehicle parts together. Lift = place/adjust a vehicle lift.")]
@@ -53,6 +58,7 @@ public class ItemDefinition : ScriptableObject
 
     // ── Helpers ───────────────────────────────────────────────────────────────
     public bool  IsBlock            => category == ItemCategory.Block && blockPrefab != null;
+    public bool  IsDeployable       => deployablePrefab != null;
     public bool  HasHeldModel       => heldPrefab != null;
     public int   MaxStack           => Mathf.Max(1, maxStack);
     public float EffectiveWeight    => IsBlock ? blockWeight : weight;

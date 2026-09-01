@@ -1,4 +1,4 @@
-// Scripts/Vehicle/VehicleToolController.cs
+﻿// Scripts/Vehicle/VehicleToolController.cs
 //
 // Client-side handler for the two held vehicle tools (selected hotbar item's
 // ItemDefinition.toolBehaviour decides the mode):
@@ -257,7 +257,7 @@ public class VehicleToolController : MonoBehaviour
                 // Dedupe pairs where BOTH ends are on screen; a wire running off
                 // to a part outside the radius is only ever seen from this side.
                 if (partsInRangeSet.Contains(other) &&
-                    part.GetInstanceID() > other.GetInstanceID()) continue;
+                    part.GetEntityId() > other.GetEntityId()) continue;
 
                 bool focused = part == aimed || other == aimed ||
                                part == selectedPart || other == selectedPart;
