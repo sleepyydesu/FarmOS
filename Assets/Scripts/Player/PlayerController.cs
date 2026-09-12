@@ -1,4 +1,5 @@
 ﻿// Scripts/Player/PlayerController.cs
+using System.Collections.Generic;
 using FishNet.Object;
 using UnityEngine;
 
@@ -110,6 +111,11 @@ public class PlayerController : NetworkBehaviour
 
     void Update()
     {
+        // Runs for EVERY copy of the player, remote ones on the server included
+        // — that is where vehicle physics is simulated. Must come before the
+        // owner early-out below.
+        TryRestoreBodyCollision();
+
         if (!offlineMode && !IsOwner) return;
         if (!spawnGrounded) return;
         if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen) return;
@@ -146,6 +152,108 @@ public class PlayerController : NetworkBehaviour
         velocity = Vector3.zero;
     }
 
+    // ── Body collision while seated ───────────────────────────────────────────
+    //
+    // THIS IS WHAT WAS TEARING STEERING ASSEMBLIES OFF VEHICLES.
+    //
+    // The 'PlayerBody' child is the capsule primitive used as the player's
+    // visual, and it still carries the CapsuleCollider that CreatePrimitive
+    // gives it. It has no Rigidbody, so PhysX treats it as STATIC WORLD
+    // GEOMETRY — immovable, infinitely heavy — that we happen to teleport every
+    // frame.
+    //
+    // Seated, HandleSeated() snaps the player onto the seat anchor, which buries
+    // that capsule ~1 m into the seat block and ~0.1 m into the chassis deck.
+    // The contact solver then tries to push the vehicle out of an immovable
+    // object at full strength, every step. Measured live: ~1.6e4 N·s of impulse
+    // per 0.02 s step (~8e5 N) shoving the chassis DOWN into the ground. The
+    // chassis itself shrugs that off, but anything hanging off it on a joint
+    // and also touching the ground — the blocks on a steering bearing — sits in
+    // that load path, so the hinge carried ~1.2e5 N standing and snapped at its
+    // 5e5 N break limit. Disabling this one collider dropped the same hinge to
+    // ~3e3 N (its honest share of the chassis weight) in a single step.
+    //
+    // The CharacterController (already disabled while seated) is not affected.
+
+    /// <summary>Every collider on the player except the CharacterController.</summary>
+    private readonly List<Collider> bodyColliders = new();
+    private bool bodyCollidersCached;
+    private bool bodyCollisionRestorePending;
+    private static readonly Collider[] overlapBuffer = new Collider[16];
+
+    private void CacheBodyColliders()
+    {
+        if (bodyCollidersCached) return;
+        bodyCollidersCached = true;
+
+        foreach (var col in GetComponentsInChildren<Collider>(true))
+            if (col != null && col is not CharacterController && !col.isTrigger)
+                bodyColliders.Add(col);
+    }
+
+    /// <summary>
+    /// Called on EVERY machine (server included) by DriverSeatBlock when this
+    /// player sits down or gets up. Not only on the owner: the server simulates
+    /// the vehicle, and its copy of a remote player carries the same collider.
+    /// </summary>
+    public void SetSeatedCollision(bool seated)
+    {
+        CacheBodyColliders();
+
+        if (seated)
+        {
+            bodyCollisionRestorePending = false;
+            foreach (var col in bodyColliders)
+                if (col != null) col.enabled = false;
+        }
+        else
+        {
+            // Deferred, not immediate. On the server a remote player's transform
+            // is still at the seat until the next NetworkTransform update, and
+            // re-enabling there would bury the capsule in the vehicle again for a
+            // few ticks — the exact shove this exists to prevent.
+            bodyCollisionRestorePending = true;
+        }
+    }
+
+    /// <summary>Re-enables the body colliders once they no longer overlap a moving body.</summary>
+    private void TryRestoreBodyCollision()
+    {
+        if (!bodyCollisionRestorePending) return;
+        if (IsSeated) return;
+        if (OverlapsDynamicBody()) return;
+
+        bodyCollisionRestorePending = false;
+        foreach (var col in bodyColliders)
+            if (col != null) col.enabled = true;
+    }
+
+    /// <summary>
+    /// Whether the player's capsule volume intersects a non-kinematic
+    /// rigidbody. Measured from the CharacterController's dimensions (same size
+    /// as the body capsule) because a disabled collider reports zero bounds.
+    /// Shrunk slightly so merely standing against a vehicle doesn't count.
+    /// </summary>
+    private bool OverlapsDynamicBody()
+    {
+        Vector3 up = transform.up;
+        Vector3 centre = transform.TransformPoint(cc.center);
+        float radius = cc.radius * 0.9f;
+        float half = Mathf.Max(0f, cc.height * 0.5f - cc.radius);
+
+        int n = Physics.OverlapCapsuleNonAlloc(centre + up * half, centre - up * half, radius,
+                                               overlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            Collider col = overlapBuffer[i];
+            if (col == null || col.transform.IsChildOf(transform)) continue;
+
+            Rigidbody rb = col.attachedRigidbody;
+            if (rb != null && !rb.isKinematic) return true;
+        }
+        return false;
+    }
+
     void HandleSeated()
     {
         // Follow the seat (the seat may be moving with a vehicle).
@@ -154,7 +262,8 @@ public class PlayerController : NetworkBehaviour
 
         // Drive input → server (server-authoritative vehicle physics).
         Vector2 move = InputManager.Instance.MoveInput;
-        bool brake = InputManager.Instance.JumpPressed || InputManager.Instance.IsSprinting;
+        // Held, not pressed: a one-frame brake is no brake.
+        bool brake = InputManager.Instance.JumpHeld || InputManager.Instance.IsSprinting;
         VehicleManager.Instance?.SendDriveInput(currentSeat, move, brake);
 
         // E exits the seat.

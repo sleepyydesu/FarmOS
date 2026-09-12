@@ -437,7 +437,13 @@ public class LiftController : NetworkBehaviour
 
         foreach (var hit in hits)
         {
-            BaseBlock block = GridSnap.FindBlock(hit.transform);
+            // Merged collision: the collider belongs to the construct, so ask
+            // the construct which of its blocks is nearest the platform.
+            Construct c = Construct.FromCollider(hit);
+            BaseBlock block = c != null
+                ? c.NearestBlock(center)
+                : GridSnap.FindBlockComponent(hit.transform);
+
             DynamicBody body = GetBody(block);
             if (body != null && seen.Add(body))
                 ServerCapture(block, true);
@@ -505,8 +511,22 @@ public class LiftController : NetworkBehaviour
         foreach (var body in assembly)
         {
             if (body == null) continue;
+
             foreach (var col in body.GetComponentsInChildren<Collider>())
-                lowest = Mathf.Min(lowest, col.bounds.min.y);
+            {
+                // Structural blocks keep a DISABLED collider (the construct
+                // provides merged collision for them), and a disabled collider
+                // reports a zero-size bounds at the world origin. Counting those
+                // put the "lowest point" at y=0 and shunted the whole creation
+                // up by the platform height on capture. Triggers are not
+                // geometry either.
+                if (col == null || !col.enabled || col.isTrigger) continue;
+
+                float y = col.bounds.min.y;
+                if (float.IsNaN(y) || float.IsInfinity(y)) continue;
+
+                lowest = Mathf.Min(lowest, y);
+            }
         }
 
         if (lowest != float.MaxValue) return lowest;

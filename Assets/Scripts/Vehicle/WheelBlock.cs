@@ -1,166 +1,168 @@
 // Scripts/Vehicle/WheelBlock.cs
 //
-// Placeholder wheel with Scrap-Mechanic-style spring/damper suspension.
+// A Scrap Mechanic wheel: a PHYSICAL tyre. It rolls on the ground because it
+// really is round and really is spinning — nothing here pushes the vehicle.
 //
-// Physics model (server only — clients just see synced block transforms):
-//   • The wheel's collider is a TRIGGER, so the vehicle never rests on the
-//     wheel mesh itself. Instead a raycast spring (suspension) pushes the
-//     DynamicBody's rigidbody up from the ground.
-//   • Drive force (set by a connected EngineBlock every server tick) is
-//     applied along the steered forward direction while grounded.
-//   • Lateral grip cancels sideways sliding; rolling resistance slows the
-//     vehicle when no throttle is applied.
+//   • Put it on a BEARING. Wire an ENGINE to that bearing and the bearing's
+//     hinge motor spins the wheel; tyre friction against the ground is what
+//     drives the creation. Wire a DRIVER SEAT to a bearing further up the
+//     chain and A/D steers it.
+//   • No built-in suspension. A wheel is rigid unless there is a SUSPENSION
+//     part somewhere between it and the chassis — then that part's spring is
+//     the suspension, exactly like building one in Scrap Mechanic.
+//   • A wheel bolted straight onto a block (no bearing) cannot turn. It is a
+//     skid, which is what it would be in Scrap Mechanic too.
+//   • Wheels take no wires. The engine and the seat talk to BEARINGS.
 //
-// Orientation: local X is the AXLE, local -Y is the suspension/ground
-// direction and local Z is the rolling direction. Placement points the axle
-// out of whichever face you mount the wheel on (GridSnap.GetMountRotation with
-// Vector3.right), so a wheel on the side of a chassis stands up correctly; R
-// spins it about the axle to pick which way is "up".
+// WHY THIS REPLACED THE RAYCAST WHEEL
+// ───────────────────────────────────
+// The old wheel was a spring-damper raycast that applied suspension and tyre
+// forces itself, and only ran when the wheel was NOT on an engine-driven
+// bearing. On a bearing wired to an engine it switched itself off and its only
+// collider was a trigger, so it touched nothing at all: the car stood on its
+// structural blocks, the engine spun wheels in mid-air, and the steering
+// columns were dragged along the ground carrying the vehicle's weight.
+//
+// Collider: one SphereCollider sized to the tyre mesh. A sphere is the
+// smoothest thing PhysX can roll (a convex cylinder thumps once per facet), and
+// because the bearing's hinge only lets the wheel spin about its axle, a
+// sphere behaves as a wheel — it rolls forward freely and has to SLIDE to move
+// sideways, which is where cornering grip comes from. The sphere is wider than
+// the tyre, so a wheel's construct ignores collision with the rest of its own
+// creation (see Construct.RefreshCollisionIgnores).
+//
+// The original trigger BoxCollider stays: it is what the connector, part menu
+// and build tools raycast.
 using UnityEngine;
 
 public class WheelBlock : VehiclePart
 {
-    [Header("Suspension")]
-    [Min(0.05f)] public float wheelRadius = 0.75f;      // 1.5 m tyre
-    [Min(0.05f)] public float suspensionRest = 0.5f;    // travel length below block center
-    [Min(1f)]    public float springPerMass = 65f;       // spring constant per kg of supported mass
-    [Min(0f)]    public float damperPerMass = 7f;
+    [Header("Tyre")]
+    [Tooltip("Fallback tyre radius (m), used only when the 'Tire' mesh can't be " +
+             "measured. The collider is sized from the visible tyre so the wheel " +
+             "never sinks into the ground or floats above it.")]
+    [Min(0.05f)] public float wheelRadius = 0.75f;
 
-    [Header("Drive & Grip")]
-    [Min(0f)] public float lateralGrip = 5f;             // sideways velocity cancellation
-    [Min(0f)] public float rollingResistance = 0.6f;
-    [Min(0f)] public float brakeStrength = 6f;
-    [Min(0f)] public float maxSteerAngle = 32f;
+    [Tooltip("Tyre friction coefficient against the ground.")]
+    [Min(0.1f)] public float grip = 1.1f;
+
+    /// <summary>Unused since wheels lost their built-in suspension (use a Suspension part). Kept for the editor setup menu.</summary>
+    [HideInInspector] public float suspensionRest = 0.5f;
 
     [Header("Visual (auto-found: child named 'Visual')")]
     public Transform visual;
 
-    // ── Runtime state (server sets, visuals read) ─────────────────────────────
-    public bool  IsGrounded { get; private set; }
-    private float driveForce;       // N, set by EngineBlock each server tick
-    private float steerAngle;       // deg, set by DriverSeatBlock each server tick
-    private bool  braking;
+    /// <summary>Radius (m) of the rolling collider.</summary>
+    public float TyreRadius => tyre != null ? tyre.radius : wheelRadius;
 
-    private float spinDegrees;
-    private Vector3 lastPos;
+    /// <summary>
+    /// Whether the tyre is touching something outside its own creation.
+    /// Diagnostics only (Construct's joint-break report), so it is a query made
+    /// when asked, not something maintained every step. (Collision messages
+    /// go to the Rigidbody's GameObject — the construct — not to this block,
+    /// so OnCollisionStay here would never fire.)
+    /// </summary>
+    public bool IsGrounded
+    {
+        get
+        {
+            if (tyre == null) return false;
 
-    // cached siblings for mass share (refreshed on reparent + periodically,
-    // since blocks can be added to the body without the parent changing)
-    private WheelBlock[] siblingWheels;
-    private Transform cachedParent;
-    private float siblingCacheExpiry;
+            int n = Physics.OverlapSphereNonAlloc(tyre.bounds.center, TyreRadius + 0.05f,
+                                                  groundBuffer, ~0, QueryTriggerInteraction.Ignore);
+            DynamicBody myRoot = MountJointBlock.RootBodyOf(Body);
+
+            for (int i = 0; i < n; i++)
+            {
+                Collider col = groundBuffer[i];
+                if (col == null || col == tyre) continue;
+
+                Rigidbody rb = col.attachedRigidbody;
+                DynamicBody other = rb != null ? rb.GetComponent<DynamicBody>() : null;
+                if (other != null && MountJointBlock.RootBodyOf(other) == myRoot) continue;
+
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private static readonly Collider[] groundBuffer = new Collider[16];
+
+    private SphereCollider tyre;
+
+    private static PhysicsMaterial tyreMaterial;
 
     void Awake()
     {
         if (visual == null) visual = transform.Find("Visual");
-        lastPos = transform.position;
+        EnsureTyreCollider();
     }
 
-    /// <summary>Server: engine sets the drive force for this tick.</summary>
-    public void SetDrive(float force) => driveForce = force;
+    /// <summary>Wheels take no wires: engines drive BEARINGS, seats steer BEARINGS.</summary>
+    public override bool CanConnectTo(VehiclePart other) => false;
 
-    /// <summary>Server: seat sets the steering angle (deg) for this tick.</summary>
-    public void SetSteer(float angleDeg) =>
-        steerAngle = Mathf.Clamp(angleDeg, -maxSteerAngle, maxSteerAngle);
+    public override bool HasConnectionPoint => false;
 
-    public void SetBrake(bool brake) => braking = brake;
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Collider
+    // ══════════════════════════════════════════════════════════════════════════
 
-    public override bool CanConnectTo(VehiclePart other) =>
-        base.CanConnectTo(other) &&
-        (other is EngineBlock || other is BearingBlock || other is DriverSeatBlock);
-
-    void FixedUpdate()
+    private void EnsureTyreCollider()
     {
-        if (!IsServer) return;
+        if (tyre != null) return;
 
-        Rigidbody rb = BodyRb;
-        if (rb == null || rb.isKinematic)
+        tyre = gameObject.AddComponent<SphereCollider>();
+        tyre.center = Vector3.zero;
+        tyre.radius = MeasureTyreRadius();
+        tyre.isTrigger = false;
+        tyre.sharedMaterial = TyreMaterial(grip);
+    }
+
+    /// <summary>
+    /// The visible tyre's radius in this block's local space: the largest
+    /// extent of the 'Tire' mesh perpendicular to the axle (local X).
+    /// </summary>
+    private float MeasureTyreRadius()
+    {
+        Transform tire = transform.Find("Visual/Tire") ?? transform.Find("Tire");
+        MeshFilter mf = tire != null ? tire.GetComponent<MeshFilter>() : null;
+        if (mf == null || mf.sharedMesh == null) return wheelRadius;
+
+        // Mesh space → this block's local space (unscaled, which is what the
+        // collider's radius is expressed in).
+        Bounds b = mf.sharedMesh.bounds;
+        Matrix4x4 toLocal = transform.worldToLocalMatrix * tire.localToWorldMatrix;
+
+        float radius = 0f;
+        for (int i = 0; i < 8; i++)
         {
-            IsGrounded = false;
-            driveForce = 0f;
-            return;
+            Vector3 corner = b.center + Vector3.Scale(b.extents, new Vector3(
+                (i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+            Vector3 p = toLocal.MultiplyPoint3x4(corner);
+
+            // Per-axis extent, not the corner's distance: a bounding-box corner
+            // overstates a round tyre by √2.
+            radius = Mathf.Max(radius, Mathf.Abs(p.y), Mathf.Abs(p.z));
         }
 
-        SimulateSuspension(rb);
-
-        // decay drive so wheels stop pushing if the engine/seat disappears
-        driveForce *= 0.85f;
+        return radius > 0.05f && float.IsFinite(radius) ? radius : wheelRadius;
     }
 
-    void SimulateSuspension(Rigidbody rb)
+    private static PhysicsMaterial TyreMaterial(float grip)
     {
-        Vector3 up = transform.up;
-        Vector3 origin = transform.position;
-        float rayLen = suspensionRest + wheelRadius;
+        if (tyreMaterial != null) return tyreMaterial;
 
-        int groundMask = LayerMask.GetMask("Terrain", "Default");
-        IsGrounded = Physics.Raycast(origin, -up, out RaycastHit hit, rayLen, groundMask,
-                                     QueryTriggerInteraction.Ignore);
-        if (!IsGrounded) return;
-
-        float massShare = rb.mass / Mathf.Max(1, SiblingWheelCount());
-
-        // ── Spring + damper ───────────────────────────────────────────────────
-        float compression = rayLen - hit.distance;
-        Vector3 pointVel = rb.GetPointVelocity(origin);
-        float upVel = Vector3.Dot(pointVel, up);
-
-        float springForce = compression * springPerMass * massShare
-                          - upVel * damperPerMass * massShare;
-        if (springForce > 0f)
-            rb.AddForceAtPosition(up * springForce, origin);
-
-        // ── Steered axes on the ground plane ──────────────────────────────────
-        Quaternion steer = Quaternion.AngleAxis(steerAngle, up);
-        Vector3 fwd = Vector3.ProjectOnPlane(steer * transform.forward, hit.normal).normalized;
-        Vector3 right = Vector3.ProjectOnPlane(steer * transform.right, hit.normal).normalized;
-
-        float fwdSpeed = Vector3.Dot(pointVel, fwd);
-        float latSpeed = Vector3.Dot(pointVel, right);
-
-        // ── Drive / brake / rolling resistance ────────────────────────────────
-        if (braking)
-            rb.AddForceAtPosition(-fwd * fwdSpeed * brakeStrength * massShare, origin);
-        else if (Mathf.Abs(driveForce) > 0.01f)
-            rb.AddForceAtPosition(fwd * driveForce, origin);
-        else
-            rb.AddForceAtPosition(-fwd * fwdSpeed * rollingResistance * massShare, origin);
-
-        // ── Lateral grip ──────────────────────────────────────────────────────
-        rb.AddForceAtPosition(-right * latSpeed * lateralGrip * massShare, origin);
-    }
-
-    int SiblingWheelCount()
-    {
-        if (transform.parent != cachedParent || siblingWheels == null ||
-            Time.time >= siblingCacheExpiry)
+        tyreMaterial = new PhysicsMaterial("Tyre")
         {
-            cachedParent = transform.parent;
-            siblingCacheExpiry = Time.time + 1f;
-            siblingWheels = cachedParent != null
-                ? cachedParent.GetComponentsInChildren<WheelBlock>()
-                : new[] { this };
-        }
-        return siblingWheels.Length;
-    }
-
-    // ── Visuals (run on every machine, driven by observed motion) ────────────
-    void Update()
-    {
-        if (visual == null) return;
-
-        float dt = Time.deltaTime;
-        if (dt > 0f)
-        {
-            Vector3 vel = (transform.position - lastPos) / dt;
-            float fwdSpeed = Vector3.Dot(vel, transform.forward);
-            spinDegrees += (fwdSpeed / Mathf.Max(0.05f, wheelRadius)) * Mathf.Rad2Deg * dt;
-            spinDegrees %= 360f;
-        }
-        lastPos = transform.position;
-
-        visual.localRotation =
-            Quaternion.AngleAxis(steerAngle, Vector3.up) *
-            Quaternion.AngleAxis(spinDegrees, Vector3.right);
+            dynamicFriction = grip,
+            staticFriction = grip * 1.1f,
+            bounciness = 0f,
+            // Maximum wins over the other surface's combine mode, so a tyre
+            // grips the same on terrain, blocks and lift plates.
+            frictionCombine = PhysicsMaterialCombine.Maximum,
+            bounceCombine = PhysicsMaterialCombine.Minimum,
+        };
+        return tyreMaterial;
     }
 }

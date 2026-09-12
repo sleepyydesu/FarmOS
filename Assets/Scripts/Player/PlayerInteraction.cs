@@ -11,6 +11,13 @@ public class PlayerInteraction : MonoBehaviour
 
     public GameObject HoveredObject { get; private set; }
 
+    /// <summary>
+    /// The raycast behind <see cref="HoveredObject"/>. Needed because structural
+    /// blocks share one merged collider per construct, so the hit POINT is what
+    /// identifies the block, not the collider.
+    /// </summary>
+    public RaycastHit? HoveredHit { get; private set; }
+
     void Awake()
     {
         Instance = this;
@@ -51,14 +58,20 @@ public class PlayerInteraction : MonoBehaviour
     void UpdateHover()
     {
         Transform cam = CamTransform;
-        if (cam == null) { HoveredObject = null; return; }
+        if (cam == null) { HoveredObject = null; HoveredHit = null; return; }
 
         Ray ray = new Ray(cam.position, cam.forward);
 
-        HoveredObject = Physics.Raycast(ray, out RaycastHit hit,
-                            interactRange, interactMask)
-                        ? hit.collider.gameObject
-                        : null;
+        if (Physics.Raycast(ray, out RaycastHit hit, interactRange, interactMask))
+        {
+            HoveredObject = hit.collider.gameObject;
+            HoveredHit = hit;
+        }
+        else
+        {
+            HoveredObject = null;
+            HoveredHit = null;
+        }
     }
 
     void HandleInteract()
@@ -87,7 +100,14 @@ public class PlayerInteraction : MonoBehaviour
         }
 
         // ── Placed blocks ─────────────────────────────────────────────────────
-        if (HoveredObject.TryGetComponent(out BaseBlock block))
+        // Structural blocks share one merged collider per construct, so the
+        // hovered GameObject is the construct's collision proxy — resolve the
+        // actual block from where the ray landed.
+        BaseBlock block = HoveredHit.HasValue
+            ? GridSnap.FindBlock(HoveredHit.Value)
+            : (HoveredObject != null ? HoveredObject.GetComponent<BaseBlock>() : null);
+
+        if (block != null)
         {
             Debug.Log($"Interacting with: {block.name}");
             return;
@@ -104,7 +124,7 @@ public class PlayerInteraction : MonoBehaviour
                 LayerMask.GetMask("Block")))
             return false;
 
-        BaseBlock block = GridSnap.FindBlock(hit.collider.transform);
+        BaseBlock block = GridSnap.FindBlock(hit);
 
         // F on a driver seat → sit down
         if (block is DriverSeatBlock seat)

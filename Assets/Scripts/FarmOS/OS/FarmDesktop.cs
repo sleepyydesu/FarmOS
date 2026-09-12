@@ -403,7 +403,8 @@ namespace FarmOS.OS
                 batteryFill.fillAmount = pct;
                 batteryFill.color = pct > 0.5f ? FarmUI.Accent : (pct > 0.2f ? FarmUI.Amber : FarmUI.Red);
                 string extra = owned.Count > 1 ? $"  (+{owned.Count - 1})" : "";
-                batteryText.text = $"{drone.droneName}  {Mathf.RoundToInt(pct * 100f)}%{extra}";
+                string charging = drone.IsCharging ? "  ++" : "";
+                batteryText.text = $"{drone.droneName}  {Mathf.RoundToInt(pct * 100f)}%{charging}{extra}";
             }
             else
             {

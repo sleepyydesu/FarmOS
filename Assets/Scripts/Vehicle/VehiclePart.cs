@@ -14,11 +14,56 @@ using UnityEngine;
 
 public abstract class VehiclePart : BaseBlock
 {
+    /// <summary>
+    /// Every vehicle part alive in the scene. The Connector tool draws the whole
+    /// wiring graph from this, so parts buried inside a build (or across the map)
+    /// are still visible — no proximity query needed.
+    /// </summary>
+    public static readonly List<VehiclePart> All = new();
+
+    protected virtual void OnEnable()  { if (!All.Contains(this)) All.Add(this); }
+    protected virtual void OnDisable() { All.Remove(this); }
+
     [Header("Part Connections (via Connector tool)")]
     public List<VehiclePart> connections = new();
 
-    /// <summary>Max distance between two parts for the connector tool to link them.</summary>
-    public const float MaxConnectDistance = 12f;
+    /// <summary>
+    /// Whether two parts may be wired together: any two parts of the SAME
+    /// creation, however far apart — the chassis, everything jointed to it
+    /// through bearings and suspensions, all of it. Parts on different
+    /// creations never connect.
+    ///
+    /// Creation membership (ParentMount / CreationRoot) only exists on the
+    /// server, so a pure client answers true and lets the server decide; on a
+    /// host this is the real check, so the tool's red/green is accurate.
+    /// </summary>
+    public static bool SameCreation(VehiclePart a, VehiclePart b)
+    {
+        if (a == null || b == null || a == b) return false;
+        if (!FishNet.InstanceFinder.IsServerStarted) return true;
+
+        Construct ca = a.construct, cb = b.construct;
+        if (ca == null || cb == null) return false;
+        if (ca == cb) return true;
+
+        Construct ra = CreationRoot.RootConstructOf(ca);
+        Construct rb = CreationRoot.RootConstructOf(cb);
+        if (ra != null && ra == rb) return true;
+
+        // Same container is the same creation even if a joint is currently
+        // down (e.g. while held on a lift, when no joints exist).
+        return ca.creation != null && ca.creation == cb.creation;
+    }
+
+    /// <summary>
+    /// Vehicle parts are NOT folded into the construct's merged collision. They
+    /// keep their own colliders because the connector tool, the part menu and
+    /// "F to sit down" all raycast for a specific part — a merged box would
+    /// only ever say "you hit the chassis". There are a handful of parts per
+    /// creation, so this costs nothing; the hundreds of structural blocks are
+    /// still merged.
+    /// </summary>
+    public override bool MergesCollider => false;
 
     /// <summary>Rigidbody of the DynamicBody this part currently belongs to (null when static).</summary>
     public Rigidbody BodyRb
@@ -33,6 +78,13 @@ public abstract class VehiclePart : BaseBlock
 
     public DynamicBody Body =>
         transform.parent != null ? transform.parent.GetComponent<DynamicBody>() : null;
+
+    /// <summary>
+    /// Whether the connector tool shows a connection point on this part at all.
+    /// Parts that take no wires (wheels) have none, so they don't clutter the
+    /// overlay or steal clicks from the bearing they sit on.
+    /// </summary>
+    public virtual bool HasConnectionPoint => true;
 
     /// <summary>Whether this part accepts a logical connection to <paramref name="other"/>.</summary>
     public virtual bool CanConnectTo(VehiclePart other) => other != null && other != this;

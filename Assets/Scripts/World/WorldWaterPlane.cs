@@ -65,7 +65,13 @@ public class WorldWaterPlane : MonoBehaviour
 
         // Parent under this object so the visual + swim trigger stay together and the
         // instance clearly lives in the scene.
-        _seaVisualInstance = Instantiate(seaVisualPrefab, transform);
+        // Instantiate first, parent second. Instantiate(prefab, parent) throws
+        // "Cannot instantiate objects with a parent which is persistent" and
+        // silently drops the parent whenever this object happens to live in a
+        // persistent (DontDestroyOnLoad) scene at generation time — which then
+        // reinterprets the localPosition below as a world position.
+        _seaVisualInstance = Instantiate(seaVisualPrefab);
+        _seaVisualInstance.transform.SetParent(transform, false);
         _seaVisualInstance.name = "SeaVisual";
 
         // IMPORTANT: Do NOT scale SeaVisual to cover the world radius.

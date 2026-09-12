@@ -215,7 +215,25 @@ namespace FarmOS
             catch (Exception e) { Debug.LogWarning("FarmOS: couldn't load filesystem: " + e.Message); }
 
             if (!loaded) fs.SeedDefaults();
+            else fs.AddMissingSamples();
             return fs;
+        }
+
+        /// <summary>
+        /// Adds sample scripts introduced after this profile was first created.
+        /// Never touches files the player already has — only fills in gaps.
+        /// </summary>
+        private void AddMissingSamples()
+        {
+            bool changed = false;
+            foreach (var kv in SampleScripts())
+            {
+                if (files.ContainsKey(kv.Key)) continue;
+                folders.Add(ParentOf(kv.Key));
+                files[kv.Key] = kv.Value;
+                changed = true;
+            }
+            if (changed) SaveAndNotify();
         }
 
         private void SeedDefaults()
@@ -223,9 +241,18 @@ namespace FarmOS
             folders.Add("/scripts");
             folders.Add("/notes");
 
-            files["/scripts/hello.py"] =
+            foreach (var kv in SampleScripts())
+                files[kv.Key] = kv.Value;
+
+            SaveAndNotify();
+        }
+
+        /// <summary>The stock scripts and notes every new FarmOS profile starts with.</summary>
+        private static Dictionary<string, string> SampleScripts() => new Dictionary<string, string>
+        {
+            ["/scripts/hello.py"] =
                 "# Welcome to FarmOS!\n" +
-                "# Press  Run ▶  to send this script to your drone.\n" +
+                "# Press  Run \u25ba  to send this script to your drone.\n" +
                 "\n" +
                 "print(\"Hello, farm!\")\n" +
                 "\n" +
@@ -234,9 +261,9 @@ namespace FarmOS
                 "print(\"I am at\", position())\n" +
                 "print(\"Energy left:\", energy())\n" +
                 "move(\"back\", 3)\n" +
-                "move(\"down\", 2)\n";
+                "move(\"down\", 2)\n",
 
-            files["/scripts/square.py"] =
+            ["/scripts/square.py"] =
                 "# Fly a square using a loop.\n" +
                 "# Loops repeat code so you don't have to copy-paste it!\n" +
                 "\n" +
@@ -248,17 +275,33 @@ namespace FarmOS
                 "    print(\"finished side:\", d, \"| energy:\", energy())\n" +
                 "\n" +
                 "move(\"down\", 2)\n" +
-                "print(\"done!\")\n";
+                "print(\"done!\")\n",
 
-            files["/notes/readme.txt"] =
+            ["/scripts/charge.py"] =
+                "# Drones do NOT recharge on their own -\n" +
+                "# they have to sit on a Charging Dock.\n" +
+                "\n" +
+                "print(\"energy:\", energy(), \"| on a dock:\", docked())\n" +
+                "\n" +
+                "if not docked():\n" +
+                "    print(\"flying home to the dock...\")\n" +
+                "    home()\n" +
+                "\n" +
+                "while energy() < 95:\n" +
+                "    sleep(2)\n" +
+                "    print(\"charging...\", energy())\n" +
+                "\n" +
+                "print(\"battery full!\")\n",
+
+            ["/notes/readme.txt"] =
                 "FarmOS quick notes\n" +
                 "------------------\n" +
                 "* Tab opens and closes the laptop.\n" +
                 "* Write drone scripts in FarmIDE, then press Run.\n" +
+                "* Place a Charging Dock and park the drone on it - it is the\n" +
+                "  ONLY way to recharge. docked() tells you if you're on one.\n" +
                 "* The FarmNet browser has the full guide and drone API.\n" +
-                "* Some functions are locked - check the Upgrades app.\n";
-
-            SaveAndNotify();
-        }
+                "* Some functions are locked - check the Upgrades app.\n",
+        };
     }
 }

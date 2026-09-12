@@ -42,6 +42,9 @@ public class ItemDefinition : ScriptableObject
     [Tooltip("If set, placing this item spawns this networked prefab in the world, " +
              "owned by the player who placed it (they control it from their laptop).")]
     public GameObject deployablePrefab;
+    [Tooltip("How far above the surface the deployable is placed. Drones hover (~0.8), " +
+             "pads and docks sit on the ground (~0.05).")]
+    [Min(0f)] public float deployHoverHeight = 0.8f;
 
     [Header("Tool Behaviour")]
     [Tooltip("Special behaviour while this Tool is the selected hotbar item.\n" +

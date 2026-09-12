@@ -1,68 +1,86 @@
 // Scripts/Building/DynamicBody.cs
+//
+// Marker + convenience wrapper for a construct that MOVES.
+//
+// Since the rework, all the state lives on Construct. This component exists on
+// dynamic constructs only, so the long-standing idiom used all over the
+// vehicle and lift code —
+//
+//     block.transform.parent.GetComponent<DynamicBody>()   // null => static
+//
+// — keeps meaning exactly what it always meant, and a construct standing on
+// the ground genuinely has no Rigidbody and no DynamicBody at all.
 using UnityEngine;
 
+[RequireComponent(typeof(Construct))]
+[DisallowMultipleComponent]
 public class DynamicBody : MonoBehaviour
 {
-    public Rigidbody Rb { get; set; }
+    private Construct construct;
 
-    /// <summary>
-    /// True while a LiftController is holding this body (kinematic, frozen in
-    /// place for building). RefreshMassFromChildren respects this so placing
-    /// blocks on a lifted creation doesn't wake its physics.
-    /// </summary>
-    public bool IsHeldByLift { get; set; }
-
-    private BuoyancyBody buoyancy;
-
-    private void Awake()
+    public Construct Construct
     {
-        Rb       = GetComponent<Rigidbody>();
-        buoyancy = GetComponent<BuoyancyBody>();
+        get
+        {
+            if (construct == null) construct = GetComponent<Construct>();
+            return construct;
+        }
     }
 
-    /// <summary>
-    /// Recalculates Rigidbody mass by summing ItemDefinition.blockWeight for every
-    /// child block (falls back to 2 kg if the definition is missing).
-    /// Also refreshes buoyancy sample points so floating vehicles stay accurate
-    /// after blocks are added or removed.
-    /// </summary>
-    public void RefreshMassFromChildren()
+    /// <summary>The moving Rigidbody. Never null while this component exists.</summary>
+    public Rigidbody Rb => Construct != null ? Construct.Rb : null;
+
+    /// <summary>True while a LiftController is holding this construct frozen.</summary>
+    public bool IsHeldByLift
     {
-        if (Rb == null) Rb = GetComponent<Rigidbody>();
-        if (Rb == null) return;
-
-        float totalMass = 0f;
-        foreach (var block in GetComponentsInChildren<BaseBlock>())
-        {
-            float w = block.definition != null ? block.definition.blockWeight : 2f;
-            totalMass += Mathf.Max(0.1f, w);
-        }
-
-        Rb.mass        = Mathf.Max(1f, totalMass);
-        Rb.isKinematic = IsHeldByLift;
-        if (!IsHeldByLift) Rb.WakeUp();
-
-        // Keep buoyancy in sync
-        buoyancy ??= GetComponent<BuoyancyBody>();
-        buoyancy?.RefreshBuoyancyPoints();
+        get => Construct != null && Construct.IsHeldByLift;
+        set { if (Construct != null) Construct.IsHeldByLift = value; }
     }
 
-    /// <summary>
-    /// Lazily adds a BuoyancyBody component if any child block has buoyancy > 0.
-    /// Safe to call multiple times — only adds the component once.
-    /// </summary>
-    public void EnsureBuoyancyIfNeeded()
+    /// <summary>The bearing/suspension this construct hangs off, or null.</summary>
+    public MountJointBlock ParentMount
     {
-        if (buoyancy != null) return;
+        get => Construct != null ? Construct.ParentMount : null;
+        set { if (Construct != null) Construct.ParentMount = value; }
+    }
 
-        foreach (var block in GetComponentsInChildren<BaseBlock>())
-        {
-            if (block.definition != null && block.definition.Buoyancy > 0f)
-            {
-                buoyancy = gameObject.AddComponent<BuoyancyBody>();
-                buoyancy.RefreshBuoyancyPoints();
-                return;
-            }
-        }
+    public void RefreshMassFromChildren() => Construct?.RefreshMass();
+
+    public void EnsureBuoyancyIfNeeded() => Construct?.EnsureBuoyancyIfNeeded();
+
+    public void ServerDespawn() => Construct?.ServerDespawn();
+
+    /// <summary>Legacy shim: adds a block at the cell its world position lands in.</summary>
+    public void AttachBlock(BaseBlock block)
+    {
+        if (block == null || Construct == null) return;
+
+        Vector3 worldPos = block.transform.position;
+        Quaternion worldRot = block.transform.rotation;
+
+        Construct.AddBlock(
+            block,
+            Construct.WorldToCell(worldPos),
+            Quaternion.Inverse(transform.rotation) * worldRot);
+    }
+
+    /// <summary>Legacy shim: takes a block out of whatever construct owns it.</summary>
+    public static void DetachBlock(BaseBlock block)
+    {
+        if (block == null) return;
+
+        Vector3 wp = block.transform.position;
+        Quaternion wr = block.transform.rotation;
+
+        block.construct?.RemoveBlock(block);
+        ConstructRegistry.Unregister(block);
+
+        FishNet.Object.NetworkObject nob = block.GetComponent<FishNet.Object.NetworkObject>();
+        if (FishNet.InstanceFinder.IsServerStarted && nob != null && nob.IsSpawned)
+            nob.UnsetParent();
+        else
+            block.transform.SetParent(null);
+
+        block.transform.SetPositionAndRotation(wp, wr);
     }
 }

@@ -49,15 +49,14 @@ public class VehicleManager : NetworkBehaviour
         VehiclePart pb = GetPart(b);
         if (pa == null || pb == null || pa == pb) return;
 
-        float dist = Vector3.Distance(pa.transform.position, pb.transform.position);
-        if (dist > VehiclePart.MaxConnectDistance) return;
-
         if (pa.IsConnectedTo(pb))
         {
+            // Disconnecting is always allowed, whatever the wire spans.
             pa.RemoveConnection(pb);
             ObserversApplyDisconnect(a, b);
         }
-        else if (pa.CanConnectTo(pb) && pb.CanConnectTo(pa))
+        // Connecting: any two parts of the same creation, no distance limit.
+        else if (VehiclePart.SameCreation(pa, pb) && pa.CanConnectTo(pb) && pb.CanConnectTo(pa))
         {
             pa.AddConnection(pb);
             ObserversApplyConnect(a, b);
@@ -196,6 +195,12 @@ public class VehicleManager : NetworkBehaviour
         if (TryGetNob(fuelContainer, out var nob)) RpcRequestRefillFuel(nob);
     }
 
+    /// <summary>Top up an engine's own onboard tank (F-menu).</summary>
+    public void RequestRefillEngine(EngineBlock engine)
+    {
+        if (TryGetNob(engine, out var nob)) RpcRequestRefillEngine(nob);
+    }
+
     [ServerRpc(RequireOwnership = false)]
     private void RpcRequestSetEnginePower(NetworkObject engineNob, int level,
                                           NetworkConnection conn = null)
@@ -223,11 +228,35 @@ public class VehicleManager : NetworkBehaviour
         ObserversSetFuel(fuelNob, fc.fuel);
     }
 
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcRequestRefillEngine(NetworkObject engineNob, NetworkConnection conn = null)
+    {
+        if (engineNob == null || !engineNob.TryGetComponent(out EngineBlock engine)) return;
+
+        // Placeholder: free refill, same as fuel containers.
+        engine.AddInternalFuel(engine.internalFuelCapacity);
+        ObserversSetEngineFuel(engineNob, engine.internalFuel);
+    }
+
     /// <summary>Server-side: mirror a fuel value to all clients for UI display.</summary>
     [Server]
     public void ServerBroadcastFuel(FuelContainerBlock fc)
     {
         if (TryGetNob(fc, out var nob)) ObserversSetFuel(nob, fc.fuel);
+    }
+
+    /// <summary>Server-side: mirror an engine's onboard fuel to all clients.</summary>
+    [Server]
+    public void ServerBroadcastEngineFuel(EngineBlock engine)
+    {
+        if (TryGetNob(engine, out var nob)) ObserversSetEngineFuel(nob, engine.internalFuel);
+    }
+
+    [ObserversRpc(ExcludeServer = true)]
+    private void ObserversSetEngineFuel(NetworkObject engineNob, float value)
+    {
+        if (engineNob != null && engineNob.TryGetComponent(out EngineBlock engine))
+            engine.SetInternalFuelClient(value);
     }
 
     [ObserversRpc(ExcludeServer = true)]

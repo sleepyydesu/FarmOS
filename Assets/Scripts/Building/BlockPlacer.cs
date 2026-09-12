@@ -1,16 +1,17 @@
 // Scripts/Building/BlockPlacer.cs
 //
-// Server-authoritative block placement and removal.
+// Server-authoritative block placement and removal, in CONSTRUCT SPACE.
 //
-// Flow:
-//   Client calls RpcRequestPlace / RpcRequestRemove (ServerRpc).
-//   Server validates (item exists in inventory, position is free) then runs
-//   PlaceSingle / RemoveBlock, which spawns/despawns the NetworkObject so all
-//   clients see the change automatically via FishNet replication.
+// The client sends "this construct, these cells, this local rotation". The
+// server no longer has to guess which body was meant or re-derive adjacency
+// with physics queries — it looks the construct up by NetworkObject, checks the
+// cells against that construct's map, and writes them in. That is both far
+// cheaper and correct for a creation that is moving while you build on it.
 //
 // Block prefab requirements:
-//   Every block prefab needs a NetworkObject component added in the Inspector.
-//   The prefab must also be registered in FishNet's NetworkManager prefab list.
+//   Every block prefab needs a NetworkObject component, registered in FishNet's
+//   NetworkManager prefab list. Colliders on structural blocks are switched off
+//   at runtime — the construct provides merged collision instead.
 using System.Collections.Generic;
 using FishNet.Object;
 using UnityEngine;
@@ -19,32 +20,33 @@ public class BlockPlacer : NetworkBehaviour
 {
     public static BlockPlacer Instance { get; private set; }
 
-    private HashSet<BaseBlock> allBlocks = new();
+    private void Awake() => Instance = this;
 
-    private void Awake()
-    {
-        Instance = this;
-    }
-
-    public override void OnStartServer()
-    {
-        RegisterExistingBlocks();
-    }
+    public override void OnStartServer() => AdoptSceneBlocks();
 
     // ── Client → Server RPCs ──────────────────────────────────────────────────
 
     /// <summary>
     /// Client requests placing one or more blocks.
-    /// <paramref name="liftNob"/> is set when the player is building directly on
-    /// a lift platform — those blocks are handed to the lift so they stay frozen
-    /// instead of dropping off the moment they become a dynamic body.
+    ///
+    ///   constructNob — the construct being built on, or null for open terrain.
+    ///   mountNob     — set when building onto a bearing/suspension: the block
+    ///                  goes into that mount's CHILD construct, which is what
+    ///                  makes it turn with the bearing.
+    ///   cells        — target cells in the construct's grid (world grid when
+    ///                  constructNob is null). For a flush mount, cells[0] is
+    ///                  the HOST cell and faceDir is the face it bolts to.
     /// </summary>
     [ServerRpc(RequireOwnership = false)]
-    public void RpcRequestPlace(Vector3[] positions, Quaternion rotation, int hotbarSlot,
+    public void RpcRequestPlace(NetworkObject constructNob,
+                                NetworkObject mountNob,
+                                Vector3Int[] cells,
+                                Vector3Int faceDir,
+                                Quaternion localRotation,
+                                int hotbarSlot,
                                 NetworkObject liftNob = null,
                                 FishNet.Connection.NetworkConnection sender = null)
     {
-        // Validate: sender must have the item in the requested hotbar slot
         PlayerInventory inv = GetSenderInventory(sender);
         if (inv == null) return;
 
@@ -52,39 +54,58 @@ public class BlockPlacer : NetworkBehaviour
         if (stack?.item == null || !stack.item.IsBlock) return;
 
         GameObject prefab = stack.item.blockPrefab;
-        if (prefab == null) return;
+        if (prefab == null || cells == null || cells.Length == 0) return;
 
-        LiftController lift = liftNob != null
-            ? liftNob.GetComponent<LiftController>() : null;
+        LiftController lift = liftNob != null ? liftNob.GetComponent<LiftController>() : null;
+        MountJointBlock mount = mountNob != null
+            ? mountNob.GetComponent<MountJointBlock>() : null;
 
-        DynamicBody anchorBody = FindAnchorBody(positions);
-        bool flush = IsFlushPrefab(prefab);
+        Construct target = constructNob != null ? constructNob.GetComponent<Construct>() : null;
+
+        // Building on a bearing: the target is the mount's own child construct.
+        if (mount != null) target = mount.EnsureChildConstruct();
+
+        if (IsFlushPrefab(prefab))
+        {
+            PlaceFlushMount(prefab, target, cells[0], faceDir, localRotation, lift);
+            return;
+        }
 
         int placed = 0;
-        foreach (var pos in positions)
-        {
-            if (IsBlockedFor(flush, pos)) continue;
+        Construct settle = target;
 
-            BaseBlock block = PlaceSingle(prefab, pos, rotation, anchorBody);
+        foreach (var cell in cells)
+        {
+            Construct host = target;
+            Vector3Int hostCell = cell;
+
+            // Open terrain: join whatever static construct we are touching, or
+            // start a new one. This is where a base is born.
+            if (host == null)
+            {
+                host = ResolveWorldHost(cell);
+                hostCell = host.WorldToCell(GridSnap.GridToWorld(cell));
+            }
+
+            if (!host.IsCellFree(hostCell)) continue;
+
+            BaseBlock block = PlaceSingle(prefab, host, hostCell, localRotation);
             if (block == null) continue;
 
+            ConstructResolver.OnBlockAdded(block);
             if (lift != null) lift.ServerNoteBuiltOn(block);
+
+            // OnBlockAdded may have merged `host` away into another construct.
+            settle = block.construct != null ? block.construct : host;
             placed++;
         }
 
         if (placed == 0) return;
 
-        // Consume items from inventory
-        // TODO: deduct placed count from inventory stack via a server-side method
-
-        if (anchorBody != null)
-        {
-            anchorBody.RefreshMassFromChildren();
-            anchorBody.EnsureBuoyancyIfNeeded();
-        }
+        // TODO: deduct `placed` from the inventory stack via a server-side method.
 
         if (ConnectivityChecker.Instance != null)
-            ConnectivityChecker.Instance.ResolveAll();
+            ConnectivityChecker.Instance.ResolveConstruct(settle);
     }
 
     /// <summary>Client requests removing a block at a world position.</summary>
@@ -96,6 +117,18 @@ public class BlockPlacer : NetworkBehaviour
         if (b != null) RemoveBlock(b);
     }
 
+    /// <summary>Client requests removing a specific block by construct + cell.</summary>
+    [ServerRpc(RequireOwnership = false)]
+    public void RpcRequestRemoveCell(NetworkObject constructNob, Vector3Int cell,
+                                     FishNet.Connection.NetworkConnection sender = null)
+    {
+        Construct c = constructNob != null ? constructNob.GetComponent<Construct>() : null;
+        BaseBlock b = c != null ? c.BlockAt(cell) : null;
+        if (b != null) RemoveBlock(b);
+    }
+
+    // ── Placement internals ───────────────────────────────────────────────────
+
     /// <summary>True when this prefab is a flush "ghost" mount (a bearing).</summary>
     private static bool IsFlushPrefab(GameObject prefab)
     {
@@ -104,79 +137,189 @@ public class BlockPlacer : NetworkBehaviour
     }
 
     /// <summary>
-    /// Placement test. A flush mount sits ON a face, so its position is half
-    /// buried in the block it bolts to — the normal cell-occupancy test would
-    /// always reject it. What it can't overlap is another mount on the same face.
+    /// The static construct a world cell should join: the first one it touches,
+    /// or a brand new one. Merging with any OTHER constructs it also touches is
+    /// handled by ConstructResolver.OnBlockAdded once the block exists.
     /// </summary>
-    private bool IsBlockedFor(bool flush, Vector3 pos)
+    [Server]
+    private Construct ResolveWorldHost(Vector3Int worldCell)
     {
-        if (!flush) return IsOccupiedAt(pos);
+        neighbourScratch.Clear();
+        ConstructResolver.NeighbouringConstructs(worldCell, neighbourScratch);
 
-        return MountJointBlock.FlushMountAt(pos) != null ||
-               GetBlockAt(pos) == null;   // a flush mount needs a host to bolt to
+        // A static neighbour always wins: building on the ground extends the
+        // base, and a block laid next to a parked vehicle joins the ground
+        // rather than silently welding itself to the vehicle.
+        foreach (var c in neighbourScratch)
+            if (c != null && c.IsStatic) return c;
+
+        Vector3 world = GridSnap.GridToWorld(worldCell);
+        bool grounded = ConstructResolver.CellTouchesGround(world);
+
+        // Off the ground — a lift deck, or mid-air — join whatever creation we
+        // are actually touching. Without this every block placed straight onto
+        // a lift deck started its own body, because a lift-held creation is
+        // dynamic and therefore not in the static world index.
+        if (!grounded)
+        {
+            foreach (var c in neighbourScratch)
+            {
+                if (c == null || c.IsStatic) continue;
+                if (c.ParentMount != null) continue;   // never absorb a bearing's child
+                return c;
+            }
+        }
+
+        return Construct.ServerCreate(world, Quaternion.identity, !grounded);
     }
 
-    // ── Server-only helpers ───────────────────────────────────────────────────
+    private static readonly List<Construct> neighbourScratch = new();
 
+    /// <summary>
+    /// Bolts a flush mount (a bearing) onto a face. It takes no cell of its
+    /// own: it sits half a grid unit out from the host, and it records the
+    /// host cell + face so the structure is known from the moment of placement
+    /// rather than probed for afterwards.
+    /// </summary>
+    [Server]
+    private void PlaceFlushMount(GameObject prefab, Construct host, Vector3Int hostCell,
+                                 Vector3Int faceDir, Quaternion localRotation,
+                                 LiftController lift)
+    {
+        if (host == null || faceDir == Vector3Int.zero) return;
+        if (host.BlockAt(hostCell) == null) return;              // needs something to bolt to
+        if (host.MountOnFace(hostCell, faceDir) != null) return;  // one mount per face
+
+        GameObject obj = Instantiate(prefab);
+        obj.layer = GridSnap.BlockLayer;
+
+        BaseBlock block = obj.GetComponent<BaseBlock>();
+        if (block is not MountJointBlock mount)
+        {
+            Debug.LogError($"{prefab.name} is flush but has no MountJointBlock");
+            Destroy(obj);
+            return;
+        }
+
+        InitBlock(obj);
+
+        if (obj.TryGetComponent<NetworkObject>(out var netObj))
+            ServerManager.Spawn(netObj);
+
+        // Half a cell out from the host centre, along the face.
+        host.AddBlock(mount, hostCell, localRotation);
+        mount.transform.localPosition =
+            host.CellToLocal(hostCell) + (Vector3)faceDir * (GridSnap.GridSize * 0.5f);
+
+        mount.BindToHost(host, hostCell, faceDir);
+        mount.OnPlaced();
+
+        if (lift != null) lift.ServerNoteBuiltOn(mount);
+
+        if (ConnectivityChecker.Instance != null)
+            ConnectivityChecker.Instance.ResolveConstruct(host);
+    }
+
+    [Server]
+    private BaseBlock PlaceSingle(GameObject prefab, Construct host, Vector3Int cell,
+                                  Quaternion localRotation)
+    {
+        GameObject obj = Instantiate(prefab);
+        obj.layer = GridSnap.BlockLayer;
+
+        BaseBlock block = obj.GetComponent<BaseBlock>();
+        if (block == null)
+        {
+            Debug.LogError($"{prefab.name} missing BaseBlock");
+            Destroy(obj);
+            return null;
+        }
+
+        InitBlock(obj);
+
+        // Spawn over the network FIRST, then nest — FishNet replicates the
+        // parenting, so blocks built on vehicles show up on every client.
+        if (obj.TryGetComponent<NetworkObject>(out var netObj))
+            ServerManager.Spawn(netObj);
+
+        host.AddBlock(block, cell, localRotation);
+        block.OnPlaced();
+        return block;
+    }
+
+    private static void InitBlock(GameObject obj)
+    {
+        if (!obj.TryGetComponent<BlockHealth>(out var health))
+            health = obj.AddComponent<BlockHealth>();
+
+        health.Initialise();
+    }
+
+    /// <summary>Server-side placement helper for tools and world generation.</summary>
     [Server]
     public void PlaceAtPositions(GameObject prefab, Vector3[] positions, Quaternion rotation,
                                  BaseBlock anchorBlock = null, LiftController lift = null)
     {
-        DynamicBody anchorBody = anchorBlock != null
-            ? anchorBlock.transform.parent?.GetComponent<DynamicBody>()
-            : null;
+        if (prefab == null || positions == null) return;
 
-        bool flush = IsFlushPrefab(prefab);
+        Construct host = anchorBlock != null ? anchorBlock.construct : null;
 
         foreach (var pos in positions)
         {
-            if (IsBlockedFor(flush, pos)) continue;
+            Construct target = host;
+            Vector3Int cell;
 
-            BaseBlock block = PlaceSingle(prefab, pos, rotation, anchorBody);
-            if (block != null && lift != null) lift.ServerNoteBuiltOn(block);
-        }
+            if (target == null)
+            {
+                Vector3Int worldCell = GridSnap.WorldToGrid(pos);
+                target = ResolveWorldHost(worldCell);
+                cell = target.WorldToCell(pos);
+            }
+            else
+            {
+                cell = target.WorldToCell(pos);
+            }
 
-        if (anchorBody != null)
-        {
-            anchorBody.RefreshMassFromChildren();
-            anchorBody.EnsureBuoyancyIfNeeded();
+            if (!target.IsCellFree(cell)) continue;
+
+            Quaternion localRot = Quaternion.Inverse(target.transform.rotation) * rotation;
+            BaseBlock block = PlaceSingle(prefab, target, cell, localRot);
+            if (block == null) continue;
+
+            ConstructResolver.OnBlockAdded(block);
+            if (lift != null) lift.ServerNoteBuiltOn(block);
         }
 
         if (ConnectivityChecker.Instance != null)
             ConnectivityChecker.Instance.ResolveAll();
     }
 
+    // ── Removal ───────────────────────────────────────────────────────────────
+
     [Server]
     public void RemoveBlock(BaseBlock block)
     {
-        if (block == null || !allBlocks.Contains(block)) return;
+        if (block == null) return;
 
-        // A flush bearing bolted to this block has nothing left to hold on to —
-        // take it with the block instead of leaving an orphan falling through
-        // the world with only a trigger collider.
+        Construct host = block.construct;
+        Vector3Int cell = block.cell;
+
+        // A flush bearing bolted to this block has nothing left to hold on to.
         RemoveDependentMounts(block);
 
-        Transform parent = block.transform.parent;
         block.OnRemoved();
-        allBlocks.Remove(block);
-        block.transform.SetParent(null);
 
-        // Despawn via FishNet so all clients remove the object
-        if (block.TryGetComponent<NetworkObject>(out var netObj))
+        if (block.TryGetComponent<NetworkObject>(out var netObj) && netObj.IsSpawned)
             ServerManager.Despawn(netObj);
         else
             Destroy(block.gameObject);
 
-        if (ConnectivityChecker.Instance != null)
-            ConnectivityChecker.Instance.ResolveAll();
-
-        if (parent != null && parent.childCount == 0 &&
-            parent.GetComponent<DynamicBody>() != null)
+        if (host != null)
         {
-            if (parent.TryGetComponent<NetworkObject>(out var bodyNet))
-                ServerManager.Despawn(bodyNet);
-            else
-                Destroy(parent.gameObject);
+            ConstructResolver.OnBlockRemoved(host, cell);
+
+            if (ConnectivityChecker.Instance != null)
+                ConnectivityChecker.Instance.ResolveConstruct(host);
         }
     }
 
@@ -189,79 +332,36 @@ public class BlockPlacer : NetworkBehaviour
     [Server]
     private void RemoveDependentMounts(BaseBlock host)
     {
-        if (host.attachedFlushMounts.Count == 0) return;
+        if (host?.construct == null) return;
 
         var dependents = new List<MountJointBlock>();
-        foreach (var mount in host.attachedFlushMounts)
-            if (mount != null && mount.flushHost == host) dependents.Add(mount);
+
+        foreach (var mount in host.construct.mounts)
+            if (mount != null && mount.HostBlock == host) dependents.Add(mount);
 
         foreach (var mount in dependents) RemoveBlock(mount);
     }
 
-    // ── Internal ──────────────────────────────────────────────────────────────
-
-    private BaseBlock PlaceSingle(GameObject prefab, Vector3 worldPos, Quaternion rotation,
-                                  DynamicBody parentBody)
-    {
-        GameObject obj = Instantiate(prefab, worldPos, rotation);
-        obj.layer = LayerMask.NameToLayer("Block");
-
-        BaseBlock block = obj.GetComponent<BaseBlock>();
-        if (block == null)
-        {
-            Debug.LogError($"{prefab.name} missing BaseBlock");
-            Destroy(obj);
-            return null;
-        }
-
-        block.gridPosition = GridSnap.WorldToGrid(worldPos);
-        allBlocks.Add(block);
-
-        if (parentBody != null)
-        {
-            obj.transform.SetParent(parentBody.transform, true);
-            block.SetStatic(false);
-        }
-
-        // Initialise block health
-        if (!obj.TryGetComponent<BlockHealth>(out var health))
-            health = obj.AddComponent<BlockHealth>();
-        health.Initialise();
-
-        // Spawn over network so all clients see the block
-        if (obj.TryGetComponent<NetworkObject>(out var netObj))
-            ServerManager.Spawn(netObj);
-
-        LinkNeighbours(block, worldPos, rotation);
-        block.OnPlaced();
-        return block;
-    }
-
-    private DynamicBody FindAnchorBody(Vector3[] positions)
-    {
-        foreach (var pos in positions)
-        {
-            BaseBlock nearby = GetBlockAt(pos);
-            if (nearby?.transform.parent?.GetComponent<DynamicBody>() is DynamicBody db)
-                return db;
-        }
-        return null;
-    }
+    // ── Queries (dictionary lookups, not physics) ─────────────────────────────
 
     /// <summary>
-    /// The block filling the grid cell at this position. Flush "ghost" mounts
-    /// (bearings) sit on a face rather than in a cell, so they're skipped here —
-    /// use <see cref="GetBlockOrMountAt"/> when you want them too.
+    /// The block filling a world cell. Static constructs answer from the world
+    /// index in O(1); dynamic ones are asked directly, and there are only ever
+    /// a handful of those near the player.
     /// </summary>
     public BaseBlock GetBlockAt(Vector3 worldPos)
     {
-        float r = GridSnap.GridSize * 0.49f;
-        Collider[] hits = Physics.OverlapSphere(worldPos, r, LayerMask.GetMask("Block"));
-        foreach (var hit in hits)
+        BaseBlock staticBlock = ConstructRegistry.BlockAt(worldPos);
+        if (staticBlock != null) return staticBlock;
+
+        foreach (var construct in Construct.All)
         {
-            BaseBlock b = GridSnap.FindBlock(hit.transform);
-            if (b != null && b.OccupiesGridCell && allBlocks.Contains(b)) return b;
+            if (construct == null || construct.IsStatic) continue;
+
+            BaseBlock b = construct.BlockAt(construct.WorldToCell(worldPos));
+            if (b != null) return b;
         }
+
         return null;
     }
 
@@ -269,50 +369,39 @@ public class BlockPlacer : NetworkBehaviour
     public BaseBlock GetBlockOrMountAt(Vector3 worldPos)
     {
         MountJointBlock mount = MountJointBlock.FlushMountAt(worldPos);
-        if (mount != null && allBlocks.Contains(mount)) return mount;
+        if (mount != null) return mount;
 
         return GetBlockAt(worldPos);
     }
 
     public bool IsOccupiedAt(Vector3 worldPos) => GetBlockAt(worldPos) != null;
-    public bool IsOccupied(Vector3Int gridPos)  => IsOccupiedAt(GridSnap.GridToWorld(gridPos));
+    public bool IsOccupied(Vector3Int gridPos) => IsOccupiedAt(GridSnap.GridToWorld(gridPos));
 
-    private void LinkNeighbours(BaseBlock block, Vector3 worldPos, Quaternion rotation)
+    // ── Startup ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Folds blocks that were placed in the scene by hand (or by world
+    /// generation) into constructs, so everything obeys the same rules.
+    /// </summary>
+    [Server]
+    private void AdoptSceneBlocks()
     {
-        Vector3[] localDirs = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
-        float checkR = GridSnap.GridSize * 0.35f;
+        ConstructRegistry.Clear();
 
-        foreach (var dir in localDirs)
-        {
-            Vector3 checkPos = worldPos + rotation * dir * GridSnap.GridSize;
-            Collider[] hits = Physics.OverlapSphere(checkPos, checkR, LayerMask.GetMask("Block"));
-            foreach (var hit in hits)
-            {
-                BaseBlock nb = GridSnap.FindBlock(hit.transform);
-                if (nb == null || nb == block || !allBlocks.Contains(nb)) continue;
-                if (!nb.OccupiesGridCell || !block.OccupiesGridCell) continue;
-
-                // A suspension child face is a joint, not a rigid link. (Splits
-                // across a FLUSH mount can't be detected yet — attachments are
-                // derived during the resolve below, which rebuilds these lists
-                // from scratch anyway.)
-                if (MountJointBlock.SplitsLink(block, nb)) continue;
-
-                if (!block.connectedNeighbours.Contains(nb)) block.connectedNeighbours.Add(nb);
-                if (!nb.connectedNeighbours.Contains(block)) nb.connectedNeighbours.Add(block);
-            }
-        }
-    }
-
-    private void RegisterExistingBlocks()
-    {
-        allBlocks.Clear();
         foreach (var block in FindObjectsByType<BaseBlock>(FindObjectsSortMode.None))
         {
-            if (block == null) continue;
-            block.gameObject.layer = LayerMask.NameToLayer("Block");
-            block.gridPosition = GridSnap.WorldToGrid(block.transform.position);
-            allBlocks.Add(block);
+            if (block == null || block.construct != null) continue;
+
+            block.gameObject.layer = GridSnap.BlockLayer;
+
+            Vector3Int worldCell = GridSnap.WorldToGrid(block.transform.position);
+            Construct host = ResolveWorldHost(worldCell);
+
+            host.AddBlock(block,
+                          host.WorldToCell(block.transform.position),
+                          Quaternion.Inverse(host.transform.rotation) * block.transform.rotation);
+
+            ConstructResolver.OnBlockAdded(block);
         }
     }
 
@@ -320,8 +409,10 @@ public class BlockPlacer : NetworkBehaviour
     {
         // conn is null when the host calls the RPC directly (not over the network)
         if (conn == null) return PlayerInventory.LocalInstance;
+
         foreach (var obj in conn.Objects)
             if (obj.TryGetComponent<PlayerInventory>(out var inv)) return inv;
+
         return null;
     }
 }

@@ -1,7 +1,7 @@
 // Scripts/Vehicle/PartMenuUI.cs
 //
 // Placeholder F-menu for vehicle parts (opened by PlayerInteraction):
-//   • Engine        → power level 1–5
+//   • Engine        → power level 0–5 (0 = OFF) + its onboard fuel tank
 //   • Fuel container → fuel bar + Refill button
 //
 // Uses OnGUI as a stand-in until real UI exists. All changes go through
@@ -59,7 +59,7 @@ public class PartMenuUI : MonoBehaviour
     {
         if (target == null) return;
 
-        const int w = 280, h = 150;
+        const int w = 320, h = 210;
         Rect rect = new((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
         GUI.Box(rect, GUIContent.none);
 
@@ -81,23 +81,46 @@ public class PartMenuUI : MonoBehaviour
 
     void DrawEngine(EngineBlock engine)
     {
-        GUILayout.Label("<b>Engine</b>  —  power level", RichLabel());
+        GUILayout.Label("<b>Engine</b>  —  power level  (0 = off)", RichLabel());
         GUILayout.Space(4);
 
         GUILayout.BeginHorizontal();
         for (int lvl = EngineBlock.MinPowerLevel; lvl <= EngineBlock.MaxPowerLevel; lvl++)
         {
             bool current = engine.powerLevel == lvl;
+            string label = lvl == 0 ? "OFF" : lvl.ToString();
             GUI.enabled = !current;
-            if (GUILayout.Button(current ? $"[{lvl}]" : lvl.ToString(), GUILayout.Height(28)))
+            if (GUILayout.Button(current ? $"[{label}]" : label, GUILayout.Height(28)))
                 VehicleManager.Instance?.RequestSetEnginePower(engine, lvl);
             GUI.enabled = true;
         }
         GUILayout.EndHorizontal();
 
         GUILayout.Space(4);
-        GUILayout.Label($"Power ×{engine.PowerMultiplier:0.00}" +
-                        (engine.HasFuel ? "" : "   —   NO FUEL"));
+        GUILayout.Label(engine.IsOff
+            ? "<b>OFF</b>"
+            : $"Power x{engine.PowerMultiplier:0.00}" +
+              (engine.HasDriverSeat ? "   —   driven by seat" : "   —   free-running (bearings)") +
+              (engine.HasFuel ? "" : "   —   NO FUEL"), RichLabel());
+
+        GUILayout.Space(6);
+        GUILayout.Label($"Onboard fuel: {engine.internalFuel:0.0} / {engine.internalFuelCapacity:0}");
+        DrawBar(engine.InternalFuel01);
+
+        GUILayout.Space(4);
+        if (GUILayout.Button("Refill engine (free for now)", GUILayout.Height(24)))
+            VehicleManager.Instance?.RequestRefillEngine(engine);
+    }
+
+    /// <summary>Crude red-to-green fill bar.</summary>
+    static void DrawBar(float fill01)
+    {
+        Rect bar = GUILayoutUtility.GetRect(0, 14, GUILayout.ExpandWidth(true));
+        GUI.Box(bar, GUIContent.none);
+        Rect fill = new(bar.x + 1, bar.y + 1, (bar.width - 2) * Mathf.Clamp01(fill01), bar.height - 2);
+        GUI.color = Color.Lerp(Color.red, Color.green, Mathf.Clamp01(fill01));
+        GUI.DrawTexture(fill, Texture2D.whiteTexture);
+        GUI.color = Color.white;
     }
 
     void DrawFuel(FuelContainerBlock fc)
@@ -105,14 +128,7 @@ public class PartMenuUI : MonoBehaviour
         GUILayout.Label("<b>Fuel Container</b>", RichLabel());
         GUILayout.Space(4);
         GUILayout.Label($"Fuel: {fc.fuel:0} / {fc.capacity:0}");
-
-        // crude bar
-        Rect bar = GUILayoutUtility.GetRect(0, 14, GUILayout.ExpandWidth(true));
-        GUI.Box(bar, GUIContent.none);
-        Rect fill = new(bar.x + 1, bar.y + 1, (bar.width - 2) * fc.Fuel01, bar.height - 2);
-        GUI.color = Color.Lerp(Color.red, Color.green, fc.Fuel01);
-        GUI.DrawTexture(fill, Texture2D.whiteTexture);
-        GUI.color = Color.white;
+        DrawBar(fc.Fuel01);
 
         GUILayout.Space(6);
         if (GUILayout.Button("Refill (free for now)", GUILayout.Height(26)))

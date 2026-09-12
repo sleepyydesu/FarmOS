@@ -1,22 +1,27 @@
 // Scripts/Blocks/BaseBlock.cs
+//
+// A block is now a member of a CONSTRUCT at a known integer cell, rather than
+// a free-floating object that has to ask PhysX who its neighbours are. That
+// single change is what lets placement, connectivity and collision all become
+// dictionary work instead of scene queries.
 using UnityEngine;
-using System.Collections.Generic;
 
 public abstract class BaseBlock : MonoBehaviour
 {
     [Header("Block Identity")]
     public ItemDefinition definition;
-    public Vector3Int gridPosition;
-
-    [Header("Connectivity")]
-    public List<BaseBlock> connectedNeighbours = new();
 
     /// <summary>
-    /// Flush mounts (bearings) bolted to or riding on this block. Rebuilt by
-    /// ConnectivityChecker each resolve; used to cut the rigid link across a
-    /// bearing even though the two blocks are directly adjacent.
+    /// The construct this block belongs to. Never null for a placed block —
+    /// even a single block on the ground is a (static) construct of one.
     /// </summary>
-    [System.NonSerialized] public List<MountJointBlock> attachedFlushMounts = new();
+    [System.NonSerialized] public Construct construct;
+
+    /// <summary>Position within <see cref="construct"/>'s grid.</summary>
+    [System.NonSerialized] public Vector3Int cell;
+
+    /// <summary>World grid cell. Only meaningful for blocks in a static construct.</summary>
+    public Vector3Int gridPosition => GridSnap.WorldToGrid(transform.position);
 
     [Header("State")]
     public bool isStatic = true;
@@ -29,13 +34,35 @@ public abstract class BaseBlock : MonoBehaviour
     /// </summary>
     public virtual bool OccupiesGridCell => true;
 
+    /// <summary>
+    /// Whether this block's collision is provided by the construct's merged
+    /// box colliders. True for ordinary structural blocks — which is nearly all
+    /// of them, and the reason a big base costs a handful of colliders instead
+    /// of hundreds.
+    ///
+    /// False for blocks that must keep their own collider: wheels (their own
+    /// physics object) and flush mounts (triggers sitting between cells).
+    /// </summary>
+    public virtual bool MergesCollider => OccupiesGridCell;
+
+    /// <summary>
+    /// Turns this block's own colliders off once the construct is providing
+    /// merged collision for it. Called by Construct.AddBlock.
+    /// </summary>
+    public void ApplyConstructColliderMode()
+    {
+        if (!MergesCollider) return;
+
+        foreach (var col in GetComponentsInChildren<Collider>(true))
+            col.enabled = false;
+    }
+
     public virtual void OnPlaced() { }
+
     public virtual void OnRemoved()
     {
-        // remove self from all neighbour lists before being destroyed
-        foreach (var neighbour in connectedNeighbours)
-            if (neighbour != null)
-                neighbour.connectedNeighbours.Remove(this);
+        if (construct != null) construct.RemoveBlock(this);
+        ConstructRegistry.Unregister(this);
     }
 
     public virtual void OnBecomeStatic() { }
@@ -50,9 +77,15 @@ public abstract class BaseBlock : MonoBehaviour
         else OnBecomeDynamic();
     }
 
+    /// <summary>
+    /// Neighbouring block in a construct-local direction, or null. A dictionary
+    /// lookup — this used to be an OverlapSphere.
+    /// </summary>
+    public BaseBlock Neighbour(Vector3Int dir)
+        => construct != null ? construct.BlockAt(cell + dir) : null;
+
     public bool IsTouchingGround()
     {
-        // check slightly below the block
         float halfSize = GridSnap.GridSize * 0.5f;
         Vector3 bottom = transform.position + Vector3.down * halfSize;
 
@@ -60,8 +93,7 @@ public abstract class BaseBlock : MonoBehaviour
             bottom,
             new Vector3(halfSize * 0.8f, 0.15f, halfSize * 0.8f),
             Quaternion.identity,
-            LayerMask.GetMask("Terrain")
-        );
+            LayerMask.GetMask("Terrain"));
     }
 
     void OnDrawGizmosSelected()

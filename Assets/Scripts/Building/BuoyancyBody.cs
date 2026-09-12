@@ -82,7 +82,10 @@ public class BuoyancyBody : MonoBehaviour
 
             // F = buoyancy × submergedFraction × volume × multiplier  (upward)
             float force = pt.buoyancy * submergedFraction * blockVolume * buoyancyMultiplier;
-            rb.AddForceAtPosition(Vector3.up * force, pt.blockTransform.position, ForceMode.Force);
+            if (ConstructDebug.NoBuoyancy) continue;
+
+            PhysicsSafety.AddForceAtPosition(rb, Vector3.up * force, pt.blockTransform.position,
+                                             this, "BuoyancyBody");
         }
 
         // Water drag

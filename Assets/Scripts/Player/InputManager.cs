@@ -12,6 +12,8 @@ public class InputManager : MonoBehaviour
     public Vector2 MoveInput { get; private set; }
     public Vector2 LookInput { get; private set; }
     public bool JumpPressed { get; private set; }
+    /// <summary>Jump key held this frame (the handbrake while driving).</summary>
+    public bool JumpHeld { get; private set; }
     public bool IsSprinting { get; private set; }
 
     // ?? One-frame events � true only the frame they fire ?????????????????????
@@ -55,6 +57,7 @@ public class InputManager : MonoBehaviour
     {
         // reset one-frame flags first
         JumpPressed = false;
+        JumpHeld = false;
         InteractPressed = false;
         ToggleCameraPressed = false;
         ToggleLaptopPressed = false;
@@ -83,6 +86,7 @@ public class InputManager : MonoBehaviour
         IsSprinting = actions.Player.Sprint.IsPressed();
 
         JumpPressed = actions.Player.Jump.WasPressedThisFrame();
+        JumpHeld = actions.Player.Jump.IsPressed();
         InteractPressed = actions.Player.Interact.WasPressedThisFrame();
         ToggleCameraPressed = actions.Player.ToggleCamera.WasPressedThisFrame();
         ToggleLaptopPressed = actions.Player.ToggleLaptop.WasPressedThisFrame();

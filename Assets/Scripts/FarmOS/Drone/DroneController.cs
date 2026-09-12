@@ -40,10 +40,11 @@ namespace FarmOS
         public float energy = 100f;
         [Tooltip("Energy cost for each meter of travel")]
         public float energyPerMeter = 1f;
-        [Tooltip("Energy per second recovered while no script is running")]
-        public float idleRechargePerSecond = 2.5f;
         [Tooltip("Flat energy cost for a scan() call")]
         public float scanCost = 0.5f;
+
+        /// <summary>True while sitting on / hovering over a charging dock.</summary>
+        public bool IsCharging { get; private set; }
 
         [Header("Movement")]
         public float moveSpeed = 3.5f;          // meters per second
@@ -117,21 +118,20 @@ namespace FarmOS
             }
 
             // settle ~1.2 m above the ground once the (runtime-generated) terrain exists
-            if (!settled && !IsRunning)
+            if (!settled && !IsRunning && TryFindGroundBelow(out Vector3 groundPoint))
             {
-                if (Physics.Raycast(restPos + Vector3.up * 2f, Vector3.down, out RaycastHit ground, 500f, collisionMask))
-                {
-                    restPos = ground.point + Vector3.up * 1.2f;
-                    homePos = restPos;
-                    settled = true;
-                }
+                restPos = groundPoint + Vector3.up * 1.2f;
+                homePos = restPos;
+                settled = true;
             }
 
             PumpScript();
 
-            // idle recharge (solar trickle)
-            if (!IsRunning && energy < maxEnergy)
-                energy = Mathf.Min(maxEnergy, energy + idleRechargePerSecond * Time.deltaTime);
+            // Charging: ONLY on a charging dock (no more free solar trickle).
+            ChargingDock dock = ChargingDock.DockAt(restPos);
+            IsCharging = dock != null && energy < maxEnergy;
+            if (dock != null && energy < maxEnergy)
+                energy = Mathf.Min(maxEnergy, energy + dock.chargePerSecond * Time.deltaTime);
 
             // hover bob + gentle tilt return
             bobT += Time.deltaTime * bobFrequency * Mathf.PI * 2f;
@@ -141,6 +141,28 @@ namespace FarmOS
 
             if (sayText != null && Time.time > sayUntil && sayText.gameObject.activeSelf)
                 sayText.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// Highest surface under the drone, ignoring its OWN colliders. A plain
+        /// downward Raycast starting above the drone hits the drone itself, which
+        /// made it settle a body-height too high (and miss its charging dock).
+        /// </summary>
+        private bool TryFindGroundBelow(out Vector3 point)
+        {
+            point = default;
+            Vector3 origin = restPos + Vector3.up * 2f;
+
+            RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 500f,
+                                                   collisionMask, QueryTriggerInteraction.Ignore);
+            bool found = false;
+            float best = float.MaxValue;
+            foreach (RaycastHit h in hits)
+            {
+                if (h.collider.transform == transform || h.collider.transform.IsChildOf(transform)) continue;
+                if (h.distance < best) { best = h.distance; point = h.point; found = true; }
+            }
+            return found;
         }
 
         // ── Script control ───────────────────────────────────────────────
@@ -166,6 +188,7 @@ namespace FarmOS
             runtime.BindDeviceCall("scan", "scan");
             runtime.BindDeviceCall("say", "say");
             runtime.BindDeviceCall("home", null);
+            runtime.BindDeviceCall("docked", null);
 
             Emit($"► Running {fileName} on {droneName}", ConsoleLineKind.Info);
             runtime.Start(source);
@@ -256,8 +279,12 @@ namespace FarmOS
                         {
                             if (!TrySpend(scanCost, call)) break;
                             double dist = -1;
-                            if (Physics.Raycast(restPos, Vector3.down, out RaycastHit hit, 100f, collisionMask))
-                                dist = Mathf.Round(hit.distance * 100f) / 100.0;
+                            // self-filtered, same reason as the settle raycast
+                            if (TryFindGroundBelow(out Vector3 ground))
+                            {
+                                float d = restPos.y - ground.y;
+                                if (d >= 0f && d <= 100f) dist = Mathf.Round(d * 100f) / 100.0;
+                            }
                             Complete(call, dist);
                             break;
                         }
@@ -277,6 +304,10 @@ namespace FarmOS
                             BeginMove(call, delta);
                             break;
                         }
+
+                    case "docked":
+                        Complete(call, ChargingDock.DockAt(restPos) != null);
+                        break;
 
                     default:
                         FailCall(call, $"Unknown device call '{call.Name}'");
@@ -354,7 +385,7 @@ namespace FarmOS
             {
                 FailCall(call,
                     $"Not enough energy: need {cost:0.#}, have {energy:0.#}. " +
-                    "The drone recharges while idle — try sleep() or shorter moves.");
+                    "Land on a charging dock to recharge (check docked() and energy()).");
                 return;
             }
 

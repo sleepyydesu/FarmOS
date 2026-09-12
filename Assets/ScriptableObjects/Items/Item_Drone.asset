@@ -25,6 +25,7 @@ MonoBehaviour:
   buoyancy: 0
   blockDurability: 100
   deployablePrefab: {fileID: 3154099559581885822, guid: 2930795a51f024443a6504234e6b261d, type: 3}
+  deployHoverHeight: 0.8
   toolBehaviour: 0
   toolDurability: 0
   axeTier: 0

@@ -1,14 +1,17 @@
-﻿// Scripts/Vehicle/VehicleToolController.cs
+// Scripts/Vehicle/VehicleToolController.cs
 //
 // Client-side handler for the two held vehicle tools (selected hotbar item's
 // ItemDefinition.toolBehaviour decides the mode):
 //
 //   Connector tool:
-//     Holding it shows EVERY connection point in range as a marker drawn on top
-//     of the world, plus every existing wire between them — so a flush bearing
-//     buried in a seam is still visible and selectable. Parts are picked by
-//     proximity to the crosshair on screen rather than by a raycast, which is
-//     what makes hidden parts reachable.
+//     Holding it shows EVERY connection point in range as an x-ray marker drawn
+//     through blocks, plus every existing wire — Scrap Mechanic style. Markers
+//     are coloured by part type (seat, engine, bearing, fuel, suspension).
+//     Once a part is picked, every part it could be wired to stays lit and the
+//     rest dim, so you can see at a glance what is allowed.
+//     Any two parts of the SAME creation can be wired, however far apart.
+//     Parts are picked by proximity to the crosshair on screen rather than by a
+//     raycast, which is what makes a bearing buried in a seam reachable.
 //     LMB on part A, then LMB on part B  → connect (LMB again on the pair disconnects)
 //     RMB                                → cancel selection / clear aimed part's wiring
 //
@@ -26,7 +29,11 @@ using UnityEngine;
 public class VehicleToolController : MonoBehaviour
 {
     [Header("Ranges")]
-    public float connectorRange = 10f;
+    [Tooltip("How far away connection points and wires stay VISIBLE. Wiring itself "
+           + "has no distance limit inside a creation; this only stops distant clutter.")]
+    public float connectorViewDistance = 90f;
+    [Tooltip("Safety cap on how many markers/wires are drawn at once.")]
+    public int maxVisibleParts = 400;
     public float liftRange = 25f;
 
     [Header("Feedback Colors")]
@@ -34,6 +41,15 @@ public class VehicleToolController : MonoBehaviour
     public Color wireColor = new(0.2f, 0.9f, 1f);
     public Color pointColor = new(0.55f, 0.95f, 1f);
     public Color outOfRangeColor = new(1f, 0.3f, 0.25f);
+    [Tooltip("Markers that can't be wired to the part you picked.")]
+    public Color unavailableColor = new(0.45f, 0.45f, 0.5f, 0.55f);
+
+    [Header("Part colours")]
+    public Color seatColor = new(1f, 0.55f, 0.15f);
+    public Color engineColor = new(1f, 0.25f, 0.3f);
+    public Color bearingColor = new(0.3f, 0.85f, 1f);
+    public Color fuelColor = new(0.35f, 1f, 0.4f);
+    public Color suspensionColor = new(0.8f, 0.45f, 1f);
 
     [Header("Connection Points")]
     [Tooltip("Marker size (m) for each connection point.")]
@@ -48,9 +64,6 @@ public class VehicleToolController : MonoBehaviour
     private readonly HashSet<VehiclePart> partsInRangeSet = new();
     private readonly List<(Vector3 a, Vector3 b, Color c)> lineBuffer = new();
     private readonly Dictionary<Color, Material> lineMaterials = new();
-    private Material markerIdleMat;
-    private Material markerAimedMat;
-    private Material markerSelectedMat;
 
     [Header("Lift")]
     [Tooltip("Seconds of held right-click on a lift before it is picked up.")]
@@ -127,9 +140,9 @@ public class VehicleToolController : MonoBehaviour
             }
             else if (aimed != selectedPart)
             {
-                // The server drops anything over MaxConnectDistance — don't
-                // pretend it worked (the pending wire already shows red).
-                if (InConnectRange(selectedPart, aimed))
+                // The server refuses anything CanWire refuses — don't pretend it
+                // worked (the pending wire already shows red).
+                if (CanWire(selectedPart, aimed))
                 {
                     VehicleManager.Instance?.RequestToggleConnection(selectedPart, aimed);
                     selectedPart = null;
@@ -147,33 +160,58 @@ public class VehicleToolController : MonoBehaviour
             else if (aimed != null) VehicleManager.Instance?.RequestClearConnections(aimed);
         }
 
-        // drop selection if the part got destroyed or we walked away
+        // drop selection if the part got destroyed or we walked right away
         if (selectedPart != null &&
             Vector3.Distance(selectedPart.transform.position, cam.transform.position) >
-            VehiclePart.MaxConnectDistance * 2f)
+            connectorViewDistance)
             selectedPart = null;
     }
 
-    /// <summary>Mirrors the server's check in VehicleManager.RpcRequestToggleConnection.</summary>
-    static bool InConnectRange(VehiclePart a, VehiclePart b) =>
-        a != null && b != null &&
-        Vector3.Distance(a.transform.position, b.transform.position)
-            <= VehiclePart.MaxConnectDistance;
+    /// <summary>
+    /// Mirrors the server's check in VehicleManager.RpcRequestToggleConnection:
+    /// an existing wire can always be cut; a new one needs two compatible parts
+    /// of the same creation.
+    /// </summary>
+    static bool CanWire(VehiclePart a, VehiclePart b)
+    {
+        if (a == null || b == null || a == b) return false;
+        if (a.IsConnectedTo(b)) return true;
+        return VehiclePart.SameCreation(a, b) && a.CanConnectTo(b) && b.CanConnectTo(a);
+    }
 
-    /// <summary>Every vehicle part near the player — including ones inside geometry.</summary>
+    /// <summary>
+    /// EVERY vehicle part in the world (near ones first), so the connector shows
+    /// the complete wiring graph of every machine at once. This used to be an
+    /// OverlapSphere around the camera, which meant a machine more than a few
+    /// metres away — or a part with no collider hit — simply never showed up.
+    /// </summary>
     void CollectPartsInRange(Camera cam)
     {
         partsInRange.Clear();
         partsInRangeSet.Clear();
 
-        Collider[] hits = Physics.OverlapSphere(
-            cam.transform.position, connectorRange, LayerMask.GetMask("Block"),
-            QueryTriggerInteraction.Collide);
+        Vector3 eye = cam.transform.position;
+        float maxSqr = connectorViewDistance * connectorViewDistance;
 
-        foreach (var hit in hits)
+        foreach (var part in VehiclePart.All)
         {
-            if (GridSnap.FindBlock(hit.transform) is not VehiclePart part) continue;
+            if (part == null || !part.HasConnectionPoint) continue;
+            if ((part.transform.position - eye).sqrMagnitude > maxSqr) continue;
             if (partsInRangeSet.Add(part)) partsInRange.Add(part);
+        }
+
+        // Nearest first, then trim, so the cap never hides what you're standing next to.
+        partsInRange.Sort((a, b) =>
+            (a.transform.position - eye).sqrMagnitude
+            .CompareTo((b.transform.position - eye).sqrMagnitude));
+
+        if (maxVisibleParts > 0 && partsInRange.Count > maxVisibleParts)
+        {
+            for (int i = partsInRange.Count - 1; i >= maxVisibleParts; i--)
+            {
+                partsInRangeSet.Remove(partsInRange[i]);
+                partsInRange.RemoveAt(i);
+            }
         }
     }
 
@@ -216,7 +254,8 @@ public class VehicleToolController : MonoBehaviour
 
     void DrawConnectionPoints(VehiclePart aimed)
     {
-        EnsureMarkerMaterials();
+        Camera markerCam = ActiveCamera;
+        Vector3 camPos = markerCam != null ? markerCam.transform.position : transform.position;
 
         while (markerPool.Count < partsInRange.Count)
             markerPool.Add(CreateMarker());
@@ -232,14 +271,37 @@ public class VehicleToolController : MonoBehaviour
 
             bool highlight = part == aimed || part == selectedPart;
 
+            // With a part picked, only what it can actually be wired to stays lit.
+            bool available = selectedPart == null || part == selectedPart ||
+                             CanWire(selectedPart, part);
+
+            // Keep a roughly constant SCREEN size: a fixed world size turns
+            // markers on a machine across the field into invisible specks.
+            float dist = Vector3.Distance(part.transform.position, camPos);
+            float scale = markerSize * Mathf.Clamp(dist / 6f, 1f, 6f);
+
             marker.transform.position = part.transform.position;
             marker.transform.localScale =
-                Vector3.one * markerSize * (highlight ? 1.7f : 1f);
-            marker.sharedMaterial = part == selectedPart ? markerSelectedMat
-                                  : part == aimed ? markerAimedMat
-                                  : markerIdleMat;
+                Vector3.one * scale * (highlight ? 1.7f : available ? 1f : 0.7f);
+
+            Color c = part == selectedPart ? selectedColor
+                    : part == aimed ? (available ? Color.white : outOfRangeColor)
+                    : available ? ColorFor(part)
+                    : unavailableColor;
+            marker.sharedMaterial = LineMaterialFor(c);
         }
     }
+
+    /// <summary>Marker colour by part type, so a seat reads differently from a bearing through the blocks.</summary>
+    Color ColorFor(VehiclePart part) => part switch
+    {
+        DriverSeatBlock => seatColor,
+        EngineBlock => engineColor,
+        BearingBlock => bearingColor,
+        FuelContainerBlock => fuelColor,
+        SuspensionBlock => suspensionColor,
+        _ => pointColor,
+    };
 
     void DrawConnectorFeedback(VehiclePart aimed, Camera cam)
     {
@@ -274,7 +336,7 @@ public class VehicleToolController : MonoBehaviour
                 ? aimed.transform.position
                 : cam.transform.position + cam.transform.forward * 4f;
 
-            bool reachable = aimed == null || InConnectRange(selectedPart, aimed);
+            bool reachable = aimed == null || CanWire(selectedPart, aimed);
             lineBuffer.Add((selectedPart.transform.position, end,
                             reachable ? selectedColor : outOfRangeColor));
         }
@@ -307,11 +369,10 @@ public class VehicleToolController : MonoBehaviour
         }
 
         // 2) clicked a block belonging to a dynamic creation → lift it
-        BaseBlock block = GridSnap.FindBlock(hit.collider.transform);
-        if (block != null && block.transform.parent != null &&
-            block.transform.parent.GetComponent<DynamicBody>() != null)
+        BaseBlock block = GridSnap.FindBlock(hit);
+        if (block != null && block.construct != null && !block.construct.IsStatic)
         {
-            Vector3 center = block.transform.parent.position;
+            Vector3 center = block.construct.transform.position;
             VehicleManager.Instance?.RequestPlaceLift(
                 new Vector3(center.x, hit.point.y, center.z), block);
             return;
@@ -427,7 +488,7 @@ public class VehicleToolController : MonoBehaviour
             var go = new GameObject("ConnectorLine");
             go.transform.SetParent(transform, false);
             var lr = go.AddComponent<LineRenderer>();
-            lr.startWidth = lr.endWidth = 0.05f;
+            lr.startWidth = lr.endWidth = 0.06f;
             lr.positionCount = 2;
             lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             linePool.Add(lr);
@@ -459,23 +520,26 @@ public class VehicleToolController : MonoBehaviour
         return mat;
     }
 
-    void EnsureMarkerMaterials()
-    {
-        if (markerIdleMat != null) return;
-
-        markerIdleMat = MakeOverlayMaterial(pointColor);
-        markerAimedMat = MakeOverlayMaterial(Color.white);
-        markerSelectedMat = MakeOverlayMaterial(selectedColor);
-    }
+    private static Shader overlayShader;
 
     /// <summary>
     /// Unlit material that ignores the depth buffer, so connection points and
     /// wires stay visible through blocks — the whole point of the overlay is
     /// finding parts you cannot see, like a bearing inside a seam.
+    ///
+    /// This used to set "_ZTest" on URP/Unlit, which HAS no such property, so
+    /// the markers and wires were quietly depth-tested and hidden by every
+    /// block in front of them. The dedicated shader in
+    /// Resources/Shaders/ConnectorOverlay does ZTest Always itself.
     /// </summary>
     static Material MakeOverlayMaterial(Color color)
     {
-        Shader shader = Shader.Find("Universal Render Pipeline/Unlit")
+        if (overlayShader == null)
+            overlayShader = Resources.Load<Shader>("Shaders/ConnectorOverlay")
+                         ?? Shader.Find("FarmOS/ConnectorOverlay");
+
+        Shader shader = overlayShader
+                     ?? Shader.Find("Universal Render Pipeline/Unlit")
                      ?? Shader.Find("Unlit/Color")
                      ?? Shader.Find("Sprites/Default");
 
@@ -508,7 +572,7 @@ public class VehicleToolController : MonoBehaviour
         var mr = go.GetComponent<MeshRenderer>();
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
-        mr.sharedMaterial = markerIdleMat;
+        mr.sharedMaterial = LineMaterialFor(pointColor);
 
         return mr;
     }
@@ -544,9 +608,5 @@ public class VehicleToolController : MonoBehaviour
         foreach (var mat in lineMaterials.Values)
             if (mat != null) Destroy(mat);
         lineMaterials.Clear();
-
-        if (markerIdleMat != null) Destroy(markerIdleMat);
-        if (markerAimedMat != null) Destroy(markerAimedMat);
-        if (markerSelectedMat != null) Destroy(markerSelectedMat);
     }
 }

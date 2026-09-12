@@ -20,10 +20,9 @@ namespace FarmOS
 
         [Header("Placement")]
         public float placeRange = 10f;
-        public float hoverHeight = 0.8f;
 
         private GameObject ghost;
-        private MeshRenderer ghostRenderer;
+        private GameObject ghostSource;      // prefab the current ghost was built from
 
         public override void OnStartClient()
         {
@@ -57,8 +56,8 @@ namespace FarmOS
             Transform cam = PlayerCamera.Instance != null ? PlayerCamera.Instance.ActiveCameraTransform : null;
             if (cam == null) { ClearGhost(); return; }
 
-            bool valid = TryFindSpot(cam, out Vector3 pos);
-            ShowGhost(pos, valid);
+            bool valid = TryFindSpot(cam, item.deployHoverHeight, out Vector3 pos);
+            ShowGhost(item.deployablePrefab, pos, valid);
 
             if (valid && InputManager.Instance != null && InputManager.Instance.PlacePressed)
             {
@@ -67,7 +66,7 @@ namespace FarmOS
             }
         }
 
-        private bool TryFindSpot(Transform cam, out Vector3 pos)
+        private bool TryFindSpot(Transform cam, float hover, out Vector3 pos)
         {
             pos = cam.position + cam.forward * placeRange;
 
@@ -81,15 +80,16 @@ namespace FarmOS
             }
             if (!found) return false;
 
-            pos = best.point + Vector3.up * hoverHeight;
+            pos = best.point + Vector3.up * hover;
 
-            // needs a little clearance for the drone body
-            if (Physics.CheckBox(pos, new Vector3(0.45f, 0.3f, 0.45f), Quaternion.identity,
+            // needs a little clearance for the body being placed
+            var half = new Vector3(0.45f, 0.2f, 0.45f);
+            if (Physics.CheckBox(pos + Vector3.up * 0.25f, half, Quaternion.identity,
                                  ~0, QueryTriggerInteraction.Ignore))
             {
                 // tolerate the surface we're placing on by nudging up once
                 pos += Vector3.up * 0.4f;
-                if (Physics.CheckBox(pos, new Vector3(0.45f, 0.3f, 0.45f), Quaternion.identity,
+                if (Physics.CheckBox(pos + Vector3.up * 0.25f, half, Quaternion.identity,
                                      ~0, QueryTriggerInteraction.Ignore))
                     return false;
             }
@@ -97,23 +97,38 @@ namespace FarmOS
         }
 
         // ── Ghost ────────────────────────────────────────────────────────
-        private void ShowGhost(Vector3 pos, bool valid)
+        private void ShowGhost(GameObject prefab, Vector3 pos, bool valid)
         {
-            if (ghost == null)
+            if (ghost == null || ghostSource != prefab)
             {
-                ghost = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                ghost.name = "DronePlacementGhost";
-                Object.Destroy(ghost.GetComponent<Collider>());
-                ghost.transform.localScale = new Vector3(0.8f, 0.5f, 0.8f);
-                ghostRenderer = ghost.GetComponent<MeshRenderer>();
+                if (ghost != null) Destroy(ghost);
+                ghostSource = prefab;
+
+                // Build the preview from the real prefab so a dock looks like a
+                // dock and a drone like a drone — visuals only, no physics/scripts.
+                ghost = Instantiate(prefab);
+                ghost.name = "DeployGhost";
+                foreach (var c in ghost.GetComponentsInChildren<Collider>()) Destroy(c);
+                foreach (var r in ghost.GetComponentsInChildren<Rigidbody>()) Destroy(r);
+                foreach (var s in ghost.GetComponentsInChildren<MonoBehaviour>()) Destroy(s);
+                foreach (var n in ghost.GetComponentsInChildren<FishNet.Object.NetworkObject>()) Destroy(n);
             }
+
             ghost.SetActive(true);
             ghost.transform.position = pos;
 
             GhostPreview gp = GhostPreview.Instance;
             Material mat = null;
             if (gp != null) mat = valid ? gp.validMaterial : gp.invalidMaterial;
-            if (mat != null && ghostRenderer != null) ghostRenderer.sharedMaterial = mat;
+            if (mat != null)
+            {
+                foreach (var mr in ghost.GetComponentsInChildren<MeshRenderer>())
+                {
+                    var mats = new Material[mr.sharedMaterials.Length];
+                    for (int i = 0; i < mats.Length; i++) mats[i] = mat;
+                    mr.sharedMaterials = mats;
+                }
+            }
         }
 
         private void ClearGhost()

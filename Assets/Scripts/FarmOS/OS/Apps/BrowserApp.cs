@@ -352,6 +352,8 @@ namespace FarmOS.OS.Apps
 
             b.Add(new H2 { Text = "home()" });
             b.Add(new P { Text = "Fly straight back to the take-off point (energy cost applies)." });
+            b.Add(new H2 { Text = "docked()" });
+            b.Add(new P { Text = "True while the drone is on (or hovering just above) a charging dock." });
             b.Add(new H2 { Text = "print(...)" });
             b.Add(new P { Text = "Writes to the IDE console. Print early, print often — it's how you see what your code is doing." });
             b.Add(new LinkRow { Label = "Energy & batteries", Target = "energy" });
@@ -368,9 +370,9 @@ namespace FarmOS.OS.Apps
             {
                 new H1 { Text = "Energy & batteries" },
                 new P { Text = "Every drone action draws from its battery: flying costs energy per meter, scanning costs a little per scan. If a command needs more energy than you have, the script stops with an error." },
-                new P { Text = "The drone trickle-charges from its solar panel whenever no script is running. Land it (or just let a script finish) and the battery refills over time." },
-                new H2 { Text = "Reading the battery" },
-                new CodeBlock { Text = "print(energy())\n\nwhile energy() > 30:\n    move(\"forward\", 2)\n    move(\"back\", 2)\nprint(\"recharging…\")" },
+                new P { Text = "Drones do NOT recharge on their own. Place a Charging Dock from your hotbar and land the drone on it (or hover just above) — the pad glows green while charging. docked() tells your script whether it's on a pad." },
+                new H2 { Text = "A safe work loop" },
+                new CodeBlock { Text = "# work until low, then go home to the dock and refill\nwhile energy() > 30:\n    move(\"forward\", 2)\n    move(\"back\", 2)\n\nhome()                    # fly back over the dock\nwhile energy() < 95:\n    sleep(2)\nprint(\"fully charged!\", docked())" },
                 new Note { Text = tip },
                 new LinkRow { Label = "Back to the manual home", Target = "home" },
             };

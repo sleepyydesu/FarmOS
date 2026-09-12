@@ -28,7 +28,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0.05, z: 0}
-  m_LocalScale: {x: 1.3, y: 0.06, z: 1.3}
+  m_LocalScale: {x: 0.55, y: 0.06, z: 0.55}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 143869614688868637}
@@ -118,7 +118,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: -0.05, z: 0}
-  m_LocalScale: {x: 1.15, y: 0.05, z: 1.15}
+  m_LocalScale: {x: 0.45, y: 0.05, z: 0.45}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 143869614688868637}
@@ -333,15 +333,19 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BearingBlock
   definition: {fileID: 0}
-  gridPosition: {x: 0, y: 0, z: 0}
-  connectedNeighbours: []
   isStatic: 1
   connections: []
+  jointBreakForce: 500000
+  jointBreakTorque: 500000
   maxSteerAngle: 35
-  steerSpring: 6000
-  steerDamper: 600
+  steerGain: 8
+  steerSlewSpeed: 150
   maxMotorSpeed: 360
   motorForce: 60
+  torquePerKg: 12
+  coastDrag: 0.04
+  holdAuthority: 1
+  holdGain: 6
   disc: {fileID: 0}
 --- !u!65 &8383792285137435820
 BoxCollider:
@@ -362,5 +366,5 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 1.3, y: 0.22, z: 1.3}
+  m_Size: {x: 0.6, y: 0.22, z: 0.6}
   m_Center: {x: 0, y: 0, z: 0}

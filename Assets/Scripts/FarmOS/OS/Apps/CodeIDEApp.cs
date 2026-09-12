@@ -503,7 +503,8 @@ namespace FarmOS.OS.Apps
 
             if (d != null)
             {
-                statusRight.text = $"{d.droneName}   energy {d.energy:0}/{d.maxEnergy:0}";
+                string chg = d.IsCharging ? "  (charging)" : "";
+                statusRight.text = $"{d.droneName}   energy {d.energy:0}/{d.maxEnergy:0}{chg}";
                 string state = d.State.ToString().ToLowerInvariant();
                 statusMid.text = d.IsRunning ? $"running {d.RunningFileName}…" : state;
                 statusMid.color = d.IsRunning ? FarmUI.Accent : FarmUI.TextMuted;

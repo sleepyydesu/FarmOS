@@ -1,5 +1,14 @@
-﻿using UnityEngine;
+// Scripts/Building/BuildingSystem.cs
+//
+// Client-side build tool: aiming, previews, drag volumes, rotation, deletion.
+//
+// Reworked to speak in CONSTRUCTS AND CELLS. Everything the player is aiming at
+// now resolves to "this construct, this integer cell", which is what gets sent
+// to the server. Validity checks are dictionary lookups against the target
+// construct instead of an OverlapSphere per previewed block per frame — a
+// 200-block drag preview used to fire 200 physics queries every single frame.
 using System.Collections.Generic;
+using UnityEngine;
 
 public class BuildingSystem : MonoBehaviour
 {
@@ -41,7 +50,6 @@ public class BuildingSystem : MonoBehaviour
     private Vector3 deleteStartPos;
     private Vector3 deleteAxisA;
     private Vector3 deleteAxisB;
-    private bool deleteUsesBlockGrid;
 
     void Awake() => Instance = this;
 
@@ -68,13 +76,12 @@ public class BuildingSystem : MonoBehaviour
             if (PartSelected) HandlePartPlacement();
             else HandlePlacement();
         }
+
         HandleDeletion();
     }
 
     void HandleRotationInput()
     {
-        // Vehicle parts: R rotates the part (90° yaw steps).
-        // Normal blocks:  R cycles the drag plane (as before).
         if (PartSelected)
         {
             if (InputManager.Instance.RotateForward)
@@ -92,7 +99,44 @@ public class BuildingSystem : MonoBehaviour
             buildPlaneStep = GridSnap.NormalizePlaneStep(buildPlaneStep - 1);
     }
 
-    // ── Vehicle-part placement: single block per click, with rotation ─────────
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Sending placements
+    // ══════════════════════════════════════════════════════════════════════════
+
+    static FishNet.Object.NetworkObject Nob(Component c)
+        => c != null ? c.GetComponent<FishNet.Object.NetworkObject>() : null;
+
+    /// <summary>The frame a placed block's rotation is expressed in.</summary>
+    static Quaternion FrameOf(PlacementInfo info)
+    {
+        if (info.mount != null)
+            return info.mount.construct != null
+                ? info.mount.construct.transform.rotation
+                : info.mount.transform.rotation;
+
+        return info.construct != null ? info.construct.transform.rotation : Quaternion.identity;
+    }
+
+    void SendPlace(PlacementInfo info, Vector3Int[] cells, Quaternion worldRotation)
+    {
+        int hotbar = InventorySystem.Instance != null
+            ? InventorySystem.Instance.SelectedHotbarIndex : 0;
+
+        Quaternion localRot = Quaternion.Inverse(FrameOf(info)) * worldRotation;
+
+        blockPlacer.RpcRequestPlace(
+            Nob(info.construct),
+            Nob(info.mount),
+            cells,
+            info.faceDir,
+            localRot,
+            hotbar,
+            Nob(info.lift));
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Vehicle-part placement: single block per click, with rotation
+    // ══════════════════════════════════════════════════════════════════════════
 
     void HandlePartPlacement()
     {
@@ -110,10 +154,14 @@ public class BuildingSystem : MonoBehaviour
 
         if (InputManager.Instance.PlacePressed && valid)
         {
-            int hotbar = InventorySystem.Instance != null
-                ? InventorySystem.Instance.SelectedHotbarIndex : 0;
-            blockPlacer.RpcRequestPlace(
-                new[] { pos }, rot, hotbar, LiftNob(currentInfo));
+            PlacementInfo info = currentInfo;
+
+            // A flush mount is bolted to the HOST cell rather than filling the
+            // cell in front of it, so that is what the server needs to be told.
+            if (FlushMountPrefab != null && info.hitBlock != null)
+                info.cell = info.hitBlock.cell;
+
+            SendPlace(info, new[] { info.cell }, rot);
         }
     }
 
@@ -140,43 +188,38 @@ public class BuildingSystem : MonoBehaviour
 
     bool IsPartPlacementValid(PlacementInfo info, Vector3 pos)
     {
-        if (FlushMountPrefab == null)
-            return !blockPlacer.IsOccupiedAt(pos);
+        if (FlushMountPrefab == null) return IsCellFree(info, info.cell);
 
         // A bearing needs a block to bolt onto, and one face takes one bearing.
-        return info.hitBlock != null &&
-               info.hitBlock.OccupiesGridCell &&
-               MountJointBlock.FlushMountAt(pos) == null;
-    }
+        if (info.hitBlock == null || !info.hitBlock.OccupiesGridCell) return false;
+        if (info.construct == null) return false;
 
-    /// <summary>NetworkObject of the lift we're building on, or null.</summary>
-    static FishNet.Object.NetworkObject LiftNob(PlacementInfo info)
-    {
-        if (info.lift == null) return null;
-        return info.lift.GetComponent<FishNet.Object.NetworkObject>();
+        return info.construct.MountOnFace(info.hitBlock.cell, info.faceDir) == null;
     }
 
     Quaternion GetPartRotation(PlacementInfo info)
     {
         // Bearings/suspensions mount onto the face you aim at (local +Y points
-        // out of it), then R spins them around that axis. Solved in the
-        // construct's frame, so a part bolted to a tilted body stays square with
-        // that body instead of snapping back to global axes.
+        // out of it), then R spins them around that axis, solved in the
+        // construct's frame so a part on a tilted body stays square with it.
         if (selectedPrefab.GetComponent<MountJointBlock>() != null)
             return GridSnap.GetMountRotation(info, Vector3.up, rotationStep);
 
-        // Wheels: on a vertical face the AXLE (local X) points out of it, so a
-        // wheel on the side of a chassis stands up instead of lying flat; on a
-        // top/bottom face it stays upright. R spins it either way.
+        // Wheels: on a vertical face the AXLE (local X) points out of it; on a
+        // top/bottom face the wheel stays upright. R spins it either way.
         if (selectedPrefab.GetComponent<WheelBlock>() != null)
             return GridSnap.GetWheelRotation(info, rotationStep);
 
         // Other parts (seat, engine, fuel, ...) keep the construct/world
         // orientation, with R applying 90° yaw steps.
         return info.onBlock
-            ? GridSnap.GetConstructRotation(info.rotation, rotationStep)
+            ? GridSnap.GetConstructRotation(FrameOf(info), rotationStep)
             : GridSnap.GetWorldBuildRotation(rotationStep);
     }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Normal block placement (with drag volumes)
+    // ══════════════════════════════════════════════════════════════════════════
 
     private static Camera ActiveCamera
     {
@@ -223,36 +266,28 @@ public class BuildingSystem : MonoBehaviour
             dragInfo = GridSnap.GetPlacementInfo(lockedHit, buildPlaneStep);
 
             Vector3 cursor = GetCursorWorldPos();
-            Vector3[] positions = GridSnap.GetDragVolume(
+            Vector3Int[] cells = GridSnap.GetDragCells(
                 dragInfo, cursor, placeRange * GridSnap.GridSize);
 
-            bool valid = ArePositionsValid(positions);
-            Vector3[] previewPositions = GetPreviewPositions(positions);
+            bool valid = AreCellsValid(dragInfo, cells);
             ghostPreview.UpdatePreview(
-                selectedPrefab, previewPositions, dragInfo.rotation, valid);
+                selectedPrefab, PreviewPositions(dragInfo, cells), dragInfo.rotation, valid);
 
             if (InputManager.Instance.PlaceReleased)
             {
                 isDragging = false;
                 hasLockedHit = false;
 
-                if (valid)
-                {
-                    int hotbar = InventorySystem.Instance != null
-                        ? InventorySystem.Instance.SelectedHotbarIndex : 0;
-                    blockPlacer.RpcRequestPlace(positions, dragInfo.rotation, hotbar,
-                                                LiftNob(dragInfo));
-                }
+                if (valid) SendPlace(dragInfo, cells, dragInfo.rotation);
 
                 ghostPreview.ClearGhosts();
             }
         }
         else if (hasTarget)
         {
-            bool valid = !blockPlacer.IsOccupiedAt(currentInfo.position);
+            bool valid = IsCellFree(currentInfo, currentInfo.cell);
             ghostPreview.UpdateSinglePreview(
-                selectedPrefab, currentInfo.position,
-                currentInfo.rotation, valid);
+                selectedPrefab, currentInfo.position, currentInfo.rotation, valid);
         }
         else
         {
@@ -267,20 +302,55 @@ public class BuildingSystem : MonoBehaviour
         Plane plane = GridSnap.GetPlacementPlane(dragInfo);
 
         if (plane.Raycast(ray, out float dist))
-        {
-            Vector3 point = ray.GetPoint(dist);
-            return dragInfo.onBlock ? point : GridSnap.Snap(point);
-        }
+            return ray.GetPoint(dist);
 
         return dragInfo.position;
     }
 
+    /// <summary>Dictionary lookup — no physics query.</summary>
+    bool IsCellFree(PlacementInfo info, Vector3Int cell)
+    {
+        if (info.mount != null)
+        {
+            Construct child = info.mount.childConstruct;
+            return child == null || child.IsCellFree(cell);
+        }
+
+        if (info.construct != null) return info.construct.IsCellFree(cell);
+
+        return !ConstructRegistry.IsOccupied(cell);
+    }
+
+    bool AreCellsValid(PlacementInfo info, Vector3Int[] cells)
+    {
+        if (cells == null || cells.Length == 0) return false;
+        if (maxDragBlocks > 0 && cells.Length > maxDragBlocks) return false;
+
+        foreach (var cell in cells)
+            if (!IsCellFree(info, cell)) return false;
+
+        return true;
+    }
+
+    Vector3[] PreviewPositions(PlacementInfo info, Vector3Int[] cells)
+    {
+        int count = maxDragBlocks > 0 ? Mathf.Min(cells.Length, maxDragBlocks) : cells.Length;
+        var pts = new Vector3[count];
+
+        for (int i = 0; i < count; i++)
+            pts[i] = info.mount != null ? info.position : GridSnap.CellToWorld(info, cells[i]);
+
+        return pts;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Deletion
+    // ══════════════════════════════════════════════════════════════════════════
+
     void HandleDeletion()
     {
         RaycastHit? blockHit = GetBlockHit();
-        BaseBlock hitBlock = blockHit.HasValue
-            ? GridSnap.FindBlock(blockHit.Value.collider.transform)
-            : null;
+        BaseBlock hitBlock = blockHit.HasValue ? GridSnap.FindBlock(blockHit.Value) : null;
 
         if (InputManager.Instance.RemovePressed && hitBlock != null)
         {
@@ -295,17 +365,17 @@ public class BuildingSystem : MonoBehaviour
 
             isDeleteDragging = true;
             deleteStartPos = hitBlock.transform.position;
-            CacheDeleteAxes(blockHit.Value);
+            GridSnap.GetHitFaceAxes(blockHit.Value, buildPlaneStep,
+                                    out deleteAxisA, out deleteAxisB);
         }
 
         if (!isDeleteDragging) return;
 
         if (blockHit.HasValue)
-            CacheDeleteAxes(blockHit.Value);
+            GridSnap.GetHitFaceAxes(blockHit.Value, buildPlaneStep,
+                                    out deleteAxisA, out deleteAxisB);
 
-        Vector3 endPos = hitBlock != null
-            ? hitBlock.transform.position
-            : deleteStartPos;
+        Vector3 endPos = hitBlock != null ? hitBlock.transform.position : deleteStartPos;
 
         List<BaseBlock> targets = CollectDeleteTargets(
             deleteStartPos, endPos, deleteAxisA, deleteAxisB);
@@ -322,13 +392,6 @@ public class BuildingSystem : MonoBehaviour
         }
     }
 
-    void CacheDeleteAxes(RaycastHit hit)
-    {
-        deleteUsesBlockGrid = GridSnap.FindBlock(hit.collider.transform) != null;
-        GridSnap.GetHitFaceAxes(hit, buildPlaneStep,
-                                out deleteAxisA, out deleteAxisB);
-    }
-
     List<BaseBlock> CollectDeleteTargets(Vector3 startPos, Vector3 endPos,
                                           Vector3 axisA, Vector3 axisB)
     {
@@ -336,11 +399,9 @@ public class BuildingSystem : MonoBehaviour
         float extent = placeRange * GridSnap.GridSize;
 
         int stepsA = Mathf.RoundToInt(
-            Mathf.Clamp(Vector3.Dot(diff, axisA), -extent, extent)
-            / GridSnap.GridSize);
+            Mathf.Clamp(Vector3.Dot(diff, axisA), -extent, extent) / GridSnap.GridSize);
         int stepsB = Mathf.RoundToInt(
-            Mathf.Clamp(Vector3.Dot(diff, axisB), -extent, extent)
-            / GridSnap.GridSize);
+            Mathf.Clamp(Vector3.Dot(diff, axisB), -extent, extent) / GridSnap.GridSize);
 
         int minA = Mathf.Min(0, stepsA), maxA = Mathf.Max(0, stepsA);
         int minB = Mathf.Min(0, stepsB), maxB = Mathf.Max(0, stepsB);
@@ -354,12 +415,8 @@ public class BuildingSystem : MonoBehaviour
                             + axisA * (i * GridSnap.GridSize)
                             + axisB * (j * GridSnap.GridSize);
 
-                if (!deleteUsesBlockGrid)
-                    pos = GridSnap.Snap(pos);
-
                 BaseBlock b = blockPlacer.GetBlockAt(pos);
-                if (b != null && !found.Contains(b))
-                    found.Add(b);
+                if (b != null && !found.Contains(b)) found.Add(b);
             }
 
         return found;
@@ -369,37 +426,16 @@ public class BuildingSystem : MonoBehaviour
     {
         Camera c = ActiveCamera ?? Camera.main;
         if (c == null) return null;
+
         Ray ray = new Ray(c.transform.position, c.transform.forward);
 
-        return Physics.Raycast(ray, out RaycastHit hit,
-                   placeRange, LayerMask.GetMask("Block"))
+        return Physics.Raycast(ray, out RaycastHit hit, placeRange, LayerMask.GetMask("Block"))
             ? hit : (RaycastHit?)null;
     }
 
-    bool ArePositionsValid(Vector3[] positions)
-    {
-        if (positions == null || positions.Length == 0)
-            return false;
-
-        if (maxDragBlocks > 0 && positions.Length > maxDragBlocks)
-            return false;
-
-        foreach (var pos in positions)
-            if (blockPlacer.IsOccupiedAt(pos))
-                return false;
-
-        return true;
-    }
-
-    Vector3[] GetPreviewPositions(Vector3[] positions)
-    {
-        if (positions == null || maxDragBlocks <= 0 || positions.Length <= maxDragBlocks)
-            return positions;
-
-        Vector3[] limited = new Vector3[maxDragBlocks];
-        System.Array.Copy(positions, limited, maxDragBlocks);
-        return limited;
-    }
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Selection
+    // ══════════════════════════════════════════════════════════════════════════
 
     public void SelectBlock(GameObject prefab)
     {

@@ -1,5 +1,17 @@
-using UnityEngine;
+// Scripts/Building/GridSnap.cs
+//
+// Grid maths and placement resolution.
+//
+// The resolution half of this file was rewritten for the construct rework. It
+// used to answer "where does the block go?" purely in world space, which meant
+// the server then had to rediscover the target body with physics queries — and
+// got it wrong whenever the creation moved between the click and the RPC.
+// Now it answers with a CONSTRUCT plus an integer CELL, which is unambiguous,
+// free to validate, and cheap to send over the wire.
+//
+// The rotation helpers below are unchanged.
 using System.Collections.Generic;
+using UnityEngine;
 
 public static class GridSnap
 {
@@ -36,94 +48,39 @@ public static class GridSnap
     public static Vector3 GridToWorld(Vector3Int g)
         => new Vector3(g.x * GridSize, g.y * GridSize, g.z * GridSize);
 
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Placement resolution
+    // ══════════════════════════════════════════════════════════════════════════
+
     public static PlacementInfo GetPlacementInfo(RaycastHit hit, int buildPlaneStep)
     {
-        BaseBlock hitBlock = FindBlock(hit.collider.transform);
-        Vector3 dominantNormal;
-        Vector3 snappedPos;
+        Construct construct = Construct.FromCollider(hit.collider);
 
         // ── Lift platform: build on the LIFT'S grid, at any height ────────────
-        // The platform sits between world grid levels, so world snapping would
-        // shove the block into (or above) it. Snapping in lift space puts the
-        // first block flush on the surface and keeps everything on the lift
-        // axis-aligned with a constant rotation.
-        if (hitBlock == null && hit.collider.gameObject.layer == BlockLayer)
+        if (construct == null && hit.collider.gameObject.layer == BlockLayer)
         {
             LiftController lift = hit.collider.GetComponentInParent<LiftController>();
             if (lift != null && lift.IsBuildSurface(hit.collider))
-            {
-                dominantNormal = GetDominantWorldAxis(hit.normal);
-                Vector3 outward = hit.point + dominantNormal * (GridSize * 0.5f);
-                GetWorldBuildPlaneAxes(buildPlaneStep,
-                                       out Vector3 liftAxisA, out Vector3 liftAxisB);
-
-                return new PlacementInfo
-                {
-                    position = lift.BuildCell(outward, dominantNormal),
-                    rotation = Quaternion.identity,   // constant on the lift
-                    faceNormal = dominantNormal,
-                    faceRight = liftAxisA,
-                    faceUp = liftAxisB,
-                    onBlock = true,                   // lift-local grid: no world re-snap
-                    hitBlock = null,
-                    lift = lift
-                };
-            }
+                return LiftPlacement(hit, lift, buildPlaneStep);
         }
 
-        // ── Aiming at a flush mount (bearing) ────────────────────────────────
-        // It lives on a face, so "one cell along the normal" would land off-grid.
-        // Clicking a bearing means "put this on the bearing", so resolve straight
-        // to its child cell, in the mount's (construct-derived) frame.
-        if (hitBlock is MountJointBlock flush && flush.IsFlushMount)
-        {
-            GetConstructBuildPlaneAxes(flush.transform, buildPlaneStep,
-                                       out Vector3 mountAxisA, out Vector3 mountAxisB);
+        if (construct != null)
+            return ConstructPlacement(hit, construct, buildPlaneStep);
 
-            return new PlacementInfo
-            {
-                position = flush.ChildCellCenter,
-                rotation = flush.transform.rotation,
-                faceNormal = flush.MountAxis,
-                faceRight = mountAxisA,
-                faceUp = mountAxisB,
-                onBlock = true,
-                hitBlock = hitBlock
-            };
-        }
-
-        if (hitBlock != null)
-        {
-            Vector3 localNormal = GetDominantLocalAxis(
-                hitBlock.transform.InverseTransformDirection(hit.normal));
-            dominantNormal = hitBlock.transform.TransformDirection(localNormal).normalized;
-            snappedPos = hitBlock.transform.position
-                       + dominantNormal * GridSize;
-            GetConstructBuildPlaneAxes(hitBlock.transform, buildPlaneStep,
-                                       out Vector3 axisA, out Vector3 axisB);
-
-            return new PlacementInfo
-            {
-                position = snappedPos,
-                rotation = hitBlock.transform.rotation,
-                faceNormal = dominantNormal,
-                faceRight = axisA,
-                faceUp = axisB,
-                onBlock = true,
-                hitBlock = hitBlock
-            };
-        }
-
-        dominantNormal = GetDominantWorldAxis(hit.normal);
-        Vector3 rawPos = hit.point + dominantNormal * (GridSize * 0.5f);
-        snappedPos = Snap(rawPos);
+        // ── Open world: snap to the world grid ────────────────────────────────
+        Vector3 dominantNormal = GetDominantWorldAxis(hit.normal);
+        Vector3 snappedPos = Snap(hit.point + dominantNormal * (GridSize * 0.5f));
         GetWorldBuildPlaneAxes(buildPlaneStep, out Vector3 worldAxisA, out Vector3 worldAxisB);
 
         return new PlacementInfo
         {
+            construct = null,
+            cell = WorldToGrid(snappedPos),
+            localRotation = Quaternion.identity,
             position = snappedPos,
             rotation = Quaternion.identity,
             faceNormal = dominantNormal,
+            faceDir = WorldToGrid(dominantNormal),
             faceRight = worldAxisA,
             faceUp = worldAxisB,
             onBlock = false,
@@ -131,39 +88,189 @@ public static class GridSnap
         };
     }
 
-    public static Vector3[] GetDragVolume(PlacementInfo info,
-                                           Vector3 cursorPos,
-                                           float maxExtent)
+    static PlacementInfo LiftPlacement(RaycastHit hit, LiftController lift, int buildPlaneStep)
     {
+        Vector3 dominantNormal = GetDominantWorldAxis(hit.normal);
+        Vector3 outward = hit.point + dominantNormal * (GridSize * 0.5f);
+        GetWorldBuildPlaneAxes(buildPlaneStep,
+                               out Vector3 liftAxisA, out Vector3 liftAxisB);
+
+        Vector3 pos = lift.BuildCell(outward, dominantNormal);
+
+        return new PlacementInfo
+        {
+            construct = null,
+            cell = WorldToGrid(pos),
+            localRotation = Quaternion.identity,
+            position = pos,
+            rotation = Quaternion.identity,
+            faceNormal = dominantNormal,
+            faceDir = WorldToGrid(dominantNormal),
+            faceRight = liftAxisA,
+            faceUp = liftAxisB,
+            onBlock = true,
+            hitBlock = null,
+            lift = lift
+        };
+    }
+
+    /// <summary>
+    /// Placement against an existing construct. Everything here is solved in
+    /// the construct's own integer grid, so a moving, rotated vehicle behaves
+    /// exactly like a base sitting still.
+    /// </summary>
+    static PlacementInfo ConstructPlacement(RaycastHit hit, Construct construct,
+                                            int buildPlaneStep)
+    {
+        BaseBlock hitBlock = construct.BlockFromHit(hit);
+
+        // ── Aiming at a flush mount (bearing) ────────────────────────────────
+        // Clicking a bearing means "put this on the bearing": the target is the
+        // mount's own child construct, cell (0,0,0). That is the placement-time
+        // split that makes the thing on the disc genuinely turn with it.
+        if (hitBlock is MountJointBlock flush && flush.IsFlushMount)
+            return MountPlacement(flush, buildPlaneStep);
+
+        Vector3Int faceDir;
+        Vector3Int targetCell;
+
+        if (hitBlock != null)
+        {
+            Vector3 localNormal = construct.transform.InverseTransformDirection(hit.normal);
+            faceDir = WorldToGrid(GetDominantWorldAxis(localNormal));
+            targetCell = hitBlock.cell + faceDir;
+        }
+        else
+        {
+            // Hit the construct's merged collision but not a known cell (an edge
+            // case at seams). Fall back to the cell the ray is pointing into.
+            targetCell = construct.EmptyCellFromHit(hit);
+            Vector3 localNormal = construct.transform.InverseTransformDirection(hit.normal);
+            faceDir = WorldToGrid(GetDominantWorldAxis(localNormal));
+        }
+
+        // A mount already owns this face — route the block onto it instead of
+        // into the chassis, so it ends up on the moving side of the joint.
+        if (hitBlock != null)
+        {
+            MountJointBlock onFace = construct.MountOnFace(hitBlock.cell, faceDir);
+            if (onFace != null) return MountPlacement(onFace, buildPlaneStep);
+        }
+
+        Quaternion worldRot = construct.transform.rotation;
+        GetConstructBuildPlaneAxes(construct.transform, buildPlaneStep,
+                                   out Vector3 axisA, out Vector3 axisB);
+
+        return new PlacementInfo
+        {
+            construct = construct,
+            cell = targetCell,
+            localRotation = Quaternion.identity,
+            position = construct.CellToWorld(targetCell),
+            rotation = worldRot,
+            faceNormal = construct.transform.TransformDirection(faceDir).normalized,
+            faceDir = faceDir,
+            faceRight = axisA,
+            faceUp = axisB,
+            onBlock = true,
+            hitBlock = hitBlock
+        };
+    }
+
+    /// <summary>Placement onto a bearing/suspension's child side.</summary>
+    static PlacementInfo MountPlacement(MountJointBlock mount, int buildPlaneStep)
+    {
+        Construct frame = mount.construct;
+        Transform frameT = frame != null ? frame.transform : mount.transform;
+
+        GetConstructBuildPlaneAxes(frameT, buildPlaneStep,
+                                   out Vector3 axisA, out Vector3 axisB);
+
+        return new PlacementInfo
+        {
+            construct = null,          // resolved to the child construct on the server
+            mount = mount,
+            cell = Vector3Int.zero,    // the child construct's origin IS the disc cell
+            localRotation = Quaternion.identity,
+            position = mount.ChildCellCenter,
+            rotation = frameT.rotation,
+            faceNormal = mount.MountAxis,
+            faceDir = Vector3Int.up,
+            faceRight = axisA,
+            faceUp = axisB,
+            onBlock = true,
+            hitBlock = mount
+        };
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Drag volumes
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// The rectangle of CELLS a drag covers, in the target construct's grid (or
+    /// the world grid when building on terrain). Integer maths throughout —
+    /// there is no float drift to re-snap away afterwards.
+    /// </summary>
+    public static Vector3Int[] GetDragCells(PlacementInfo info, Vector3 cursorPos,
+                                            float maxExtent)
+    {
+        // A mount's child cell is a single slot; dragging across it is meaningless.
+        if (info.mount != null) return new[] { info.cell };
+
         Vector3 diff = cursorPos - info.position;
 
         int stepsA = Mathf.RoundToInt(
-            Mathf.Clamp(Vector3.Dot(diff, info.faceRight),
-                        -maxExtent, maxExtent) / GridSize);
+            Mathf.Clamp(Vector3.Dot(diff, info.faceRight), -maxExtent, maxExtent) / GridSize);
         int stepsB = Mathf.RoundToInt(
-            Mathf.Clamp(Vector3.Dot(diff, info.faceUp),
-                        -maxExtent, maxExtent) / GridSize);
+            Mathf.Clamp(Vector3.Dot(diff, info.faceUp), -maxExtent, maxExtent) / GridSize);
+
+        // The world-space plane axes, expressed as integer grid directions.
+        Vector3Int dirA = LocalCellDir(info, info.faceRight);
+        Vector3Int dirB = LocalCellDir(info, info.faceUp);
 
         int minA = Mathf.Min(0, stepsA), maxA = Mathf.Max(0, stepsA);
         int minB = Mathf.Min(0, stepsB), maxB = Mathf.Max(0, stepsB);
 
-        var list = new List<Vector3>();
+        var list = new List<Vector3Int>((maxA - minA + 1) * (maxB - minB + 1));
 
         for (int i = minA; i <= maxA; i++)
             for (int j = minB; j <= maxB; j++)
-            {
-                Vector3 pos = info.position
-                            + info.faceRight * (i * GridSize)
-                            + info.faceUp * (j * GridSize);
-
-                if (!info.onBlock)
-                    pos = Snap(pos);
-
-                list.Add(pos);
-            }
+                list.Add(info.cell + dirA * i + dirB * j);
 
         return list.ToArray();
     }
+
+    /// <summary>A world direction as an integer step in the target's grid.</summary>
+    static Vector3Int LocalCellDir(PlacementInfo info, Vector3 worldDir)
+    {
+        Vector3 local = info.construct != null
+            ? info.construct.transform.InverseTransformDirection(worldDir)
+            : worldDir;
+
+        return WorldToGrid(GetDominantWorldAxis(local));
+    }
+
+    /// <summary>World centre of a cell in the target's frame — for ghost previews.</summary>
+    public static Vector3 CellToWorld(PlacementInfo info, Vector3Int cell)
+        => info.construct != null ? info.construct.CellToWorld(cell) : GridToWorld(cell);
+
+    /// <summary>Legacy world-space drag volume, kept for tools that still want points.</summary>
+    public static Vector3[] GetDragVolume(PlacementInfo info, Vector3 cursorPos,
+                                          float maxExtent)
+    {
+        Vector3Int[] cells = GetDragCells(info, cursorPos, maxExtent);
+        var pts = new Vector3[cells.Length];
+
+        for (int i = 0; i < cells.Length; i++)
+            pts[i] = info.mount != null ? info.position : CellToWorld(info, cells[i]);
+
+        return pts;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Rotation helpers (unchanged)
+    // ══════════════════════════════════════════════════════════════════════════
 
     public static int NormalizeRotationStep(int rotationStep)
     {
@@ -190,10 +297,6 @@ public static class GridSnap
 
         if (d < -0.999f)
         {
-            // Spin 180° about an axis PERPENDICULAR to fromAxis. Rotating about
-            // Cross(fromAxis, perp) instead would also flip the part's up axis —
-            // that's what put wheels on a -X face upside down, raycasting for
-            // ground above them and shoving the vehicle into the terrain.
             Vector3 perp = Mathf.Abs(fromAxis.y) < 0.9f ? Vector3.up : Vector3.right;
             return Quaternion.AngleAxis(180f, perp);
         }
@@ -204,17 +307,14 @@ public static class GridSnap
     /// <summary>
     /// Rotation that points a part's <paramref name="localMountAxis"/> out of the
     /// face being aimed at, solved in the CONSTRUCT'S frame rather than the
-    /// world's — so a bearing bolted to a tilted body stays square with that
-    /// body instead of snapping to global axes. R spins around the face normal.
+    /// world's. R spins around the face normal.
     /// </summary>
     public static Quaternion GetMountRotation(PlacementInfo info, Vector3 localMountAxis,
                                               int rotationStep)
     {
-        // Frame the part is bolted to: the block's own rotation, the lift's
-        // (always identity), or the world.
-        Quaternion frame = info.hitBlock != null
-            ? info.hitBlock.transform.rotation
-            : Quaternion.identity;
+        Quaternion frame = info.construct != null
+            ? info.construct.transform.rotation
+            : (info.hitBlock != null ? info.hitBlock.transform.rotation : Quaternion.identity);
 
         Vector3 localNormal = GetDominantWorldAxis(
             Quaternion.Inverse(frame) * info.faceNormal);
@@ -227,23 +327,15 @@ public static class GridSnap
     }
 
     /// <summary>
-    /// Wheel orientation, solved in WORLD space.
-    ///
-    /// The axle (local X) points out of the face, so a wheel on a chassis side —
-    /// or on a bearing bolted to one — stands up like a car wheel. "Up" is then
-    /// the body axis perpendicular to the axle that points most skyward, which
-    /// is what `WheelBlock` needs: it raycasts along -up for the ground.
-    ///
-    /// Note this CANNOT be decided in the host's local frame. Aiming at a
-    /// bearing gives faceNormal == the bearing's own local +Y regardless of
-    /// which way the bearing faces, so a local test always says "top face" and
-    /// the wheel inherits the bearing's tipped-over rotation.
+    /// Wheel orientation, solved in WORLD space. The axle (local X) points out
+    /// of the face, so a wheel on a chassis side — or on a bearing bolted to
+    /// one — stands up like a car wheel.
     /// </summary>
     public static Quaternion GetWheelRotation(PlacementInfo info, int rotationStep)
     {
-        Quaternion frame = info.hitBlock != null
-            ? info.hitBlock.transform.rotation
-            : Quaternion.identity;
+        Quaternion frame = info.construct != null
+            ? info.construct.transform.rotation
+            : (info.hitBlock != null ? info.hitBlock.transform.rotation : Quaternion.identity);
 
         Vector3 axle = info.faceNormal.sqrMagnitude > 0.0001f
             ? info.faceNormal.normalized
@@ -254,10 +346,6 @@ public static class GridSnap
 
         if (Mathf.Abs(axle.y) > 0.85f)
         {
-            // Face points straight up or down (under a chassis, on the ground,
-            // on the lift deck). An axle along the vertical would aim the
-            // suspension sideways and the wheel would never reach the ground —
-            // stand it up on a horizontal axle instead and let R yaw it.
             axle = BodyAxisNearest(frame, Vector3.forward, Vector3.up);
             axle = Quaternion.AngleAxis(step * 90f, Vector3.up) * axle;
             up = BodyAxisNearest(frame, Vector3.up, axle);
@@ -265,20 +353,12 @@ public static class GridSnap
         else
         {
             up = BodyAxisNearest(frame, Vector3.up, axle);
-            up = Quaternion.AngleAxis(step * 90f, axle) * up;   // R spins the wheel on its axle
+            up = Quaternion.AngleAxis(step * 90f, axle) * up;
         }
 
-        // LookRotation(f, u) puts local X on Cross(u, f); Cross(axle, up) makes
-        // that come out as the axle, which is the convention WheelBlock expects
-        // (X = axle, Y = suspension up, Z = rolling direction).
         return Quaternion.LookRotation(Vector3.Cross(axle, up), up);
     }
 
-    /// <summary>
-    /// The body axis (one of frame's ±X/±Y/±Z) closest to <paramref name="preferred"/>
-    /// while staying perpendicular to <paramref name="axle"/> — keeps parts square
-    /// with the creation instead of drifting off-grid.
-    /// </summary>
     static Vector3 BodyAxisNearest(Quaternion frame, Vector3 preferred, Vector3 axle)
     {
         Vector3[] locals =
@@ -294,7 +374,7 @@ public static class GridSnap
         foreach (var local in locals)
         {
             Vector3 world = frame * local;
-            if (Mathf.Abs(Vector3.Dot(world, axle)) > 0.5f) continue;   // not perpendicular
+            if (Mathf.Abs(Vector3.Dot(world, axle)) > 0.5f) continue;
 
             float dot = Vector3.Dot(world, preferred);
             if (dot <= bestDot) continue;
@@ -305,7 +385,6 @@ public static class GridSnap
 
         if (best != Vector3.zero) return best.normalized;
 
-        // Degenerate frame — fall back to whatever is perpendicular.
         Vector3 fallback = Vector3.ProjectOnPlane(preferred, axle);
         if (fallback.sqrMagnitude < 0.0001f)
             fallback = Vector3.ProjectOnPlane(Vector3.forward, axle);
@@ -313,17 +392,14 @@ public static class GridSnap
         return fallback.normalized;
     }
 
-    /// <summary>World-aligned variant — kept for callers without a construct frame.</summary>
     public static Quaternion GetFaceRotation(Vector3 faceNormal, int rotationStep)
     {
         Vector3 normal = faceNormal.sqrMagnitude > 0.0001f
             ? faceNormal.normalized
             : Vector3.up;
-        Quaternion alignUpToFace = Quaternion.FromToRotation(Vector3.up, normal);
-        Quaternion spinAroundFace = Quaternion.AngleAxis(
-            NormalizeRotationStep(rotationStep) * 90f, normal);
 
-        return spinAroundFace * alignUpToFace;
+        return Quaternion.AngleAxis(NormalizeRotationStep(rotationStep) * 90f, normal)
+             * Quaternion.FromToRotation(Vector3.up, normal);
     }
 
     public static Quaternion GetWorldBuildRotation(int rotationStep)
@@ -331,11 +407,8 @@ public static class GridSnap
 
     public static Quaternion GetConstructRotation(Quaternion constructRotation,
                                                   int rotationStep)
-    {
-        Quaternion localTurn = Quaternion.AngleAxis(
-            NormalizeRotationStep(rotationStep) * 90f, Vector3.up);
-        return constructRotation * localTurn;
-    }
+        => constructRotation *
+           Quaternion.AngleAxis(NormalizeRotationStep(rotationStep) * 90f, Vector3.up);
 
     public static void GetWorldBuildPlaneAxes(int buildPlaneStep,
                                               out Vector3 axisA, out Vector3 axisB)
@@ -370,14 +443,15 @@ public static class GridSnap
     public static void GetHitFaceAxes(RaycastHit hit, int buildPlaneStep,
                                       out Vector3 axisA, out Vector3 axisB)
     {
-        BaseBlock hitBlock = FindBlock(hit.collider.transform);
-        if (hitBlock == null)
+        Construct construct = Construct.FromCollider(hit.collider);
+
+        if (construct == null)
         {
             GetWorldBuildPlaneAxes(buildPlaneStep, out axisA, out axisB);
             return;
         }
 
-        GetConstructBuildPlaneAxes(hitBlock.transform, buildPlaneStep, out axisA, out axisB);
+        GetConstructBuildPlaneAxes(construct.transform, buildPlaneStep, out axisA, out axisB);
     }
 
     public static Vector3 GetDominantWorldAxis(Vector3 normal)
@@ -391,11 +465,7 @@ public static class GridSnap
         return new Vector3(0f, 0f, Mathf.Sign(normal.z));
     }
 
-    static Vector3 GetDominantLocalAxis(Vector3 normal)
-        => GetDominantWorldAxis(normal);
-
-    public static Vector3 DominantAxis(Vector3 v)
-        => GetDominantWorldAxis(v);
+    public static Vector3 DominantAxis(Vector3 v) => GetDominantWorldAxis(v);
 
     public static Plane GetPlacementPlane(PlacementInfo info)
     {
@@ -406,7 +476,28 @@ public static class GridSnap
         return new Plane(normal.normalized, info.position);
     }
 
-    public static BaseBlock FindBlock(Transform t)
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Block lookup
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// The block a raycast hit. Colliders are merged per construct now, so the
+    /// collider itself no longer identifies a block — the hit POINT does.
+    /// </summary>
+    public static BaseBlock FindBlock(RaycastHit hit)
+    {
+        Construct construct = Construct.FromCollider(hit.collider);
+        if (construct != null) return construct.BlockFromHit(hit);
+
+        return FindBlockComponent(hit.collider.transform);
+    }
+
+    /// <summary>
+    /// Walks up the hierarchy for a BaseBlock component. Only finds blocks that
+    /// still own their collider (wheels, mounts) — everything else goes through
+    /// the RaycastHit overload above.
+    /// </summary>
+    public static BaseBlock FindBlockComponent(Transform t)
     {
         while (t != null)
         {
@@ -417,13 +508,6 @@ public static class GridSnap
         return null;
     }
 
-    public static Vector3 SnapToLocalGrid(Vector3 worldPos, BaseBlock block)
-    {
-        Transform t = block.transform;
-        Vector3 localPos = t.InverseTransformPoint(worldPos);
-        localPos.x = Mathf.Round(localPos.x / GridSize) * GridSize;
-        localPos.y = Mathf.Round(localPos.y / GridSize) * GridSize;
-        localPos.z = Mathf.Round(localPos.z / GridSize) * GridSize;
-        return t.TransformPoint(localPos);
-    }
+    /// <summary>Legacy transform-based lookup.</summary>
+    public static BaseBlock FindBlock(Transform t) => FindBlockComponent(t);
 }
