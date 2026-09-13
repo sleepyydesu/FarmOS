@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
+  m_Name: Item_FluidTank
+  m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
+  itemName: Fluid Tank
+  description: Stores any one fluid. Place tanks against each other and they merge
+    into one bigger tank, up to 8 blocks tall. Crouch + F to close the glass panels.
+  icon: {fileID: 0}
+  category: 1
+  maxStack: 50
+  weight: 1
+  heldPrefab: {fileID: 0}
+  blockPrefab: {fileID: 7237494338405357652, guid: 8b5c7399ce0f912448123bd9c8eb5fc2, type: 3}
+  blockWeight: 35
+  buoyancy: 0
+  blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 0
+  toolDurability: 0
+  axeTier: 0

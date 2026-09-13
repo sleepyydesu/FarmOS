@@ -57,6 +57,13 @@ public abstract class BaseBlock : MonoBehaviour
             col.enabled = false;
     }
 
+    /// <summary>
+    /// Kilograms this block adds beyond its ItemDefinition weight — the contents
+    /// of a container, not the container. Construct.RefreshMass adds it in, so a
+    /// tanker that is heavy when full actually drives like one.
+    /// </summary>
+    public virtual float ExtraMass => 0f;
+
     public virtual void OnPlaced() { }
 
     public virtual void OnRemoved()

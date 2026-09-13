@@ -4,7 +4,7 @@
 //
 // Creates (idempotent — safe to run again):
 //   • Placeholder part prefabs (primitive meshes) in Assets/Prefabs/Vehicle:
-//     DriverSeat, Engine, FuelContainer, Bearing, Wheel — each with
+//     DriverSeat, Engine, Bearing, Wheel — each with
 //     NetworkObject + NetworkTransform + part script, layer "Block".
 //   • Lift prefab (NetworkObject + LiftController, platform on Block layer).
 //   • ItemDefinition assets (incl. Connector & Lift tools) in
@@ -39,7 +39,6 @@ public static class VehicleSystemSetup
         // ── 1. Prefabs ────────────────────────────────────────────────────────
         GameObject seat = BuildSeatPrefab();
         GameObject engine = BuildEnginePrefab();
-        GameObject fuel = BuildFuelPrefab();
         GameObject bearing = BuildBearingPrefab();
         GameObject suspension = BuildSuspensionPrefab();
         GameObject wheel = BuildWheelPrefab();
@@ -50,10 +49,8 @@ public static class VehicleSystemSetup
             "Sit here (E) to drive a creation. Wire it to an engine with the Connector tool.",
             seat, 30f);
         ItemDefinition iEngine = MakeBlockItem("Item_Engine", "Engine",
-            "Drives connected wheels. Needs a connected fuel container with fuel.",
+            "Drives connected wheels. Burns any fuel fluid from a wired Fluid Tank.",
             engine, 80f);
-        ItemDefinition iFuel = MakeBlockItem("Item_FuelContainer", "Fuel Container",
-            "Stores fuel for connected engines.", fuel, 40f);
         ItemDefinition iBearing = MakeBlockItem("Item_Bearing", "Bearing",
             "Rotating mount: the block placed on its disc spins around the bearing axis. " +
             "Wire an engine to it to drive the spin. (Wheels on bearings stay rigid.)",
@@ -72,7 +69,11 @@ public static class VehicleSystemSetup
             ToolBehaviour.Lift);
 
         // ── 3. Registry ───────────────────────────────────────────────────────
-        RegisterItems(iSeat, iEngine, iFuel, iBearing, iSuspension, iWheel, iConnector, iLift);
+        RegisterItems(iSeat, iEngine, iBearing, iSuspension, iWheel, iConnector, iLift);
+
+        // Fuel containers were replaced by the fluid system. Run
+        // FarmOS ▸ Fluids ▸ Setup Fluid System to clean up the old prefab and
+        // item — this menu deliberately does not delete assets on its own.
 
         // ── 4. FishNet spawnable prefabs ──────────────────────────────────────
         // Newly created/replaced NetworkObject prefabs need their AssetPathHash
@@ -120,17 +121,6 @@ public static class VehicleSystemSetup
             AddVisual(root, PrimitiveType.Cylinder, "Exhaust",
                 new Vector3(0.25f, 0.55f, 0f), Quaternion.identity,
                 new Vector3(0.15f, 0.15f, 0.15f), Mat("Vehicle_Metal", new Color(0.5f, 0.5f, 0.55f)));
-
-            var col = root.AddComponent<BoxCollider>();
-            col.size = Vector3.one;
-        });
-
-    static GameObject BuildFuelPrefab() =>
-        BuildPartPrefab("FuelContainer", typeof(FuelContainerBlock), root =>
-        {
-            AddVisual(root, PrimitiveType.Cylinder, "Tank",
-                Vector3.zero, Quaternion.identity,
-                new Vector3(0.8f, 0.48f, 0.8f), Mat("Vehicle_Fuel", new Color(0.85f, 0.7f, 0.1f)));
 
             var col = root.AddComponent<BoxCollider>();
             col.size = Vector3.one;

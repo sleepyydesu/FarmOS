@@ -12,6 +12,7 @@ GameObject:
   - component: {fileID: 2626491376571301713}
   - component: {fileID: 771441755094191745}
   - component: {fileID: 6690921426449273707}
+  - component: {fileID: 3511688501177576857}
   m_Layer: 0
   m_Name: Water
   m_TagString: Untagged
@@ -112,3 +113,20 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 1, y: 1, z: 1}
   m_Center: {x: 0, y: 0, z: 0}
+--- !u!114 &3511688501177576857
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 662791022158632207}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 56eedf057ce0b744c9c813da447ddbb9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WaterSource
+  fluid: {fileID: 11400000, guid: c43a9e7643735b245ac0ee4f4d34802d, type: 2}
+  isInfinite: 1
+  waterAmount: 1000
+  maxDrawPerSecond: 60
+  reachRadius: 8

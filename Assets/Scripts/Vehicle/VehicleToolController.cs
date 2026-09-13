@@ -48,7 +48,12 @@ public class VehicleToolController : MonoBehaviour
     public Color seatColor = new(1f, 0.55f, 0.15f);
     public Color engineColor = new(1f, 0.25f, 0.3f);
     public Color bearingColor = new(0.3f, 0.85f, 1f);
-    public Color fuelColor = new(0.35f, 1f, 0.4f);
+    [Tooltip("Fluid tanks.")]
+    public Color fluidColor = new(0.35f, 1f, 0.4f);
+    [Tooltip("Fluid access ports — the blocks that dock.")]
+    public Color portColor = new(0.2f, 0.95f, 0.85f);
+    [Tooltip("Pumps.")]
+    public Color pumpColor = new(0.95f, 0.85f, 0.3f);
     public Color suspensionColor = new(0.8f, 0.45f, 1f);
 
     [Header("Connection Points")]
@@ -93,6 +98,7 @@ public class VehicleToolController : MonoBehaviour
     void Update()
     {
         if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen ||
+            ContainerUI.IsOpen ||
             InventorySystem.Instance == null || InputManager.Instance == null)
         {
             // Hide, don't reset — opening the inventory mid-wiring shouldn't
@@ -162,7 +168,7 @@ public class VehicleToolController : MonoBehaviour
 
         // drop selection if the part got destroyed or we walked right away
         if (selectedPart != null &&
-            Vector3.Distance(selectedPart.transform.position, cam.transform.position) >
+            Vector3.Distance(selectedPart.ConnectionPoint, cam.transform.position) >
             connectorViewDistance)
             selectedPart = null;
     }
@@ -176,7 +182,11 @@ public class VehicleToolController : MonoBehaviour
     {
         if (a == null || b == null || a == b) return false;
         if (a.IsConnectedTo(b)) return true;
-        return VehiclePart.SameCreation(a, b) && a.CanConnectTo(b) && b.CanConnectTo(a);
+        // Same creation is the rule for ordinary wiring. Two FLUID PORTS are the
+        // one deliberate exception: a dock link only means anything when it spans
+        // two separate creations.
+        return (VehiclePart.SameCreation(a, b) || FluidPortBlock.IsDockPair(a, b))
+               && a.CanConnectTo(b) && b.CanConnectTo(a);
     }
 
     /// <summary>
@@ -196,14 +206,14 @@ public class VehicleToolController : MonoBehaviour
         foreach (var part in VehiclePart.All)
         {
             if (part == null || !part.HasConnectionPoint) continue;
-            if ((part.transform.position - eye).sqrMagnitude > maxSqr) continue;
+            if ((part.ConnectionPoint - eye).sqrMagnitude > maxSqr) continue;
             if (partsInRangeSet.Add(part)) partsInRange.Add(part);
         }
 
         // Nearest first, then trim, so the cap never hides what you're standing next to.
         partsInRange.Sort((a, b) =>
-            (a.transform.position - eye).sqrMagnitude
-            .CompareTo((b.transform.position - eye).sqrMagnitude));
+            (a.ConnectionPoint - eye).sqrMagnitude
+            .CompareTo((b.ConnectionPoint - eye).sqrMagnitude));
 
         if (maxVisibleParts > 0 && partsInRange.Count > maxVisibleParts)
         {
@@ -233,7 +243,7 @@ public class VehicleToolController : MonoBehaviour
         {
             if (part == null) continue;
 
-            Vector3 sp = cam.WorldToScreenPoint(part.transform.position);
+            Vector3 sp = cam.WorldToScreenPoint(part.ConnectionPoint);
             if (sp.z <= 0.05f) continue;                 // behind the camera
 
             float pixels = Vector2.Distance(new Vector2(sp.x, sp.y), center);
@@ -277,10 +287,10 @@ public class VehicleToolController : MonoBehaviour
 
             // Keep a roughly constant SCREEN size: a fixed world size turns
             // markers on a machine across the field into invisible specks.
-            float dist = Vector3.Distance(part.transform.position, camPos);
+            float dist = Vector3.Distance(part.ConnectionPoint, camPos);
             float scale = markerSize * Mathf.Clamp(dist / 6f, 1f, 6f);
 
-            marker.transform.position = part.transform.position;
+            marker.transform.position = part.ConnectionPoint;
             marker.transform.localScale =
                 Vector3.one * scale * (highlight ? 1.7f : available ? 1f : 0.7f);
 
@@ -298,7 +308,11 @@ public class VehicleToolController : MonoBehaviour
         DriverSeatBlock => seatColor,
         EngineBlock => engineColor,
         BearingBlock => bearingColor,
-        FuelContainerBlock => fuelColor,
+        // Port before tank: FluidPortBlock derives from FluidTankBlock, and a
+        // switch takes the first arm that fits.
+        FluidPortBlock => portColor,
+        FluidTankBlock => fluidColor,
+        FluidPumpBlock => pumpColor,
         SuspensionBlock => suspensionColor,
         _ => pointColor,
     };
@@ -324,7 +338,7 @@ public class VehicleToolController : MonoBehaviour
                 bool focused = part == aimed || other == aimed ||
                                part == selectedPart || other == selectedPart;
 
-                lineBuffer.Add((part.transform.position, other.transform.position,
+                lineBuffer.Add((part.ConnectionPoint, other.ConnectionPoint,
                                 focused ? selectedColor : wireColor));
             }
         }
@@ -333,11 +347,11 @@ public class VehicleToolController : MonoBehaviour
         if (selectedPart != null)
         {
             Vector3 end = aimed != null
-                ? aimed.transform.position
+                ? aimed.ConnectionPoint
                 : cam.transform.position + cam.transform.forward * 4f;
 
             bool reachable = aimed == null || CanWire(selectedPart, aimed);
-            lineBuffer.Add((selectedPart.transform.position, end,
+            lineBuffer.Add((selectedPart.ConnectionPoint, end,
                             reachable ? selectedColor : outOfRangeColor));
         }
 

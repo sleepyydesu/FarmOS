@@ -86,6 +86,14 @@ public abstract class VehiclePart : BaseBlock
     /// </summary>
     public virtual bool HasConnectionPoint => true;
 
+    /// <summary>
+    /// Where the connector tool draws this part's marker and anchors its wires.
+    /// Defaults to the block itself; a merged multiblock overrides it so one
+    /// marker sits at the middle of the whole thing instead of seventy-two
+    /// stacked on its bottom corner.
+    /// </summary>
+    public virtual Vector3 ConnectionPoint => transform.position;
+
     /// <summary>Whether this part accepts a logical connection to <paramref name="other"/>.</summary>
     public virtual bool CanConnectTo(VehiclePart other) => other != null && other != this;
 

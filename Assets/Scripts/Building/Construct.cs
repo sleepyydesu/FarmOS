@@ -758,7 +758,7 @@ public class Construct : NetworkBehaviour
             if (block == null) continue;
 
             float w = block.definition != null ? block.definition.blockWeight : 2f;
-            w = Mathf.Max(0.1f, w);
+            w = Mathf.Max(0.1f, w) + Mathf.Max(0f, block.ExtraMass);
             totalMass += w;
 
             Vector3 local = CellToLocal(block.cell);

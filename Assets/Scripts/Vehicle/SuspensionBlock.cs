@@ -47,8 +47,11 @@ public class SuspensionBlock : MountJointBlock
         if (piston != null) pistonInitialPos = piston.localPosition;
     }
 
+    // A suspension takes wiring from anything except plumbing: a fluid tank,
+    // port or pump wired to a spring piston would mean nothing.
     public override bool CanConnectTo(VehiclePart other) =>
-        base.CanConnectTo(other) && !(other is FuelContainerBlock);
+        base.CanConnectTo(other) &&
+        !(other is FluidTankBlock || other is FluidPortBlock || other is FluidPumpBlock);
 
     protected override Joint CreateJoint(Rigidbody child, Rigidbody parent)
     {

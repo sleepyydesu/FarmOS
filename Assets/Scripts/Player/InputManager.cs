@@ -15,6 +15,9 @@ public class InputManager : MonoBehaviour
     /// <summary>Jump key held this frame (the handbrake while driving).</summary>
     public bool JumpHeld { get; private set; }
     public bool IsSprinting { get; private set; }
+    /// <summary>Crouch held this frame. Crouch + Interact is the "quiet" variant of
+    /// an interaction — closing a tank's glass panels rather than opening its menu.</summary>
+    public bool CrouchHeld { get; private set; }
 
     // ?? One-frame events � true only the frame they fire ?????????????????????
     public bool InteractPressed { get; private set; }
@@ -46,6 +49,13 @@ public class InputManager : MonoBehaviour
     private InputAction zoomAction;
     private bool zoomActionSearched;
 
+    // -- Crouch -------------------------------------------------------------
+    // Reads the "Crouch" action if the Input Action Asset has one, and falls
+    // back to Left Ctrl / C until it does. Same shape as the two axes above so
+    // adding the action later needs no code change.
+    private InputAction crouchAction;
+    private bool crouchActionSearched;
+
     void Awake()
     {
         Instance = this;
@@ -71,6 +81,7 @@ public class InputManager : MonoBehaviour
         RotateBack = false;
         LiftUpDown = 0f;
         CameraZoom = 0f;
+        CrouchHeld = false;
 
         // if laptop is open, only read UI input
         if (LaptopUI.IsOpen)
@@ -104,6 +115,21 @@ public class InputManager : MonoBehaviour
 
         LiftUpDown = ReadLiftUpDown();
         CameraZoom = ReadCameraZoom();
+        CrouchHeld = ReadCrouch();
+    }
+
+    private bool ReadCrouch()
+    {
+        if (!crouchActionSearched)
+        {
+            crouchActionSearched = true;
+            crouchAction = actions.asset.FindAction("Crouch", throwIfNotFound: false);
+        }
+
+        if (crouchAction != null) return crouchAction.IsPressed();
+
+        var k = Keyboard.current;
+        return k != null && (k.leftCtrlKey.isPressed || k.rightCtrlKey.isPressed);
     }
 
     private float ReadCameraZoom()

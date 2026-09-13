@@ -53,10 +53,18 @@ public class VehicleManager : NetworkBehaviour
         {
             // Disconnecting is always allowed, whatever the wire spans.
             pa.RemoveConnection(pb);
+
+            // A port wire IS the dock: cutting it has to let the vehicle go, or
+            // the FixedJoint outlives the thing that justified it.
+            if (pa is FluidPortBlock fa && pb is FluidPortBlock fb) FluidDock.Drop(fa, fb);
+
             ObserversApplyDisconnect(a, b);
         }
-        // Connecting: any two parts of the same creation, no distance limit.
-        else if (VehiclePart.SameCreation(pa, pb) && pa.CanConnectTo(pb) && pb.CanConnectTo(pa))
+        // Connecting: any two parts of the same creation, no distance limit —
+        // plus the one deliberate exception, two fluid ports on DIFFERENT
+        // creations, which is what a dock link means.
+        else if ((VehiclePart.SameCreation(pa, pb) || FluidPortBlock.IsDockPair(pa, pb))
+                 && pa.CanConnectTo(pb) && pb.CanConnectTo(pa))
         {
             pa.AddConnection(pb);
             ObserversApplyConnect(a, b);
@@ -68,6 +76,8 @@ public class VehicleManager : NetworkBehaviour
     {
         VehiclePart part = GetPart(nob);
         if (part == null) return;
+
+        if (part is FluidPortBlock port) FluidDock.DropAllInvolving(port);
 
         part.ClearConnections();
         ObserversApplyClearConnections(nob);
@@ -190,11 +200,6 @@ public class VehicleManager : NetworkBehaviour
         if (TryGetNob(engine, out var nob)) RpcRequestSetEnginePower(nob, level);
     }
 
-    public void RequestRefillFuel(FuelContainerBlock fuelContainer)
-    {
-        if (TryGetNob(fuelContainer, out var nob)) RpcRequestRefillFuel(nob);
-    }
-
     /// <summary>Top up an engine's own onboard tank (F-menu).</summary>
     public void RequestRefillEngine(EngineBlock engine)
     {
@@ -219,31 +224,18 @@ public class VehicleManager : NetworkBehaviour
     }
 
     [ServerRpc(RequireOwnership = false)]
-    private void RpcRequestRefillFuel(NetworkObject fuelNob, NetworkConnection conn = null)
-    {
-        if (fuelNob == null || !fuelNob.TryGetComponent(out FuelContainerBlock fc)) return;
-
-        // Placeholder: free refill. Later: consume fuel items from the sender's inventory.
-        fc.AddFuel(fc.capacity);
-        ObserversSetFuel(fuelNob, fc.fuel);
-    }
-
-    [ServerRpc(RequireOwnership = false)]
     private void RpcRequestRefillEngine(NetworkObject engineNob, NetworkConnection conn = null)
     {
         if (engineNob == null || !engineNob.TryGetComponent(out EngineBlock engine)) return;
 
-        // Placeholder: free refill, same as fuel containers.
+        // Placeholder: free refill. Later: this should cost fuel from a tank.
         engine.AddInternalFuel(engine.internalFuelCapacity);
         ObserversSetEngineFuel(engineNob, engine.internalFuel);
     }
 
-    /// <summary>Server-side: mirror a fuel value to all clients for UI display.</summary>
-    [Server]
-    public void ServerBroadcastFuel(FuelContainerBlock fc)
-    {
-        if (TryGetNob(fc, out var nob)) ObserversSetFuel(nob, fc.fuel);
-    }
+    // Fuel containers are gone — a tank is a FluidTankBlock now and its contents
+    // sync through FluidManager, which sends one payload per merged tank instead
+    // of one per block.
 
     /// <summary>Server-side: mirror an engine's onboard fuel to all clients.</summary>
     [Server]
@@ -257,13 +249,6 @@ public class VehicleManager : NetworkBehaviour
     {
         if (engineNob != null && engineNob.TryGetComponent(out EngineBlock engine))
             engine.SetInternalFuelClient(value);
-    }
-
-    [ObserversRpc(ExcludeServer = true)]
-    private void ObserversSetFuel(NetworkObject fuelNob, float value)
-    {
-        if (fuelNob != null && fuelNob.TryGetComponent(out FuelContainerBlock fc))
-            fc.SetFuelClient(value);
     }
 
     // ══════════════════════════════════════════════════════════════════════════

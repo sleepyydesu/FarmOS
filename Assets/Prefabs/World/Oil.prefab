@@ -12,6 +12,7 @@ GameObject:
   - component: {fileID: 6684377271090704908}
   - component: {fileID: 353798064495889690}
   - component: {fileID: 6129465333369121410}
+  - component: {fileID: 1243290972598049848}
   m_Layer: 0
   m_Name: Oil
   m_TagString: Untagged
@@ -112,3 +113,21 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 1, y: 1, z: 1}
   m_Center: {x: 0, y: 0, z: 0}
+--- !u!114 &1243290972598049848
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5088784389818136963}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ca70c278704aa76439ff64bd4066190d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::OilDeposit
+  fluid: {fileID: 11400000, guid: f5266df889ea5094c9b04632712de8ba, type: 2}
+  totalOilAmount: 5000
+  currentOilAmount: 0
+  maxDrawPerSecond: 20
+  reachRadius: 6
+  badTerrainRadius: 30

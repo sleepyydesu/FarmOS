@@ -224,6 +224,49 @@ public class PlayerInventory : NetworkBehaviour
 
     // ── Server-only helpers ───────────────────────────────────────────────────
 
+    /// <summary>
+    /// Every slot, as the server sees it. Creative mode takes one of these
+    /// before it fills the inventory and puts it back on the way out — toggling
+    /// a debug mode must not be a way to lose what you were carrying.
+    /// </summary>
+    [Server]
+    public NetworkItemStack[] ServerSnapshot()
+    {
+        var copy = new NetworkItemStack[slots.Count];
+        for (int i = 0; i < slots.Count; i++) copy[i] = slots[i];
+        return copy;
+    }
+
+    /// <summary>Puts a snapshot back. Slots the snapshot does not cover are emptied.</summary>
+    [Server]
+    public void ServerRestore(NetworkItemStack[] snapshot)
+    {
+        for (int i = 0; i < slots.Count; i++)
+            slots[i] = (snapshot != null && i < snapshot.Length)
+                ? snapshot[i]
+                : NetworkItemStack.Empty;
+    }
+
+    [Server]
+    public void ServerClearAll()
+    {
+        for (int i = 0; i < slots.Count; i++) slots[i] = NetworkItemStack.Empty;
+    }
+
+    /// <summary>Overwrites one slot outright. Used by container transfers.</summary>
+    [Server]
+    public void ServerSetSlot(int index, ItemDefinition item, int amount)
+    {
+        if (!IsValidIndex(index)) return;
+
+        if (item == null || amount <= 0) { slots[index] = NetworkItemStack.Empty; return; }
+
+        string id = ItemRegistry.Instance?.GetId(item) ?? string.Empty;
+        slots[index] = string.IsNullOrEmpty(id)
+            ? NetworkItemStack.Empty
+            : new NetworkItemStack { itemId = id, amount = amount };
+    }
+
     /// <summary>Add items directly on the server (e.g. pickups, quest rewards).</summary>
     [Server]
     public int ServerAdd(ItemDefinition item, int amount)

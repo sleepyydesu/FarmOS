@@ -28,10 +28,16 @@
 // POWER LEVEL 0 = OFF. Until there is a proper switch block, that is the way to
 // stop a free-running engine (F on the engine, pick 0).
 //
-// FUEL: the engine has a small tank of its own, so a simple build needs no fuel
-// container at all. Connected containers act as the reserve and top the engine
-// up as it burns - the onboard tank is deliberately small so a machine that has
-// to run for a while still wants a container.
+// FUEL: the engine has a small tank of its own, so a simple build needs no fluid
+// tank at all. Connected FLUID TANKS are the reserve and top the engine up as it
+// burns - the onboard tank is deliberately small so a machine that has to run
+// for a while still wants a tank.
+//
+// The onboard tank is measured in ENERGY, not litres, and a fluid tank is
+// measured in litres. FluidDefinition.energyPerUnit converts between them, which
+// is what lets one engine burn crude, diesel and anything added later at
+// honestly different rates - a weak fuel is simply drunk faster, with no fuel
+// type ever named in this file.
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -88,7 +94,7 @@ public class EngineBlock : VehiclePart
 
     public override bool CanConnectTo(VehiclePart other) =>
         base.CanConnectTo(other) &&
-        (other is BearingBlock || other is FuelContainerBlock || other is DriverSeatBlock);
+        (other is BearingBlock || other is FluidTankBlock || other is DriverSeatBlock);
 
     /// <summary>
     /// True when a driver seat is wired to this engine (directly or through a
@@ -237,15 +243,15 @@ public class EngineBlock : VehiclePart
     // ==========================================================================
 
     /// <summary>
-    /// Burns <paramref name="amount"/> from the engine's own tank, keeping that
-    /// tank topped up from connected containers as it goes. Returns false only
-    /// when there is nothing left anywhere.
+    /// Burns <paramref name="amount"/> ENERGY from the engine's own tank, keeping
+    /// that tank topped up from connected fluid tanks as it goes. Returns false
+    /// only when there is nothing burnable left anywhere.
     /// </summary>
     bool ConsumeFuel(float amount, float dt)
     {
-        TopUpFromContainers(dt);
+        TopUpFromTanks(dt);
 
-        if (amount <= 0f) return internalFuel > 0f || HasAnyContainerFuel();
+        if (amount <= 0f) return internalFuel > 0f || HasAnyTankFuel();
 
         float burned = Mathf.Min(internalFuel, amount);
         internalFuel -= burned;
@@ -253,43 +259,96 @@ public class EngineBlock : VehiclePart
         if (burned >= amount - 0.0001f) return true;
 
         // Onboard tank ran dry mid-tick - pull the remainder straight from the
-        // containers rather than stalling for a frame.
+        // fluid tanks rather than stalling for a frame.
         float remaining = amount - burned;
-        foreach (var tank in GetConnected<FuelContainerBlock>())
-        {
-            if (tank == null) continue;
-            remaining -= tank.TakeFuel(remaining);
-            if (remaining <= 0.0001f) return true;
-        }
+        remaining -= DrawEnergyFromTanks(remaining);
 
         // Partial fuel still counts as running until completely dry.
         return remaining < amount - 0.0001f;
     }
 
-    /// <summary>Refills the onboard tank from connected containers, at a limited rate.</summary>
-    void TopUpFromContainers(float dt)
+    /// <summary>Refills the onboard tank from connected fluid tanks, at a limited rate.</summary>
+    void TopUpFromTanks(float dt)
     {
         float room = internalFuelCapacity - internalFuel;
         if (room <= 0.001f) return;
 
         // Pump at a few times the burn rate so the engine never starves while a
-        // container still has fuel, but the onboard tank is still a real buffer.
+        // tank still has fuel, but the onboard tank is still a real buffer.
         float pump = Mathf.Min(room, fuelPerSecond * 5f * Mathf.Max(dt, 0.0001f));
-
-        foreach (var tank in GetConnected<FuelContainerBlock>())
-        {
-            if (tank == null || pump <= 0.0001f) continue;
-            float taken = tank.TakeFuel(pump);
-            internalFuel += taken;
-            pump -= taken;
-        }
+        internalFuel += DrawEnergyFromTanks(pump);
     }
 
-    bool HasAnyContainerFuel()
+    /// <summary>
+    /// Takes up to <paramref name="energyWanted"/> energy units out of the wired
+    /// tanks and returns how much it got. Each tank is asked for the VOLUME that
+    /// covers the shortfall at its own fluid's energy density, so a tank of crude
+    /// gives up roughly three times the litres a tank of diesel would for the
+    /// same work - which is the whole point of refining it.
+    /// </summary>
+    float DrawEnergyFromTanks(float energyWanted)
     {
-        foreach (var tank in GetConnected<FuelContainerBlock>())
-            if (tank != null && tank.fuel > 0f) return true;
+        if (energyWanted <= 0.0001f) return 0f;
+
+        float got = 0f;
+        foreach (FluidTankGroup tank in FuelTanks())
+        {
+            float shortfall = energyWanted - got;
+            if (shortfall <= 0.0001f) break;
+
+            FluidDefinition f = tank.Fluid;
+            if (f == null || !f.isFuel) continue;
+
+            float units = f.UnitsForEnergy(shortfall);
+            if (units <= 0.0001f) continue;
+
+            float taken = tank.Extract(f, units, simulate: false);
+            got += f.EnergyIn(taken);
+        }
+        return got;
+    }
+
+    bool HasAnyTankFuel()
+    {
+        foreach (FluidTankGroup tank in FuelTanks())
+        {
+            FluidDefinition f = tank.Fluid;
+            if (f != null && f.isFuel && tank.Amount > 0.0001f) return true;
+        }
         return false;
+    }
+
+    private readonly List<FluidTankGroup> fuelTankScratch = new();
+
+    /// <summary>
+    /// Distinct merged tanks wired to this engine. Deduplicated by GROUP, not by
+    /// block: wiring two blocks of the same 3x3x8 tank is an easy mistake and
+    /// would otherwise let the engine drink from it twice per tick.
+    /// </summary>
+    List<FluidTankGroup> FuelTanks()
+    {
+        fuelTankScratch.Clear();
+        foreach (FluidTankBlock block in GetConnected<FluidTankBlock>())
+        {
+            FluidTankGroup g = block != null ? block.Tank : null;
+            if (g == null || fuelTankScratch.Contains(g)) continue;
+            fuelTankScratch.Add(g);
+        }
+        return fuelTankScratch;
+    }
+
+    /// <summary>Name of the fuel currently reaching this engine, for the F-menu.</summary>
+    public string CurrentFuelName
+    {
+        get
+        {
+            foreach (FluidTankGroup tank in FuelTanks())
+            {
+                FluidDefinition f = tank.Fluid;
+                if (f != null && f.isFuel && tank.Amount > 0.0001f) return f.fluidName;
+            }
+            return internalFuel > 0f ? "onboard reserve" : "none";
+        }
     }
 
     // -- Server -> client fuel mirror for the F-menu --------------------------

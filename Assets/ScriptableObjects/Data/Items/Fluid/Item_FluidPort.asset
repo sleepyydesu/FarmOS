@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
+  m_Name: Item_FluidPort
+  m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
+  itemName: Fluid Access Port
+  description: Fills and empties the tank it is bolted to. Wire two ports together
+    with the Connector tool and the vehicle docks itself and transfers.
+  icon: {fileID: 0}
+  category: 1
+  maxStack: 50
+  weight: 1
+  heldPrefab: {fileID: 0}
+  blockPrefab: {fileID: 2323847795909150947, guid: 20dc6da2f533dd04fa16eaa91078d844, type: 3}
+  blockWeight: 20
+  buoyancy: 0
+  blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 0
+  toolDurability: 0
+  axeTier: 0

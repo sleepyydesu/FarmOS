@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a854195f73ad60b42b5b3969f6cc018c, type: 3}
+  m_Name: FluidRegistry
+  m_EditorClassIdentifier: Assembly-CSharp::FluidRegistry
+  fluids:
+  - {fileID: 11400000, guid: c43a9e7643735b245ac0ee4f4d34802d, type: 2}
+  - {fileID: 11400000, guid: f5266df889ea5094c9b04632712de8ba, type: 2}
+  - {fileID: 11400000, guid: 3b1a6f05a628f17429d03f16c58f46e3, type: 2}

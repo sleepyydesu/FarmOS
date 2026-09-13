@@ -1,4 +1,4 @@
-﻿// Scripts/Player/PlayerInteraction.cs
+// Scripts/Player/PlayerInteraction.cs
 using UnityEngine;
 
 public class PlayerInteraction : MonoBehaviour
@@ -44,7 +44,8 @@ public class PlayerInteraction : MonoBehaviour
 
     void Update()
     {
-        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen) return;
+        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen ||
+            PartMenuUI.IsOpen || ContainerUI.IsOpen) return;
 
         // While driving, PlayerController owns the Interact key (it exits the seat).
         if (PlayerController.Instance != null && PlayerController.Instance.IsSeated) return;
@@ -133,8 +134,29 @@ public class PlayerInteraction : MonoBehaviour
             return true;
         }
 
-        // F on an engine or fuel container → settings menu
-        if (block is EngineBlock || block is FuelContainerBlock)
+        // Crouch + F on a tank closes or opens its glass panels. Crouch is what
+        // separates "hide the contents" from "open the menu" — both are things
+        // you do to the same face of the same block, and a second key is a lot
+        // cheaper than a submenu you have to open to reach a one-bit toggle.
+        if (block is FluidTankBlock tank &&
+            InputManager.Instance != null && InputManager.Instance.CrouchHeld)
+        {
+            FluidManager.Instance?.RequestToggleGlass(tank);
+            return true;
+        }
+
+        // F on a chest or a vault → the container window.
+        // Checked BEFORE the part menu: a vault port is a VehiclePart too, and
+        // what you want when you press F on storage is its contents.
+        if (block is ChestBlock || block is StorageVaultBlock)
+        {
+            ContainerUI.Instance?.Open(block);
+            return true;
+        }
+
+        // F on an engine, tank, port or pump → settings menu
+        if (block is EngineBlock || block is FluidTankBlock ||
+            block is FluidPumpBlock)
         {
             PartMenuUI.Instance?.Open((VehiclePart)block);
             return true;

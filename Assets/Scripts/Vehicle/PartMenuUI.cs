@@ -1,8 +1,10 @@
 // Scripts/Vehicle/PartMenuUI.cs
 //
 // Placeholder F-menu for vehicle parts (opened by PlayerInteraction):
-//   • Engine        → power level 0–5 (0 = OFF) + its onboard fuel tank
-//   • Fuel container → fuel bar + Refill button
+//   • Engine      → power level 0–5 (0 = OFF) + its onboard energy reserve
+//   • Fluid tank  → contents, size of the merged box, glass toggle, fill/drain
+//   • Fluid port  → flow mode, what it is bolted to, dock status
+//   • Fluid pump  → on/off and what it is currently drawing
 //
 // Uses OnGUI as a stand-in until real UI exists. All changes go through
 // VehicleManager ServerRpcs. Lives on the BuildingSystem GameObject (added by
@@ -59,7 +61,15 @@ public class PartMenuUI : MonoBehaviour
     {
         if (target == null) return;
 
-        const int w = 320, h = 210;
+        int w = 340;
+        int h = target switch
+        {
+            EngineBlock => 210,
+            FluidPortBlock => 300,
+            FluidTankBlock => 250,
+            FluidPumpBlock => 170,
+            _ => 140,
+        };
         Rect rect = new((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
         GUI.Box(rect, GUIContent.none);
 
@@ -67,8 +77,13 @@ public class PartMenuUI : MonoBehaviour
 
         switch (target)
         {
+            // FluidPortBlock derives from FluidTankBlock, so it has to be
+            // matched FIRST — a type switch takes the first arm that fits, and
+            // the tank arm fits a port perfectly well.
             case EngineBlock engine: DrawEngine(engine); break;
-            case FuelContainerBlock fc: DrawFuel(fc); break;
+            case FluidPortBlock port: DrawPort(port); break;
+            case FluidTankBlock tank: DrawTank(tank); break;
+            case FluidPumpBlock pump: DrawPump(pump); break;
             default:
                 GUILayout.Label(target.name);
                 break;
@@ -104,7 +119,8 @@ public class PartMenuUI : MonoBehaviour
               (engine.HasFuel ? "" : "   —   NO FUEL"), RichLabel());
 
         GUILayout.Space(6);
-        GUILayout.Label($"Onboard fuel: {engine.internalFuel:0.0} / {engine.internalFuelCapacity:0}");
+        GUILayout.Label($"Burning: {engine.CurrentFuelName}");
+        GUILayout.Label($"Onboard reserve: {engine.internalFuel:0.0} / {engine.internalFuelCapacity:0}");
         DrawBar(engine.InternalFuel01);
 
         GUILayout.Space(4);
@@ -123,16 +139,101 @@ public class PartMenuUI : MonoBehaviour
         GUI.color = Color.white;
     }
 
-    void DrawFuel(FuelContainerBlock fc)
+    // ── Fluid tank ────────────────────────────────────────────────────────────
+
+    void DrawTank(FluidTankBlock block)
     {
-        GUILayout.Label("<b>Fuel Container</b>", RichLabel());
+        FluidTankGroup g = block.Tank;
+        if (g == null) { GUILayout.Label("Tank (not resolved yet)"); return; }
+
+        GUILayout.Label($"<b>Fluid Tank</b>  —  {g.size.x}x{g.size.y}x{g.size.z}" +
+                        (g.IsMerged ? $"  ({g.members.Count} blocks merged)" : ""), RichLabel());
         GUILayout.Space(4);
-        GUILayout.Label($"Fuel: {fc.fuel:0} / {fc.capacity:0}");
-        DrawBar(fc.Fuel01);
+
+        FluidDefinition f = g.Fluid;
+        GUILayout.Label(f != null
+            ? $"{f.fluidName}: {g.Amount:0} / {g.Capacity:0}"
+            : $"Empty  —  capacity {g.Capacity:0}");
+        DrawBar(g.Fill01());
 
         GUILayout.Space(6);
-        if (GUILayout.Button("Refill (free for now)", GUILayout.Height(26)))
-            VehicleManager.Instance?.RequestRefillFuel(fc);
+        GUILayout.Label(g.GlassCovered
+            ? "Panels <b>closed</b>  —  crouch + F on the tank to open"
+            : "Panels <b>open</b>  —  crouch + F on the tank to close", RichLabel());
+
+        GUILayout.Space(4);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Fill (free for now)", GUILayout.Height(26)))
+            FluidManager.Instance?.RequestFill(block, f != null ? f : FluidManager.Instance.debugFillFluid);
+        if (GUILayout.Button("Drain", GUILayout.Height(26)))
+            FluidManager.Instance?.RequestDrain(block);
+        GUILayout.EndHorizontal();
+    }
+
+    // ── Fluid port ────────────────────────────────────────────────────────────
+
+    void DrawPort(FluidPortBlock port)
+    {
+        GUILayout.Label("<b>Fluid Access Port</b>", RichLabel());
+        GUILayout.Space(4);
+
+        // A port IS a tank block, so it always has a tank: the merged box it is
+        // part of. There is no "which tank does this serve" to get wrong.
+        FluidTankGroup g = port.ServedTank;
+        if (g != null)
+        {
+            FluidDefinition f = g.Fluid;
+            GUILayout.Label($"Tank {g.size.x}x{g.size.y}x{g.size.z}  —  " +
+                            (f != null ? $"{f.fluidName} {g.Amount:0} / {g.Capacity:0}"
+                                       : $"empty, capacity {g.Capacity:0}"));
+            DrawBar(g.Fill01());
+        }
+
+        GUILayout.Space(6);
+        GUILayout.Label("Flow");
+        GUILayout.BeginHorizontal();
+        foreach (FluidPortBlock.PortMode m in System.Enum.GetValues(typeof(FluidPortBlock.PortMode)))
+        {
+            bool current = port.mode == m;
+            GUI.enabled = !current;
+            if (GUILayout.Button(current ? $"[{m}]" : m.ToString(), GUILayout.Height(24)))
+                FluidManager.Instance?.RequestSetPortMode(port, m);
+            GUI.enabled = true;
+        }
+        GUILayout.EndHorizontal();
+
+        GUILayout.Space(4);
+        FluidPortBlock partner = port.Partner;
+        if (partner == null)
+        {
+            GUILayout.Label("Not linked. Wire it to another port with the Connector tool " +
+                            "and the vehicle will dock itself.");
+        }
+        else
+        {
+            FluidDock.Phase? phase = FluidDock.StatusOf(port);
+            GUILayout.Label(phase switch
+            {
+                FluidDock.Phase.Docked => "<b>Docked</b> — transferring",
+                FluidDock.Phase.Approaching => "Lining up…",
+                FluidDock.Phase.Blocked => "<b>Blocked</b> — park closer or clear the way",
+                _ => "Linked, out of range",
+            }, RichLabel());
+        }
+    }
+
+    // ── Fluid pump ────────────────────────────────────────────────────────────
+
+    void DrawPump(FluidPumpBlock pump)
+    {
+        GUILayout.Label("<b>Vacuum Pump</b>", RichLabel());
+        GUILayout.Space(4);
+        GUILayout.Label($"Status: {pump.Status}");
+        GUILayout.Label($"Rate: {pump.pumpRate:0}/s   Reach: {pump.reach:0}m");
+
+        GUILayout.Space(6);
+        if (GUILayout.Button(pump.running ? "Turn off" : "Turn on", GUILayout.Height(26)))
+            FluidManager.Instance?.RequestSetPumpRunning(pump, !pump.running);
     }
 
     static GUIStyle RichLabel()
