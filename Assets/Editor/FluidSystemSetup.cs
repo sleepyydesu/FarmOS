@@ -115,9 +115,10 @@ public static class FluidSystemSetup
             "one bigger tank, up to 8 blocks tall. Crouch + F to close the glass panels.",
             tank, 35f);
 
-        ItemDefinition iPort = MakeBlockItem("Item_FluidPort", "Fluid Access Port",
-            "Fills and empties the tank it is bolted to. Wire two ports together with " +
-            "the Connector tool and the vehicle docks itself and transfers.",
+        ItemDefinition iPort = MakeBlockItem("Item_FluidPort", "Fluid Valve",
+            "Fills and empties the tank it is bolted to — the only part of a tank a " +
+            "pipe can reach. Wire two valves together with the Connector tool and the " +
+            "vehicle docks itself and transfers.",
             port, 20f);
 
         ItemDefinition iPump = MakeBlockItem("Item_VacuumPump", "Vacuum Pump",

@@ -38,9 +38,15 @@ public class FluidTankBlock : MultiblockBlock
     [Header("Shell look")]
     [Tooltip("Thickness of the frame beams, as a fraction of one cell.")]
     [Range(0.02f, 0.3f)] public float frameThickness = 0.09f;
-    public Color frameColor = new(0.42f, 0.45f, 0.5f);
+
+    [Tooltip("The steel the frame and panes are set into.")]
+    public Color frameColor = new(0.26f, 0.28f, 0.32f);
+
+    [Tooltip("Rims and banding. The warm metal that reads as copper against the steel.")]
+    public Color trimColor = new(0.72f, 0.44f, 0.24f);
+
     [Tooltip("Colour of the glass when it is NOT covered.")]
-    public Color glassColor = new(0.72f, 0.85f, 0.9f, 0.16f);
+    public Color glassColor = new(0.70f, 0.86f, 0.92f, 0.13f);
 
     [Tooltip("Child object whose renderers survive the merge — a port's nozzle. " +
              "Everything else the prefab draws is replaced by the generated shell.")]
@@ -186,34 +192,71 @@ public class FluidTankBlock : MultiblockBlock
         shellRoot.localPosition = inv * offset;
 
         Material frame = FluidMaterials.Opaque(frameColor);
+        Material trim  = FluidMaterials.Opaque(trimColor);
 
-        // Top and bottom plates — the only fully solid parts, so a tank always
-        // reads as a container even with the glass wide open.
+        // ── Plates ───────────────────────────────────────────────────────────
+        // Top and bottom are the only fully solid parts, so a tank reads as a
+        // container even with the glass wide open.
         AddBox("PlateBottom", new Vector3(0f, -box.y * 0.5f + t * 0.5f, 0f),
                new Vector3(box.x, t, box.z), frame);
         AddBox("PlateTop", new Vector3(0f, box.y * 0.5f - t * 0.5f, 0f),
                new Vector3(box.x, t, box.z), frame);
 
-        // Corner posts.
+        // Rims: proud of the plates, in the warm metal. This is the single
+        // strongest cue that separates "a tank" from "a grey box with windows".
+        float rim = t * 0.55f;
+        AddBox("RimBottom", new Vector3(0f, -box.y * 0.5f + rim * 0.5f, 0f),
+               new Vector3(box.x + t * 0.30f, rim, box.z + t * 0.30f), trim);
+        AddBox("RimTop", new Vector3(0f, box.y * 0.5f - rim * 0.5f, 0f),
+               new Vector3(box.x + t * 0.30f, rim, box.z + t * 0.30f), trim);
+
+        // ── Frame ────────────────────────────────────────────────────────────
         float postH = Mathf.Max(0.01f, box.y - t * 2f);
+
+        // Corner posts.
         for (int sx = -1; sx <= 1; sx += 2)
             for (int sz = -1; sz <= 1; sz += 2)
                 AddBox($"Post{sx}{sz}",
                        new Vector3(sx * (box.x * 0.5f - t * 0.5f), 0f, sz * (box.z * 0.5f - t * 0.5f)),
                        new Vector3(t, postH, t), frame);
 
-        // Mid ribs on anything taller than three cells, so a tower does not
-        // look like an unsupported pane of glass.
-        for (int y = 1; y < g.size.y; y++)
+        // Vertical mullions on every internal cell boundary, on both faces of
+        // each axis. A 3-wide tank then reads as three windows in a frame rather
+        // than one very wide window, which is what makes the SIZE of a merged
+        // tank legible at a glance.
+        float mull = t * 0.75f;
+
+        for (int x = 1; x < g.size.x; x++)
         {
-            if (g.size.y < 4) break;
-            if (y % 2 != 0) continue;
-            float py = -box.y * 0.5f + y * cell;
-            AddBox($"Rib{y}", new Vector3(0f, py, 0f),
-                   new Vector3(box.x + 0.002f, t * 0.6f, box.z + 0.002f), frame);
+            float px = -box.x * 0.5f + x * cell;
+            AddBox($"MullX{x}N", new Vector3(px, 0f, box.z * 0.5f - mull * 0.4f),
+                   new Vector3(mull, postH, mull * 0.8f), frame);
+            AddBox($"MullX{x}S", new Vector3(px, 0f, -box.z * 0.5f + mull * 0.4f),
+                   new Vector3(mull, postH, mull * 0.8f), frame);
         }
 
-        // Glass panes, inset just inside the posts.
+        for (int z = 1; z < g.size.z; z++)
+        {
+            float pz = -box.z * 0.5f + z * cell;
+            AddBox($"MullZ{z}E", new Vector3(box.x * 0.5f - mull * 0.4f, 0f, pz),
+                   new Vector3(mull * 0.8f, postH, mull), frame);
+            AddBox($"MullZ{z}W", new Vector3(-box.x * 0.5f + mull * 0.4f, 0f, pz),
+                   new Vector3(mull * 0.8f, postH, mull), frame);
+        }
+
+        // A band on every horizontal cell boundary, in trim. Every cell of the
+        // box gets its own framed pane, at every size, with no special case for
+        // short tanks — the rule that kept the old shell from looking like one
+        // object when it was two cells tall.
+        for (int y = 1; y < g.size.y; y++)
+        {
+            float py = -box.y * 0.5f + y * cell;
+            AddBox($"Band{y}", new Vector3(0f, py, 0f),
+                   new Vector3(box.x + t * 0.12f, t * 0.5f, box.z + t * 0.12f), trim);
+        }
+
+        // ── Glass ────────────────────────────────────────────────────────────
+        // Inset just inside the posts, so the frame always occludes their edges.
         float paneH = postH;
         float paneT = t * 0.35f;
         Material glass = FluidMaterials.Glass(glassColor);
@@ -227,9 +270,10 @@ public class FluidTankBlock : MultiblockBlock
         AddPane("GlassWest", new Vector3(-box.x * 0.5f + paneT * 0.5f, 0f, 0f),
                 new Vector3(paneT, paneH, box.z - t * 1.6f), glass);
 
-        // Fluid body. Scaled on Y every frame the level changes; the pivot is
-        // left at the centre and the position moved instead, because a scaled
-        // parent would drag the panes with it.
+        // ── Fluid ────────────────────────────────────────────────────────────
+        // Scaled on Y every frame the level changes; the pivot is left at the
+        // centre and the position moved instead, because a scaled parent would
+        // drag the panes with it.
         fluidMat = FluidMaterials.NewFluid();
         fluidBox = AddBox("Fluid", Vector3.zero,
                           new Vector3(box.x - t * 2f, 0.001f, box.z - t * 2f), fluidMat).transform;

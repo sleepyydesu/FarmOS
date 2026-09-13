@@ -57,26 +57,39 @@ public static class StorageSystemSetup
         }
 
         ItemDefinition iChest = MakeBlockItem("Item_Chest", "Chest",
-            "Holds items. Open it with F. Machines cannot reach it — use a Chest " +
-            "(access point) for that.", chest, 12f);
+            "Holds items. Open it with F. Place two side by side and they become one " +
+            "large chest. Machines cannot reach it — use a Hatch Chest for that.",
+            chest, 12f);
 
-        ItemDefinition iAccess = MakeBlockItem("Item_ChestAccess", "Chest (access point)",
-            "A chest that item pipes can reach. Set it to Push to make it the chest " +
-            "being emptied; Auto accepts deliveries without sending.", access, 16f);
+        ItemDefinition iAccess = MakeBlockItem("Item_ChestAccess", "Hatch Chest",
+            "A chest with hatches on all four sides, so item pipes can reach it from " +
+            "any direction. Set it to Push to make it the chest being emptied; Auto " +
+            "accepts deliveries without sending. Pairs into a large chest like the " +
+            "plain one.", access, 16f);
 
         ItemDefinition iVault = MakeBlockItem("Item_StorageVault", "Storage Vault",
             "Place vaults against each other and they merge into one container, up to " +
-            "8 blocks on every axis. Fit a Vault Port to connect it to pipes.", vault, 40f);
+            "8 blocks on every axis. Fit a Vault Hatch to connect it to pipes.", vault, 40f);
 
-        ItemDefinition iVaultPort = MakeBlockItem("Item_VaultPort", "Vault Port",
+        ItemDefinition iVaultPort = MakeBlockItem("Item_VaultPort", "Vault Hatch",
             "A vault block with a hatch — the only part of a vault an item pipe can reach.",
             vaultPort, 42f);
 
         ItemDefinition iPipe = MakeBlockItem("Item_ItemPipe", "Item Vacuum Pipe",
-            "Carries items between access chests and vault ports. Fluid pipes are a " +
-            "separate line and never mix with these.", pipe, 6f);
+            "Glass tube that carries items between hatch chests and vault hatches — you " +
+            "can watch the goods move through it. Fluid pipes are a separate line and " +
+            "never mix with these.", pipe, 6f);
 
-        RegisterItems(iChest, iAccess, iVault, iVaultPort, iPipe);
+        ItemDefinition iIron = MakeUpgradeItem("Item_BackpackIron", "Iron Upgrade",
+            "Fit it in the Iron socket at the bottom of your backpack to unlock two more " +
+            "rows — 50 slots in total. Take it back out and the rows lock again; anything " +
+            "in them comes back to you first.");
+
+        ItemDefinition iGold = MakeUpgradeItem("Item_BackpackGold", "Gold Upgrade",
+            "Fit it alongside the Iron Upgrade to unlock two rows more — 70 slots in " +
+            "total. Gold on its own does nothing: the tiers stack rather than replace.");
+
+        RegisterItems(iChest, iAccess, iVault, iVaultPort, iPipe, iIron, iGold);
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
@@ -122,7 +135,9 @@ public static class StorageSystemSetup
             var col = root.AddComponent<BoxCollider>();
             col.size = Vector3.one;
 
-            root.GetComponent<ChestBlock>().slotCount = 18;
+            var chest = root.GetComponent<ChestBlock>();
+            chest.slotCount = 18;
+            chest.allowPairing = true;   // two side by side become one 2x1x1 chest
         });
 
     static GameObject BuildChestAccessPrefab() =>
@@ -134,10 +149,32 @@ public static class StorageSystemSetup
             AddVisual(root, "Lid", new Vector3(0f, 0.3f, 0f),
                       new Vector3(0.96f, 0.2f, 0.96f),
                       Mat("Storage_ChestLid", new Color(0.55f, 0.40f, 0.24f)));
-            // The nub is what tells you at a glance which chest a pipe can reach.
-            AddVisual(root, "Coupler", new Vector3(0f, 0f, 0.5f),
-                      new Vector3(0.34f, 0.34f, 0.16f),
-                      Mat("Storage_Coupler", new Color(0.78f, 0.62f, 0.32f)));
+
+            // A hatch on ALL FOUR sides, Scrap-Mechanic style. A container you
+            // have to rotate to plumb is a container you will rotate wrong, and
+            // this variant exists precisely so you can put a pipe against it
+            // without thinking about which way it is facing.
+            Material brass = Mat("Storage_Coupler", new Color(0.78f, 0.62f, 0.32f));
+
+            AddVisual(root, "HatchN", new Vector3(0f, -0.05f, 0.47f),
+                      new Vector3(0.46f, 0.40f, 0.10f), brass);
+            AddVisual(root, "HatchS", new Vector3(0f, -0.05f, -0.47f),
+                      new Vector3(0.46f, 0.40f, 0.10f), brass);
+            AddVisual(root, "HatchE", new Vector3(0.47f, -0.05f, 0f),
+                      new Vector3(0.10f, 0.40f, 0.46f), brass);
+            AddVisual(root, "HatchW", new Vector3(-0.47f, -0.05f, 0f),
+                      new Vector3(0.10f, 0.40f, 0.46f), brass);
+
+            // Couplers proud of each hatch, so the connection point reads from
+            // across the base rather than only when you are standing on it.
+            AddVisual(root, "CouplerN", new Vector3(0f, -0.05f, 0.545f),
+                      new Vector3(0.22f, 0.22f, 0.09f), brass);
+            AddVisual(root, "CouplerS", new Vector3(0f, -0.05f, -0.545f),
+                      new Vector3(0.22f, 0.22f, 0.09f), brass);
+            AddVisual(root, "CouplerE", new Vector3(0.545f, -0.05f, 0f),
+                      new Vector3(0.09f, 0.22f, 0.22f), brass);
+            AddVisual(root, "CouplerW", new Vector3(-0.545f, -0.05f, 0f),
+                      new Vector3(0.09f, 0.22f, 0.22f), brass);
 
             var col = root.AddComponent<BoxCollider>();
             col.size = Vector3.one;
@@ -145,6 +182,7 @@ public static class StorageSystemSetup
             var chest = root.GetComponent<ChestAccessBlock>();
             chest.slotCount = 18;
             chest.itemsPerSecond = 8f;
+            chest.allowPairing = true;
         });
 
     static GameObject BuildVaultPrefab() =>
@@ -172,12 +210,18 @@ public static class StorageSystemSetup
             hatch.transform.SetParent(root.transform, false);
             hatch.layer = root.layer;
 
-            AddVisual(hatch, "Plate", new Vector3(0f, 0f, 0.5f),
-                      new Vector3(0.6f, 0.6f, 0.1f),
-                      Mat("Storage_Coupler", new Color(0.78f, 0.62f, 0.32f)));
-            AddVisual(hatch, "Coupler", new Vector3(0f, 0f, 0.6f),
-                      new Vector3(0.3f, 0.3f, 0.16f),
-                      Mat("Storage_Coupler", new Color(0.78f, 0.62f, 0.32f)));
+            Material brass = Mat("Storage_Coupler", new Color(0.78f, 0.62f, 0.32f));
+            Material dark  = Mat("Storage_HatchRecess", new Color(0.16f, 0.17f, 0.19f));
+
+            // Recessed mouth, framed, with the coupler standing proud of it. The
+            // recess is what makes it read as an OPENING — a flat plate on the
+            // face of a vault just looks like a differently coloured panel.
+            AddVisual(hatch, "Frame", new Vector3(0f, 0f, 0.5f),
+                      new Vector3(0.64f, 0.64f, 0.10f), brass);
+            AddVisual(hatch, "Mouth", new Vector3(0f, 0f, 0.53f),
+                      new Vector3(0.42f, 0.42f, 0.08f), dark);
+            AddVisual(hatch, "Coupler", new Vector3(0f, 0f, 0.60f),
+                      new Vector3(0.28f, 0.28f, 0.14f), brass);
 
             var col = root.AddComponent<BoxCollider>();
             col.size = Vector3.one;
@@ -203,9 +247,12 @@ public static class StorageSystemSetup
             col.size = Vector3.one;
 
             var pipe = root.GetComponent<ItemPipeBlock>();
-            pipe.pipeColor = new Color(0.78f, 0.62f, 0.32f);
-            pipe.throughput = 8f;
-            pipe.pipeRadius = 0.2f;
+            pipe.pipeColor   = new Color(0.72f, 0.80f, 0.86f, 0.30f);
+            pipe.tubeColor   = new Color(0.72f, 0.80f, 0.86f, 0.30f);
+            pipe.collarColor = new Color(0.78f, 0.62f, 0.32f);
+            pipe.moteColor   = new Color(0.86f, 0.70f, 0.36f);
+            pipe.throughput  = 8f;
+            pipe.pipeRadius  = 0.2f;
         });
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -279,6 +326,36 @@ public static class StorageSystemSetup
         item.blockWeight = blockWeight;
         item.blockDurability = 100;
         item.maxStack = 50;
+        EditorUtility.SetDirty(item);
+        return item;
+    }
+
+    /// <summary>
+    /// A backpack upgrade. Not a block — it is never placed, it goes in one of
+    /// the two sockets on the inventory panel.
+    ///
+    /// The ASSET NAME is what BackpackUpgrades matches on (Item_BackpackIron /
+    /// Item_BackpackGold), so renaming these assets silently turns them into
+    /// ordinary junk items. That is why the ids are constants over there rather
+    /// than strings typed in twice.
+    /// </summary>
+    static ItemDefinition MakeUpgradeItem(string assetName, string itemName, string description)
+    {
+        string path = $"{ItemDir}/{assetName}.asset";
+        var item = AssetDatabase.LoadAssetAtPath<ItemDefinition>(path);
+        if (item == null)
+        {
+            item = ScriptableObject.CreateInstance<ItemDefinition>();
+            AssetDatabase.CreateAsset(item, path);
+        }
+
+        item.itemName = itemName;
+        item.description = description;
+        item.category = ItemCategory.Part;
+        item.blockPrefab = null;
+        item.maxStack = 4;
+        item.weight = 2f;
+        item.toolDurability = 0;
         EditorUtility.SetDirty(item);
         return item;
     }

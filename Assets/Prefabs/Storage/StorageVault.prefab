@@ -157,8 +157,9 @@ MonoBehaviour:
   slotsPerBlock: 6
   maxVaultExtent: 8
   frameThickness: 0.08
-  shellColor: {r: 0.38, g: 0.4, b: 0.44, a: 1}
-  trimColor: {r: 0.78, g: 0.62, b: 0.32, a: 1}
+  shellColor: {r: 0.3, g: 0.32, b: 0.35, a: 1}
+  trimColor: {r: 0.52, g: 0.54, b: 0.58, a: 1}
+  boltColor: {r: 0.68, g: 0.7, b: 0.74, a: 1}
   alwaysVisible: {fileID: 0}
 --- !u!65 &4326347524216391537
 BoxCollider:

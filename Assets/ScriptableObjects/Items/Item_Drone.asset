@@ -15,7 +15,7 @@ MonoBehaviour:
   itemName: Drone
   description: A programmable farm drone. Place it in the world, then open your laptop
     (Tab) and send it Python scripts from FarmIDE. You own every drone you place.
-  icon: {fileID: 4094639563308656031, guid: 3367cc4db9797404f9b74dab6041bac0, type: 2}
+  icon: {fileID: 21300000, guid: c862800154c132c40907da23c6cf4f6f, type: 3}
   category: 2
   maxStack: 5
   weight: 8

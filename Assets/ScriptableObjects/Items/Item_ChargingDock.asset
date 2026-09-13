@@ -16,7 +16,7 @@ MonoBehaviour:
   description: A landing pad that recharges drones. Drones have no onboard charging
     - park one on a dock (or hover just above it) to refill its battery. Check docked()
     in your scripts.
-  icon: {fileID: 410722582340397896, guid: bb0673047c97de44080ddb9cb7f442af, type: 2}
+  icon: {fileID: 21300000, guid: 6fb1eba4615c95e4d9bb66bde4082337, type: 3}
   category: 2
   maxStack: 5
   weight: 12

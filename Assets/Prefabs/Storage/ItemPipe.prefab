@@ -245,7 +245,12 @@ MonoBehaviour:
   isStatic: 1
   throughput: 8
   pipeRadius: 0.2
-  pipeColor: {r: 0.78, g: 0.62, b: 0.32, a: 1}
+  pipeColor: {r: 0.72, g: 0.8, b: 0.86, a: 0.3}
+  tubeColor: {r: 0.72, g: 0.8, b: 0.86, a: 0.3}
+  collarColor: {r: 0.78, g: 0.62, b: 0.32, a: 1}
+  moteColor: {r: 0.86, g: 0.7, b: 0.36, a: 1}
+  motesPerArm: 2
+  moteSpeed: 2.6
 --- !u!65 &848083448633122592
 BoxCollider:
   m_ObjectHideFlags: 0

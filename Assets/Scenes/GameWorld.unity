@@ -1359,7 +1359,6 @@ MonoBehaviour:
   _componentIndexCache: 255
   _addedNetworkObject: {fileID: 772164594}
   _networkObjectCache: {fileID: 0}
-  creativeStackSize: 999
   showBadge: 1
 --- !u!114 &1303904391
 MonoBehaviour:
@@ -1534,6 +1533,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::InventorySystem
   createUiOnStart: 0
+  invertHotbarScroll: 0
 --- !u!4 &1708231095
 Transform:
   m_ObjectHideFlags: 0
@@ -1579,6 +1579,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::InventorySystem
   createUiOnStart: 1
+  invertHotbarScroll: 0
 --- !u!4 &1803636282
 Transform:
   m_ObjectHideFlags: 0

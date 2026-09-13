@@ -1,3 +1,25 @@
+// Scripts/Inventory/InventoryUI.cs
+//
+// The backpack window (I), the hotbar, and the thing stuck to your cursor.
+//
+// ── THE GRID FITS ITSELF ──────────────────────────────────────────────────────
+//
+// Every unlocked slot is on screen at once whenever they fit. The panel and the
+// scroll viewport are both sized from the row count, and the scrollbar only
+// exists past MaxVisibleRows. A fixed three-row viewport meant a 30-slot pack
+// scrolled to show slots it had room for, which is the one thing a scrollbar
+// should never do.
+//
+// ── ONE UPGRADE SOCKET, ON THE RIGHT ──────────────────────────────────────────
+//
+// Sits beside the grid, is spent when used, and disappears entirely once the
+// pack is maxed. See BackpackUpgrades for why it consumes the item.
+//
+// ── THE DESCRIPTION IS NOT IN HERE ────────────────────────────────────────────
+//
+// It is ItemInfoPanel, on its own canvas, pinned to the left of the screen, and
+// it reads InventorySlotUI.HoveredSlot rather than being told anything. That is
+// what lets the chest window have a description without owning one.
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -14,26 +36,35 @@ public class InventoryUI : MonoBehaviour
     public static bool IsSearchFocused =>
         Instance != null && Instance.searchInput != null && Instance.searchInput.isFocused;
 
-    // ── Layout constants (reference resolution 1920×1080) ─────────────────────
-    private const float PW = 1220f;   // panel width
-    private const float PH = 690f;    // panel height
+    // ── Grid metrics ──────────────────────────────────────────────────────────
+    private const int   Columns = BackpackUpgrades.Columns;
+    private const float CellW   = 74f;
+    private const float CellH   = 74f;
+    private const float GapX    = 8f;
+    private const float GapY    = 8f;
 
-    // Helper anchors
-    private static readonly Vector2 AncTL = new Vector2(0f, 1f); // top-left
-    private static readonly Vector2 AncTR = new Vector2(1f, 1f); // top-right
-    private static readonly Vector2 AncC  = new Vector2(0.5f, 0.5f);
+    /// <summary>Past this the grid scrolls. Seven rows is the fully upgraded pack.</summary>
+    private const int MaxVisibleRows = 7;
+
+    /// <summary>Rows the creative catalogue shows before scrolling.</summary>
+    private const int CreativeRows = 6;
+
+    private const float PadX      = 34f;   // panel edge → grid
+    private const float HeaderH   = 108f;  // panel top → grid
+    private const float FooterH   = 30f;   // grid bottom → panel bottom
+    private const float SocketGap = 22f;   // grid right → upgrade socket
+
+    private static readonly Vector2 AncTL = UIKit.TL;
+    private static readonly Vector2 AncTR = UIKit.TR;
+    private static readonly Vector2 AncC  = UIKit.C;
 
     // ── Tab → category mapping ────────────────────────────────────────────────
     private static readonly string[] TabLabels =
         { "ALL", "TOOLS", "BLOCKS", "INTERACTIVE", "PARTS", "CONSUMABLE" };
 
-    // x-center of each tab in panel-space (measured from panel LEFT edge)
-    private static readonly float[] TabCenterX  = { 90f, 216f, 350f, 506f, 654f, 799f };
-    private static readonly float[] TabWidths    = { 108f, 128f, 132f, 172f, 116f, 166f };
-
     private static readonly ItemCategory?[] TabCategories =
     {
-        null,                     // ALL
+        null,
         ItemCategory.Tool,
         ItemCategory.Block,
         ItemCategory.Interactive,
@@ -42,38 +73,48 @@ public class InventoryUI : MonoBehaviour
     };
 
     // ── Runtime references ────────────────────────────────────────────────────
-    private InventorySystem  inventory;
+    private InventorySystem   inventory;
     private InventorySlotUI[] slotUis;
-    private GameObject        screenShade;
-    private RectTransform     inventoryPanel;
-    private RectTransform     cursorItem;
-    private Image             cursorIcon;
-    private Text              cursorLabel;
-    private Text              cursorAmount;
-    private Text              descriptionName;
-    private Text              descriptionCategory;
-    private Text              descriptionBody;
-    private Text              descriptionStats;
+    private InventorySlotUI   upgradeUi;
+    private RectTransform     upgradeHolder;
+    private Text              upgradeHint;
+    private readonly List<InventorySlotUI> creativeUis = new();
+
+    private GameObject    screenShade;
+    private RectTransform inventoryPanel;
+    private RectTransform cursorItem;
+    private Image         cursorIcon;
+    private Text          cursorLabel;
+    private Text          cursorAmount;
+
+    private RectTransform backpackContent;
+    private RectTransform backpackViewport;
+    private RectTransform creativeContent;
+    private RectTransform creativeViewport;
+    private Text          creativeHeading;
+
+    private int builtRows = -1;
 
     // Filter / sort
-    private int         activeTabIndex = 0;
-    private string      filterText     = "";
-    private Image[]     tabImages;
-    private Text[]      tabTexts;
-    private Text        sortIconText;
-    private InputField  searchInput;
+    private int        activeTabIndex = 0;
+    private string     filterText     = "";
+    private Image[]    tabImages;
+    private Text[]     tabTexts;
+    private Text       sortIconText;
+    private InputField searchInput;
 
     private enum SortMode { None, NameAsc, NameDesc, CategoryAsc }
     private SortMode currentSort = SortMode.None;
 
-    // Sprites
-    private Sprite roundedSprite;
-    private Sprite panelBgSprite;
     private Sprite slotNormalSprite;
     private Sprite slotHoverSprite;
     private Sprite slotSelectedSprite;
 
     public bool IsOpen => inventoryPanel != null && inventoryPanel.gameObject.activeSelf;
+
+    private bool CreativeBrowsing => CreativeMode.IsActiveLocally;
+
+    private static float GridW => UIKit.GridWidth(Columns, CellW, GapX);
 
     // ── Factory ───────────────────────────────────────────────────────────────
     public static InventoryUI Create(InventorySystem inventorySystem)
@@ -84,21 +125,23 @@ public class InventoryUI : MonoBehaviour
             typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
 
         Canvas canvas = root.GetComponent<Canvas>();
-        canvas.renderMode  = RenderMode.ScreenSpaceOverlay;
+        canvas.renderMode   = RenderMode.ScreenSpaceOverlay;
         canvas.sortingOrder = 50;
 
         CanvasScaler scaler = root.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode        = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.uiScaleMode         = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight  = 1f; // match height → consistent on all aspect ratios
+        scaler.matchWidthOrHeight  = 1f;
 
         InventoryUI ui = root.AddComponent<InventoryUI>();
         ui.Bind(inventorySystem);
         DontDestroyOnLoad(root);
+
+        ItemInfoPanel.Create();
         return ui;
     }
 
-    private static void EnsureEventSystem()
+    public static void EnsureEventSystem()
     {
         if (FindFirstObjectByType<EventSystem>() == null)
         {
@@ -112,21 +155,24 @@ public class InventoryUI : MonoBehaviour
     private void Awake()
     {
         if (Instance != null && Instance != this) { Destroy(gameObject); return; }
-        Instance      = this;
-        roundedSprite  = CreateRoundedSprite(64, 15);
-        panelBgSprite      = LoadSprite("UI/InventoryBackground");
-        slotNormalSprite   = LoadSprite("UI/SlotNormal");
-        slotHoverSprite    = LoadSprite("UI/SlotHover");
-        slotSelectedSprite = LoadSprite("UI/SlotSelected");
+        Instance = this;
+
+        slotNormalSprite   = UIKit.LoadSprite("UI/SlotNormal");
+        slotHoverSprite    = UIKit.LoadSprite("UI/SlotHover");
+        slotSelectedSprite = UIKit.LoadSprite("UI/SlotSelected");
     }
+
+    private void OnEnable()  => CreativeMode.LocalStateChanged += OnCreativeChanged;
+    private void OnDisable() => CreativeMode.LocalStateChanged -= OnCreativeChanged;
 
     private void OnDestroy()
     {
         if (inventory != null)
         {
-            inventory.Changed              -= RefreshAll;
-            inventory.CursorStackChanged   -= RefreshCursorItem;
+            inventory.Changed               -= RefreshAll;
+            inventory.CursorStackChanged    -= RefreshCursorItem;
             inventory.SelectedHotbarChanged -= RefreshSelection;
+            inventory.CapacityChanged       -= OnCapacityChanged;
         }
         if (Instance == this) Instance = null;
     }
@@ -134,19 +180,20 @@ public class InventoryUI : MonoBehaviour
     private void Update()
     {
         if (WasTogglePressed()) SetInventoryOpen(!IsOpen);
+
+        // The cursor ghost outlives this window: the chest window can be open
+        // while this one is not, and the stack has to stay under the pointer.
+        RefreshCursorPosition();
+
         if (!IsOpen) return;
 
         RefreshHoveredSlot();
         HandlePointerActions();
-        RefreshCursorPosition();
-        RefreshDescription();
 
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
         {
-            if (searchInput != null && searchInput.isFocused)
-                searchInput.DeactivateInputField();
-            else
-                SetInventoryOpen(false);
+            if (searchInput != null && searchInput.isFocused) searchInput.DeactivateInputField();
+            else SetInventoryOpen(false);
         }
     }
 
@@ -160,113 +207,122 @@ public class InventoryUI : MonoBehaviour
         inventory.Changed               += RefreshAll;
         inventory.CursorStackChanged    += RefreshCursorItem;
         inventory.SelectedHotbarChanged += RefreshSelection;
+        inventory.CapacityChanged       += OnCapacityChanged;
 
         SetInventoryOpen(false);
         RefreshAll();
     }
 
-    // ── Layout ────────────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Layout
+    // ══════════════════════════════════════════════════════════════════════════
+
     private void BuildLayout()
     {
         RectTransform root = transform as RectTransform;
 
-        // Full-screen dim
-        screenShade = Img("Shade", root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero,
-            new Color(0f, 0f, 0f, 0.28f), false).gameObject;
+        screenShade = UIKit.Img("Shade", root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero,
+            new Color(0f, 0f, 0f, 0.42f), false).gameObject;
 
-        // Main panel
-        if (panelBgSprite != null)
-        {
-            inventoryPanel = Rect("Backpack", root, AncC, AncC, new Vector2(PW, PH), new Vector2(0f, 25f));
-            var bg   = inventoryPanel.gameObject.AddComponent<Image>();
-            bg.sprite = panelBgSprite;
-            bg.type   = Image.Type.Sliced;
-            bg.pixelsPerUnitMultiplier = 1f;
-        }
-        else
-        {
-            inventoryPanel = Img("Backpack", root, AncC, AncC, new Vector2(PW, PH), new Vector2(0f, 25f),
-                new Color(0.075f, 0.078f, 0.082f, 0.985f), true);
-        }
+        inventoryPanel = UIKit.Img("Backpack", root, AncC, AncC,
+            new Vector2(PanelWidth(), 400f), new Vector2(0f, 40f), UIKit.PanelBg, true);
 
         BuildHeader(inventoryPanel);
         BuildTabs(inventoryPanel);
         BuildGridArea(inventoryPanel);
-        BuildDescriptionPanel(inventoryPanel);
+        BuildUpgradeSocket(inventoryPanel);
         BuildHotbar(root);
         BuildCursorItem(root);
+
+        ResizePanel();
+    }
+
+    /// <summary>Grid, gutters, and room for the socket column on the right.</summary>
+    private static float PanelWidth() => GridW + PadX * 2f + SocketGap + CellW;
+
+    /// <summary>
+    /// Sizes the panel and the scroll viewport to the rows actually unlocked.
+    ///
+    /// This is the whole "show them all at once" rule: viewport height is the
+    /// real row count, capped, so the scrollbar appears only when the rows will
+    /// genuinely not fit.
+    /// </summary>
+    private void ResizePanel()
+    {
+        int slots = CreativeBrowsing ? CreativeRows * Columns : InventorySystem.UnlockedBackpackSlots;
+        int rows  = Mathf.Max(1, Mathf.CeilToInt(slots / (float)Columns));
+        int shown = Mathf.Min(rows, CreativeBrowsing ? CreativeRows : MaxVisibleRows);
+
+        float gridH  = UIKit.GridHeight(shown * Columns, Columns, CellH, GapY);
+        float panelH = HeaderH + gridH + FooterH;
+
+        inventoryPanel.sizeDelta = new Vector2(PanelWidth(), panelH);
+
+        if (backpackViewport != null)
+        {
+            backpackViewport.sizeDelta        = new Vector2(GridW, gridH);
+            backpackViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - gridH * 0.5f);
+        }
+        if (creativeViewport != null)
+        {
+            creativeViewport.sizeDelta        = new Vector2(GridW, gridH);
+            creativeViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - gridH * 0.5f);
+        }
+        if (upgradeHolder != null)
+            upgradeHolder.anchoredPosition = new Vector2(-(PadX + CellW * 0.5f), -HeaderH - CellH * 0.5f);
     }
 
     // ── Header ────────────────────────────────────────────────────────────────
-    // Positions measured from panel edges so they align with the background image.
-    // anchoredPosition.x with anchor TL = distance from panel LEFT  to child CENTER
-    // anchoredPosition.x with anchor TR = -(distance from panel RIGHT to child CENTER)
-    // anchoredPosition.y (both)         = -(distance from panel TOP  to child CENTER)
     private void BuildHeader(RectTransform p)
     {
-        // Gold icon mark
-        Txt("Mark", p, "[]", 26, FontStyle.Bold, TextAnchor.MiddleCenter,
-            AncTL, AncTL, new Vector2(42f, 42f), new Vector2(36f, -40f))
-            .color = new Color(1f, 0.72f, 0.08f);
+        UIKit.Img("Accent", p, AncTL, AncTL, new Vector2(4f, 30f), new Vector2(PadX, -34f),
+            UIKit.Gold, false);
 
-        // Title
-        Txt("Title", p, "BACKPACK", 28, FontStyle.Bold, TextAnchor.MiddleLeft,
-            AncTL, AncTL, new Vector2(260f, 56f), new Vector2(200f, -40f))
-            .color = Color.white;
+        UIKit.Txt("Title", p, "BACKPACK", 22, FontStyle.Bold, TextAnchor.MiddleLeft,
+            AncTL, AncTL, new Vector2(300f, 34f), new Vector2(PadX + 162f, -34f)).color = Color.white;
 
-        // Sort button – LEFT of search bar
-        // Image has sort at [740,802], center=771 from left → from right: 1220-771=449
-        var sortRect = Img("Sort Button", p, AncTR, AncTR, new Vector2(62f, 44f), new Vector2(-449f, -40f),
-            new Color(0.105f, 0.108f, 0.112f, 1f), true);
+        var sortRect = UIKit.Img("Sort Button", p, AncTR, AncTR, new Vector2(54f, 36f),
+            new Vector2(-(PadX + 300f), -34f), new Color(0.13f, 0.13f, 0.14f, 1f), true);
 
-        sortIconText = Txt("Sort Icon", sortRect, "↕", 20, FontStyle.Bold, TextAnchor.MiddleCenter,
+        sortIconText = UIKit.Txt("Sort Icon", sortRect, "↕", 18, FontStyle.Bold, TextAnchor.MiddleCenter,
             Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-        sortIconText.color = new Color(0.68f, 0.68f, 0.70f);
-        sortIconText.raycastTarget = false;
+        sortIconText.color = UIKit.Muted;
 
-        AddClick(sortRect.gameObject, OnSortClicked);
+        UIKit.AddClick(sortRect.gameObject, OnSortClicked);
 
-        // Search bar – RIGHT of sort button
-        // Image has search at [810,1140], center=975 from left → from right: 1220-975=245
         BuildSearchBar(p);
     }
 
     private void BuildSearchBar(RectTransform p)
     {
-        var searchRect = Img("Search", p, AncTR, AncTR, new Vector2(330f, 44f), new Vector2(-245f, -40f),
-            new Color(0.055f, 0.057f, 0.06f, 1f), true);
+        var searchRect = UIKit.Img("Search", p, AncTR, AncTR, new Vector2(260f, 36f),
+            new Vector2(-(PadX + 130f), -34f), new Color(0.05f, 0.05f, 0.055f, 1f), true);
 
-        // Magnifier icon (right side, non-interactive)
-        Txt("SearchIcon", searchRect, "O", 20, FontStyle.Normal, TextAnchor.MiddleCenter,
-            new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(36f, 36f), new Vector2(-20f, 0f))
-            .color = new Color(0.60f, 0.60f, 0.62f);
-
-        // Placeholder
-        var phRect = Rect("Placeholder", searchRect, Vector2.zero, Vector2.one, new Vector2(-46f, -6f), new Vector2(-4f, 0f));
-        var ph     = phRect.gameObject.AddComponent<Text>();
-        ph.font        = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        ph.text        = "Search...";
-        ph.fontSize    = 16;
-        ph.fontStyle   = FontStyle.Italic;
-        ph.color       = new Color(0.50f, 0.50f, 0.52f);
-        ph.alignment   = TextAnchor.MiddleLeft;
+        var phRect = UIKit.Rect("Placeholder", searchRect, Vector2.zero, Vector2.one,
+            new Vector2(-24f, -6f), Vector2.zero);
+        var ph = phRect.gameObject.AddComponent<Text>();
+        ph.font = UIKit.Font;
+        ph.text = "Search...";
+        ph.fontSize = 15;
+        ph.fontStyle = FontStyle.Italic;
+        ph.color = new Color(0.45f, 0.45f, 0.47f);
+        ph.alignment = TextAnchor.MiddleLeft;
         ph.raycastTarget = false;
 
-        // Input text
-        var txtRect = Rect("Text", searchRect, Vector2.zero, Vector2.one, new Vector2(-46f, -6f), new Vector2(-4f, 0f));
-        var txt     = txtRect.gameObject.AddComponent<Text>();
-        txt.font           = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        txt.fontSize       = 16;
-        txt.color          = Color.white;
-        txt.alignment      = TextAnchor.MiddleLeft;
+        var txtRect = UIKit.Rect("Text", searchRect, Vector2.zero, Vector2.one,
+            new Vector2(-24f, -6f), Vector2.zero);
+        var txt = txtRect.gameObject.AddComponent<Text>();
+        txt.font = UIKit.Font;
+        txt.fontSize = 15;
+        txt.color = Color.white;
+        txt.alignment = TextAnchor.MiddleLeft;
         txt.supportRichText = false;
 
-        // InputField drives the search
-        searchInput                = searchRect.gameObject.AddComponent<InputField>();
-        searchInput.textComponent  = txt;
-        searchInput.placeholder    = ph;
-        searchInput.targetGraphic  = searchRect.GetComponent<Image>();
-        searchInput.transition     = Selectable.Transition.None;
+        searchInput = searchRect.gameObject.AddComponent<InputField>();
+        searchInput.textComponent = txt;
+        searchInput.placeholder   = ph;
+        searchInput.targetGraphic = searchRect.GetComponent<Image>();
+        searchInput.transition    = Selectable.Transition.None;
         searchInput.onValueChanged.AddListener(OnSearchChanged);
     }
 
@@ -276,202 +332,253 @@ public class InventoryUI : MonoBehaviour
         tabImages = new Image[TabLabels.Length];
         tabTexts  = new Text[TabLabels.Length];
 
+        // Laid out by a layout group rather than by the hand-measured x-offsets
+        // the old version used. Those were tuned to a background image that the
+        // panel no longer has a fixed size for, so they drifted the moment the
+        // panel started resizing itself.
+        var row = UIKit.Rect("Tabs", p, AncTL, AncTL,
+            new Vector2(GridW, 30f), new Vector2(PadX + GridW * 0.5f, -74f));
+
+        var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+        layout.spacing = 6f;
+        layout.childAlignment = TextAnchor.MiddleLeft;
+        layout.childControlWidth = layout.childControlHeight = false;
+        layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+
         for (int i = 0; i < TabLabels.Length; i++)
         {
             int captured = i;
-            Color bgCol = i == 0
-                ? new Color(1f, 0.72f, 0.10f, 1f)
-                : new Color(0.105f, 0.108f, 0.112f, 1f);
+            float w = 26f + TabLabels[i].Length * 8.4f;
 
-            // Tab rect: anchor TL, center at TabCenterX from left, 110px below top
-            var tab = Img($"Tab {TabLabels[i]}", p, AncTL, AncTL,
-                new Vector2(TabWidths[i], 40f), new Vector2(TabCenterX[i], -110f), bgCol, true);
+            var tab = UIKit.Img($"Tab {TabLabels[i]}", row, AncC, AncC,
+                new Vector2(w, 28f), Vector2.zero,
+                i == 0 ? UIKit.Gold : new Color(0.13f, 0.13f, 0.14f, 1f), true);
 
             tabImages[i] = tab.GetComponent<Image>();
 
-            tabTexts[i] = Txt("Label", tab, TabLabels[i], 13, FontStyle.Bold, TextAnchor.MiddleCenter,
-                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            tabTexts[i].color = i == 0
-                ? new Color(0.08f, 0.08f, 0.08f)
-                : new Color(0.72f, 0.72f, 0.74f);
+            tabTexts[i] = UIKit.Txt("Label", tab, TabLabels[i], 12, FontStyle.Bold,
+                TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            tabTexts[i].color = i == 0 ? new Color(0.08f, 0.08f, 0.08f) : new Color(0.70f, 0.70f, 0.72f);
 
-            AddClick(tab.gameObject, () => SetActiveTab(captured));
+            UIKit.AddClick(tab.gameObject, () => SetActiveTab(captured));
         }
     }
 
     // ── Grid ──────────────────────────────────────────────────────────────────
     private void BuildGridArea(RectTransform p)
     {
-        // Dark recess (matches image: [36,148,916,640] → size 880×492, center (476,394))
-        if (panelBgSprite == null)
-        {
-            Img("Grid Recess", p, AncTL, AncTL, new Vector2(880f, 492f), new Vector2(476f, -394f),
-                new Color(0.058f, 0.062f, 0.070f, 1f), true);
-        }
+        backpackContent = UIKit.ScrollGrid("Backpack Slots", p, AncTL, AncTL,
+            new Vector2(GridW, CellH), Vector2.zero,
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
+        backpackViewport = backpackContent.parent as RectTransform;
 
-        // Grid container
-        // 10 cols×3 rows: total 841×266. Start (44,156) → center (464,289)
-        var grid = Rect("Backpack Slots", p, AncTL, AncTL, new Vector2(841f, 266f), new Vector2(464f, -289f));
+        creativeContent = UIKit.ScrollGrid("Creative Slots", p, AncTL, AncTL,
+            new Vector2(GridW, CellH), Vector2.zero,
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
+        creativeViewport = creativeContent.parent as RectTransform;
 
-        var layout = grid.gameObject.AddComponent<GridLayoutGroup>();
-        layout.cellSize        = new Vector2(76f, 82f);
-        layout.spacing         = new Vector2(9f, 10f);
-        layout.constraint      = GridLayoutGroup.Constraint.FixedColumnCount;
-        layout.constraintCount = 10;
-        layout.childAlignment  = TextAnchor.UpperLeft;
-        layout.padding         = new RectOffset(0, 0, 0, 0);
+        creativeHeading = UIKit.Txt("Creative Heading", p, "ALL ITEMS", 12, FontStyle.Bold,
+            TextAnchor.MiddleRight, AncTR, AncTR, new Vector2(240f, 20f),
+            new Vector2(-(PadX + 120f), -74f));
+        creativeHeading.color = new Color(0.55f, 1f, 0.6f);
 
-        for (int i = InventorySystem.HotbarSlotCount; i < InventorySystem.TotalSlotCount; i++)
-            slotUis[i] = CreateSlot(grid, i, new Vector2(76f, 82f));
+        creativeViewport.gameObject.SetActive(false);
+        creativeHeading.gameObject.SetActive(false);
+
+        RebuildBackpackSlots();
     }
 
-    // ── Description panel ─────────────────────────────────────────────────────
-    private void BuildDescriptionPanel(RectTransform p)
+    /// <summary>
+    /// (Re)creates the player's backpack slots. Only the UNLOCKED ones exist —
+    /// locked rows are not drawn dimmed any more, because the pack no longer
+    /// shrinks and an upgrade adds rows rather than revealing them.
+    /// </summary>
+    private void RebuildBackpackSlots()
     {
-        // Always opaque – covers the image's description zone, ensuring text is always readable.
-        // Image draws [930,148,1196,640] → size 266×492, center (1063,394) → from right: 157, below top: 394
-        var panel = Img("Item Details", p, AncTR, AncTR, new Vector2(266f, 492f), new Vector2(-157f, -394f),
-            new Color(0.090f, 0.094f, 0.102f, 1f), true);
+        int unlocked = InventorySystem.UnlockedBackpackSlots;
+        int rows = Mathf.CeilToInt(unlocked / (float)Columns);
+        if (builtRows == rows && backpackContent.childCount > 0) return;
+        builtRows = rows;
 
-        // Gold accent bar (left edge)
-        Img("Accent", panel, AncTL, AncTL, new Vector2(4f, 44f), new Vector2(2f, -30f),
-            new Color(1f, 0.72f, 0.10f, 1f), false);
+        for (int i = backpackContent.childCount - 1; i >= 0; i--)
+            Destroy(backpackContent.GetChild(i).gameObject);
 
-        // "ITEM DETAILS" heading – full-width stretch, offset right of accent bar
-        Txt("Heading", panel, "ITEM DETAILS", 11, FontStyle.Bold, TextAnchor.MiddleLeft,
-            new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(-36f, 28f), new Vector2(20f, -18f))
-            .color = new Color(1f, 0.72f, 0.10f);
+        int start = InventorySystem.HotbarSlotCount;
+        for (int i = start; i < start + unlocked && i < slotUis.Length; i++)
+            slotUis[i] = InventorySlotUI.Build($"Slot {i}", backpackContent, new Vector2(CellW, CellH),
+                SlotKind.Player, i, idx => inventory.GetSlot(idx),
+                slotNormalSprite, slotHoverSprite, slotSelectedSprite);
 
-        // Horizontal divider
-        Img("Div0", panel, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -44f),
-            new Color(0.20f, 0.21f, 0.23f, 1f), false);
+        // Anything past the unlocked range has no widget at all.
+        for (int i = start + unlocked; i < slotUis.Length; i++) slotUis[i] = null;
+    }
 
-        // Item name
-        descriptionName = Txt("Item Name", panel, "Hover an item", 18, FontStyle.Bold, TextAnchor.UpperLeft,
-            new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(-32f, 44f), new Vector2(16f, -66f));
+    private void RebuildCreativeSlots()
+    {
+        CreativeCatalog.Filter(TabCategories[activeTabIndex], filterText);
+        int want = CreativeCatalog.Count;
 
-        // Category
-        descriptionCategory = Txt("Category", panel, string.Empty, 12, FontStyle.Bold, TextAnchor.UpperLeft,
-            new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(-32f, 22f), new Vector2(16f, -112f));
+        // Grow the pool; never shrink it. Destroying and recreating a hundred
+        // slots on every keystroke in the search box is what makes a filter feel
+        // laggy — extra slots just get switched off.
+        while (creativeUis.Count < want)
+        {
+            int index = creativeUis.Count;
+            creativeUis.Add(InventorySlotUI.Build($"Cat {index}", creativeContent,
+                new Vector2(CellW, CellH), SlotKind.Creative, index, CreativeCatalog.StackAt,
+                slotNormalSprite, slotHoverSprite, slotSelectedSprite));
+        }
 
-        Img("Div1", panel, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -134f),
-            new Color(0.20f, 0.21f, 0.23f, 1f), false);
+        for (int i = 0; i < creativeUis.Count; i++)
+        {
+            bool used = i < want;
+            creativeUis[i].gameObject.SetActive(used);
+            if (used) creativeUis[i].Refresh();
+        }
+    }
 
-        // Description body
-        descriptionBody = Txt("Description", panel, "Item information appears here.",
-            13, FontStyle.Normal, TextAnchor.UpperLeft,
-            new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(-32f, 170f), new Vector2(16f, -220f));
-        descriptionBody.color = new Color(0.74f, 0.74f, 0.76f);
+    // ── Upgrade socket ────────────────────────────────────────────────────────
+    private void BuildUpgradeSocket(RectTransform p)
+    {
+        upgradeHolder = UIKit.Rect("Upgrade", p, AncTR, AncTR,
+            new Vector2(CellW, CellH + 26f), Vector2.zero);
 
-        Img("Div2", panel, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(0f, -306f),
-            new Color(0.20f, 0.21f, 0.23f, 1f), false);
+        var layout = upgradeHolder.gameObject.AddComponent<VerticalLayoutGroup>();
+        layout.spacing = 4f;
+        layout.childAlignment = TextAnchor.UpperCenter;
+        layout.childControlWidth = layout.childControlHeight = false;
+        layout.childForceExpandWidth = layout.childForceExpandHeight = false;
 
-        // Stats
-        descriptionStats = Txt("Stats", panel, string.Empty, 13, FontStyle.Normal, TextAnchor.UpperLeft,
-            new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(-32f, 56f), new Vector2(16f, -330f));
-        descriptionStats.color = new Color(0.84f, 0.84f, 0.86f);
+        upgradeUi = InventorySlotUI.Build("Upgrade Socket", upgradeHolder, new Vector2(CellW, CellH),
+            SlotKind.Upgrade, 0, _ => null, slotNormalSprite, slotHoverSprite, slotSelectedSprite);
 
-        // Controls hint (anchored to bottom)
-        Txt("Controls", panel, "LMB pick up   RMB split/place one\nShift+LMB  quick transfer",
-            11, FontStyle.Normal, TextAnchor.LowerLeft,
-            Vector2.zero, new Vector2(1f, 0f), new Vector2(-32f, 44f), new Vector2(16f, 28f))
-            .color = new Color(0.48f, 0.48f, 0.50f);
+        upgradeHint = UIKit.Txt("Hint", upgradeHolder, string.Empty, 10, FontStyle.Bold,
+            TextAnchor.UpperCenter, AncC, AncC, new Vector2(CellW, 18f), Vector2.zero);
+        upgradeHint.color = UIKit.Dim;
+
+        // A glyph in the empty socket, so it reads as "something goes here"
+        // rather than as a slot that refuses everything for no stated reason.
+        var mark = UIKit.Txt("Mark", upgradeUi.RectTransform, "+", 30, FontStyle.Bold,
+            TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        mark.color = new Color(1f, 1f, 1f, 0.16f);
+    }
+
+    private void RefreshUpgradeSocket()
+    {
+        if (upgradeHolder == null) return;
+
+        BackpackTier? pending = InventorySystem.Local?.PendingUpgrade;
+        bool show = pending != null;
+
+        if (upgradeHolder.gameObject.activeSelf != show)
+            upgradeHolder.gameObject.SetActive(show);
+
+        if (!show) return;
+
+        upgradeHint.text  = BackpackUpgrades.HintFor(InventorySystem.Tier);
+        upgradeHint.color = BackpackUpgrades.ColorFor(pending.Value) * new Color(1f, 1f, 1f, 0.85f);
     }
 
     // ── Hotbar ────────────────────────────────────────────────────────────────
     private void BuildHotbar(RectTransform root)
     {
-        var hotbar = Rect("Hotbar", root,
-            new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(870f, 88f), new Vector2(0f, 22f));
+        var hotbar = UIKit.Rect("Hotbar", root,
+            new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(GridW, CellH + 8f), new Vector2(0f, 22f));
         hotbar.pivot = new Vector2(0.5f, 0f);
 
         var layout = hotbar.gameObject.AddComponent<HorizontalLayoutGroup>();
-        layout.spacing              = 8f;
-        layout.childAlignment       = TextAnchor.MiddleCenter;
-        layout.childControlWidth    = layout.childControlHeight    = false;
+        layout.spacing = GapX;
+        layout.childAlignment = TextAnchor.MiddleCenter;
+        layout.childControlWidth = layout.childControlHeight = false;
         layout.childForceExpandWidth = layout.childForceExpandHeight = false;
 
         for (int i = 0; i < InventorySystem.HotbarSlotCount; i++)
-            slotUis[i] = CreateSlot(hotbar, i, new Vector2(79f, 84f));
+            slotUis[i] = InventorySlotUI.Build($"Hotbar {i}", hotbar, new Vector2(CellW, CellH),
+                SlotKind.Player, i, idx => inventory.GetSlot(idx),
+                slotNormalSprite, slotHoverSprite, slotSelectedSprite);
     }
 
     // ── Cursor item ───────────────────────────────────────────────────────────
     private void BuildCursorItem(RectTransform root)
     {
-        cursorItem = Img("Cursor Item", root, Vector2.zero, Vector2.zero, new Vector2(64f, 64f), Vector2.zero,
-            new Color(0.08f, 0.08f, 0.09f, 0.94f), true);
-        cursorItem.pivot = new Vector2(0.2f, 0.8f);
-        cursorItem.SetAsLastSibling();
+        // Anchored at the CENTRE, matching ScreenPointToLocalPointInRectangle,
+        // which measures from the rect's pivot. Anchoring bottom-left and
+        // positioning from the centre is what made the ghost trail half a screen
+        // behind the pointer.
+        cursorItem = UIKit.Img("Cursor Item", root, AncC, AncC, new Vector2(62f, 62f), Vector2.zero,
+            new Color(0.08f, 0.08f, 0.09f, 0.92f), true);
 
-        cursorIcon   = CImg("Icon",   cursorItem, new Vector2(46f, 46f), Vector2.zero);
-        cursorLabel  = Txt("Label",  cursorItem, string.Empty, 15, FontStyle.Bold, TextAnchor.MiddleCenter,
-            Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-        cursorAmount = Txt("Amount", cursorItem, string.Empty, 16, FontStyle.Bold, TextAnchor.LowerRight,
-            Vector2.zero, Vector2.one, new Vector2(-8f, -6f), Vector2.zero);
+        cursorItem.pivot = new Vector2(0.15f, 0.85f);
+        cursorItem.SetAsLastSibling();
+        cursorItem.GetComponent<Image>().raycastTarget = false;
+
+        cursorIcon  = UIKit.Icon("Icon", cursorItem, new Vector2(46f, 46f), Vector2.zero);
+        cursorLabel = UIKit.Txt("Label", cursorItem, string.Empty, 15, FontStyle.Bold,
+            TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        cursorAmount = UIKit.Txt("Amount", cursorItem, string.Empty, 15, FontStyle.Bold,
+            TextAnchor.LowerRight, Vector2.zero, Vector2.one, new Vector2(-6f, -4f), Vector2.zero);
+
         cursorItem.gameObject.SetActive(false);
     }
 
-    // ── Slot factory ──────────────────────────────────────────────────────────
-    private InventorySlotUI CreateSlot(RectTransform parent, int index, Vector2 size)
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Open / close
+    // ══════════════════════════════════════════════════════════════════════════
+
+    public void SetInventoryOpen(bool open)
     {
-        var slot = Rect($"Slot {index + 1}", parent, Vector2.zero, Vector2.zero, size, Vector2.zero);
+        // The chest window owns the screen while it is up; opening the backpack
+        // on top of it would be two grids sharing one cursor stack.
+        if (open && ContainerUI.IsOpen) return;
 
-        Image bg = slot.gameObject.AddComponent<Image>();
-        if (slotNormalSprite != null)
-        {
-            bg.sprite = slotNormalSprite;
-            bg.type   = Image.Type.Simple;
-            bg.color  = Color.white;
-        }
-        else
-        {
-            bg.sprite = roundedSprite;
-            bg.type   = Image.Type.Sliced;
-            bg.color  = new Color(0.12f, 0.12f, 0.13f, 0.96f);
-        }
-
-        Image icon   = CImg("Icon",   slot, new Vector2(48f, 48f), new Vector2(0f, 4f));
-        Text  label  = Txt("Label",   slot, string.Empty, 16, FontStyle.Bold, TextAnchor.MiddleCenter,
-            Vector2.zero, Vector2.one, Vector2.zero, new Vector2(0f, 3f));
-        Text  amount = Txt("Amount",  slot, string.Empty, 16, FontStyle.Bold, TextAnchor.LowerRight,
-            Vector2.zero, Vector2.one, new Vector2(-7f, -5f), Vector2.zero);
-        Text  number = Txt("Number",  slot, string.Empty, 13, FontStyle.Bold, TextAnchor.LowerCenter,
-            new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(28f, 18f), new Vector2(0f, -5f));
-        number.color = Color.white;
-
-        Image dot = CImg("Category", slot, new Vector2(11f, 11f), new Vector2(-27f, -29f));
-        dot.sprite = roundedSprite;
-        dot.type   = Image.Type.Sliced;
-
-        var slotUi = slot.gameObject.AddComponent<InventorySlotUI>();
-        slotUi.Configure(bg, icon, dot, label, amount, number);
-        slotUi.SetSlotSprites(slotNormalSprite, slotHoverSprite, slotSelectedSprite);
-        slotUi.Bind(inventory, index);
-        return slotUi;
-    }
-
-    // ── Open / close ──────────────────────────────────────────────────────────
-    private void SetInventoryOpen(bool open)
-    {
         inventoryPanel.gameObject.SetActive(open);
         screenShade.SetActive(open);
         inventory.SetInventoryOpen(open);
 
-        Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
-        Cursor.visible   = open;
-
         if (!open)
         {
             InventorySlotUI.SetHoveredSlot(null);
-            // Reset filter state on close
             if (searchInput != null) searchInput.SetTextWithoutNotify("");
             filterText = "";
             SetActiveTab(0);
         }
+        else
+        {
+            ApplyCreativeMode();
+        }
 
         RefreshCursorItem();
-        RefreshDescription();
         if (open) ApplyFilter();
+    }
+
+    private void OnCreativeChanged()
+    {
+        if (IsOpen) ApplyCreativeMode();
+    }
+
+    private void ApplyCreativeMode()
+    {
+        bool creative = CreativeBrowsing;
+
+        if (backpackViewport != null) backpackViewport.gameObject.SetActive(!creative);
+        if (creativeViewport != null) creativeViewport.gameObject.SetActive(creative);
+        if (creativeHeading  != null) creativeHeading.gameObject.SetActive(creative);
+        if (upgradeHolder    != null) upgradeHolder.gameObject.SetActive(!creative);
+
+        InventorySlotUI.SetHoveredSlot(null);
+
+        if (creative) RebuildCreativeSlots();
+        else          { RefreshUpgradeSocket(); ApplyFilter(); }
+
+        ResizePanel();
+    }
+
+    private void OnCapacityChanged()
+    {
+        RebuildBackpackSlots();
+        ResizePanel();
+        RefreshAll();
     }
 
     // ── Tab / search / sort ───────────────────────────────────────────────────
@@ -481,42 +588,38 @@ public class InventoryUI : MonoBehaviour
         for (int i = 0; i < tabImages.Length; i++)
         {
             bool active = i == index;
-            tabImages[i].color = active
-                ? new Color(1f, 0.72f, 0.10f, 1f)
-                : new Color(0.105f, 0.108f, 0.112f, 1f);
-            tabTexts[i].color  = active
-                ? new Color(0.08f, 0.08f, 0.08f)
-                : new Color(0.72f, 0.72f, 0.74f);
+            tabImages[i].color = active ? UIKit.Gold : new Color(0.13f, 0.13f, 0.14f, 1f);
+            tabTexts[i].color  = active ? new Color(0.08f, 0.08f, 0.08f)
+                                        : new Color(0.70f, 0.70f, 0.72f);
         }
-        ApplyFilter();
+
+        if (CreativeBrowsing) RebuildCreativeSlots();
+        else                  ApplyFilter();
     }
 
     private void OnSearchChanged(string value)
     {
         filterText = value;
-        ApplyFilter();
+        if (CreativeBrowsing) RebuildCreativeSlots();
+        else                  ApplyFilter();
     }
 
-    /// <summary>
-    /// Show/hide item content on each backpack slot based on active tab + search text.
-    /// The slot itself stays visible (empty-looking) when filtered out.
-    /// </summary>
     private void ApplyFilter()
     {
-        if (slotUis == null) return;
+        if (slotUis == null || CreativeBrowsing) return;
 
-        string lower     = filterText.ToLowerInvariant();
+        string lower = filterText.ToLowerInvariant();
         ItemCategory? cat = TabCategories[activeTabIndex];
 
-        for (int i = InventorySystem.HotbarSlotCount; i < InventorySystem.TotalSlotCount; i++)
+        for (int i = InventorySystem.HotbarSlotCount; i < slotUis.Length; i++)
         {
             if (slotUis[i] == null) continue;
 
-            ItemStack stack   = inventory.GetSlot(i);
-            bool hasItem      = stack?.item != null && stack.amount > 0;
-            bool passesTab    = !hasItem || cat == null || stack.item.category == cat;
+            ItemStack stack = inventory.GetSlot(i);
+            bool hasItem = stack?.item != null && stack.amount > 0;
+            bool passesTab = !hasItem || cat == null || stack.item.category == cat;
             bool passesSearch = !hasItem || string.IsNullOrEmpty(lower)
-                || stack.item.itemName.ToLowerInvariant().Contains(lower);
+                || (stack.item.itemName ?? "").ToLowerInvariant().Contains(lower);
 
             slotUis[i].SetFiltered(!passesTab || !passesSearch);
         }
@@ -525,10 +628,10 @@ public class InventoryUI : MonoBehaviour
     // ── Sort / consolidate ────────────────────────────────────────────────────
     private void OnSortClicked()
     {
-        // Always consolidate first (merge partial stacks of same item)
+        if (CreativeBrowsing) return;
+
         ConsolidateBackpack();
 
-        // Advance sort mode
         currentSort = currentSort switch
         {
             SortMode.None        => SortMode.NameAsc,
@@ -545,32 +648,26 @@ public class InventoryUI : MonoBehaviour
             SortMode.CategoryAsc => "▦",
             _                    => "↕"
         };
-        sortIconText.color = currentSort == SortMode.None
-            ? new Color(0.68f, 0.68f, 0.70f)
-            : new Color(1f, 0.72f, 0.08f);
+        sortIconText.color = currentSort == SortMode.None ? UIKit.Muted : UIKit.Gold;
 
         if (currentSort != SortMode.None) ApplySort();
     }
 
-    /// <summary>
-    /// Merge all partial stacks of the same item into full stacks, push empties to the end.
-    /// </summary>
     private void ConsolidateBackpack()
     {
         int start = InventorySystem.HotbarSlotCount;
-        int count = InventorySystem.TotalSlotCount - start;
+        int count = InventorySystem.UnlockedSlotCount - start;
+        if (count <= 0) return;
 
-        // Tally totals per item type
         var totals = new Dictionary<ItemDefinition, int>();
         for (int i = 0; i < count; i++)
         {
             ItemStack s = inventory.GetSlot(start + i);
             if (s?.item == null || s.amount <= 0) continue;
-            if (!totals.ContainsKey(s.item)) totals[s.item] = 0;
-            totals[s.item] += s.amount;
+            totals.TryGetValue(s.item, out int had);
+            totals[s.item] = had + s.amount;
         }
 
-        // Pack into max-size stacks, preserving order of first encounter
         var consolidated = new List<ItemStack>();
         foreach (var kv in totals)
         {
@@ -583,17 +680,15 @@ public class InventoryUI : MonoBehaviour
             }
         }
 
-        // Pad with null to fill all backpack slots
         while (consolidated.Count < count) consolidated.Add(null);
-
         inventory.SetBackpackSlots(consolidated.ToArray());
     }
 
-    /// <summary>Sort the (already consolidated) backpack by the current SortMode.</summary>
     private void ApplySort()
     {
         int start = InventorySystem.HotbarSlotCount;
-        int count = InventorySystem.TotalSlotCount - start;
+        int count = InventorySystem.UnlockedSlotCount - start;
+        if (count <= 0) return;
 
         ItemStack[] stacks = new ItemStack[count];
         for (int i = 0; i < count; i++) stacks[i] = inventory.GetSlot(start + i);
@@ -613,33 +708,57 @@ public class InventoryUI : MonoBehaviour
         inventory.SetBackpackSlots(ordered.ToArray());
     }
 
-    // ── Interactions ──────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Interactions
+    // ══════════════════════════════════════════════════════════════════════════
+
     private void HandlePointerActions()
     {
-        if (Mouse.current == null || InventorySlotUI.HoveredSlot == null) return;
+        if (Mouse.current == null) return;
 
-        int idx = InventorySlotUI.HoveredSlot.SlotIndex;
+        InventorySlotUI hovered = InventorySlotUI.HoveredSlot;
+        if (hovered == null || hovered.IsLocked) return;
 
-        if (Mouse.current.leftButton.wasPressedThisFrame)
+        bool left  = Mouse.current.leftButton.wasPressedThisFrame;
+        bool right = Mouse.current.rightButton.wasPressedThisFrame;
+        if (!left && !right) return;
+
+        bool shift = Keyboard.current != null &&
+            (Keyboard.current.leftShiftKey.isPressed || Keyboard.current.rightShiftKey.isPressed);
+
+        switch (hovered.Kind)
         {
-            bool shift = Keyboard.current != null &&
-                (Keyboard.current.leftShiftKey.isPressed || Keyboard.current.rightShiftKey.isPressed);
-            if (shift) inventory.HandleShiftClick(idx);
-            else       inventory.HandleLeftClick(idx);
-        }
+            case SlotKind.Creative:
+                CreativeMode.Instance?.RequestGrant(CreativeCatalog.At(hovered.SlotIndex));
+                break;
 
-        if (Mouse.current.rightButton.wasPressedThisFrame)
-            inventory.HandleRightClick(idx);
+            case SlotKind.Upgrade:
+                if (left) inventory.HandleUpgradeClick(0);
+                break;
+
+            case SlotKind.Player:
+                if (left && shift) inventory.HandleShiftClick(hovered.SlotIndex);
+                else if (left)     inventory.HandleLeftClick(hovered.SlotIndex);
+                else if (right)    inventory.HandleRightClick(hovered.SlotIndex);
+                break;
+        }
     }
 
-    // ── Refresh ───────────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Refresh
+    // ══════════════════════════════════════════════════════════════════════════
+
     private void RefreshAll()
     {
         if (slotUis == null) return;
         foreach (var s in slotUis) s?.Refresh();
+
+        RefreshUpgradeSocket();
         RefreshSelection(inventory.SelectedHotbarIndex);
         RefreshCursorItem();
-        ApplyFilter();
+
+        if (CreativeBrowsing) { if (IsOpen) RebuildCreativeSlots(); }
+        else                  ApplyFilter();
     }
 
     private void RefreshSelection(int sel)
@@ -652,179 +771,95 @@ public class InventoryUI : MonoBehaviour
     private void RefreshHoveredSlot()
     {
         if (slotUis == null || Mouse.current == null) return;
+
         Vector2 mp = Mouse.current.position.ReadValue();
         InventorySlotUI hovered = null;
+
         foreach (var slot in slotUis)
         {
             if (slot == null || !slot.gameObject.activeInHierarchy) continue;
-            if (RectTransformUtility.RectangleContainsScreenPoint(slot.RectTransform, mp))
-            { hovered = slot; break; }
+            if (!RectTransformUtility.RectangleContainsScreenPoint(slot.RectTransform, mp)) continue;
+
+            // A scrolled-away slot's rect can still contain the pointer even
+            // though the mask has clipped it off screen.
+            bool inBackpack = slot.SlotIndex >= InventorySystem.HotbarSlotCount;
+            if (inBackpack && backpackViewport != null && backpackViewport.gameObject.activeInHierarchy
+                && !RectTransformUtility.RectangleContainsScreenPoint(backpackViewport, mp))
+                continue;
+
+            hovered = slot;
+            break;
         }
+
+        if (hovered == null && upgradeUi != null && upgradeUi.gameObject.activeInHierarchy &&
+            RectTransformUtility.RectangleContainsScreenPoint(upgradeUi.RectTransform, mp))
+            hovered = upgradeUi;
+
+        if (hovered == null && CreativeBrowsing && creativeViewport != null &&
+            RectTransformUtility.RectangleContainsScreenPoint(creativeViewport, mp))
+        {
+            foreach (var slot in creativeUis)
+            {
+                if (slot == null || !slot.gameObject.activeInHierarchy) continue;
+                if (RectTransformUtility.RectangleContainsScreenPoint(slot.RectTransform, mp))
+                { hovered = slot; break; }
+            }
+        }
+
         InventorySlotUI.SetHoveredSlot(hovered);
     }
 
     private void RefreshCursorPosition()
     {
         if (cursorItem == null || Mouse.current == null) return;
+        if (!cursorItem.gameObject.activeSelf) return;
+
         RectTransformUtility.ScreenPointToLocalPointInRectangle(
             transform as RectTransform, Mouse.current.position.ReadValue(), null, out Vector2 lp);
-        cursorItem.anchoredPosition = lp + new Vector2(18f, -18f);
+
+        cursorItem.anchoredPosition = lp + new Vector2(14f, -14f);
     }
 
     private void RefreshCursorItem()
     {
         if (cursorItem == null) return;
+
         ItemStack stack = inventory.CursorStack;
-        bool visible = IsOpen && stack?.item != null && stack.amount > 0;
+        bool visible = (IsOpen || ContainerUI.IsOpen) && stack?.item != null && stack.amount > 0;
+
         cursorItem.gameObject.SetActive(visible);
         if (!visible) return;
-        cursorIcon.enabled  = stack.item.icon != null;
-        cursorIcon.sprite   = stack.item.icon;
-        cursorLabel.text    = stack.item.icon == null ? InventorySlotUI.GetFallbackLabel(stack.item) : string.Empty;
-        cursorAmount.text   = stack.amount > 1 ? stack.amount.ToString() : string.Empty;
+
+        if (stack.item.icon != null)
+        {
+            cursorIcon.enabled = true;
+            cursorIcon.sprite = stack.item.icon;
+            cursorIcon.type = Image.Type.Simple;
+            cursorIcon.preserveAspect = true;
+            cursorIcon.color = Color.white;
+            cursorLabel.text = string.Empty;
+        }
+        else
+        {
+            Color c = InventorySlotUI.GetCategoryColor(stack.item.category);
+            cursorIcon.enabled = true;
+            cursorIcon.sprite = UIKit.Rounded;
+            cursorIcon.type = Image.Type.Sliced;
+            cursorIcon.preserveAspect = false;
+            cursorIcon.color = new Color(c.r * 0.42f, c.g * 0.42f, c.b * 0.42f, 0.95f);
+            cursorLabel.text = InventorySlotUI.GetFallbackLabel(stack.item);
+        }
+        cursorAmount.text  = stack.amount > 1 ? InventorySlotUI.Abbreviate(stack.amount) : string.Empty;
+
         cursorItem.SetAsLastSibling();
-    }
-
-    private void RefreshDescription()
-    {
-        if (descriptionName == null) return;
-
-        ItemStack stack = InventorySlotUI.HoveredSlot != null
-            ? InventorySlotUI.HoveredSlot.Stack
-            : inventory.CursorStack;
-
-        if (stack?.item == null)
-        {
-            descriptionName.text     = "Hover an item";
-            descriptionCategory.text = string.Empty;
-            descriptionBody.text     = "Item information appears here.";
-            descriptionStats.text    = string.Empty;
-            return;
-        }
-
-        ItemDefinition item = stack.item;
-        descriptionName.text     = string.IsNullOrWhiteSpace(item.itemName) ? "Unnamed" : item.itemName;
-        descriptionCategory.text = item.category.ToString().ToUpperInvariant();
-        descriptionCategory.color = InventorySlotUI.GetCategoryColor(item.category);
-        descriptionBody.text     = string.IsNullOrWhiteSpace(item.description)
-            ? "No description added." : item.description;
-
-        // ── Stats panel ───────────────────────────────────────────────────────
-        var sb = new System.Text.StringBuilder();
-
-        sb.Append($"STACK  {stack.amount} / {item.MaxStack}");
-
-        float w = item.EffectiveWeight;
-        sb.Append($"\nWEIGHT  {w:0.##} kg");
-
-        // Durability
-        int dur = item.EffectiveDurability;
-        if (dur > 0)
-            sb.Append($"\nDURABILITY  {dur}");
-        else if (item.IsBlock && item.blockDurability == 0)
-            sb.Append("\nDURABILITY  Indestructible");
-
-        // Buoyancy (only for block items with buoyancy > 0)
-        float buoy = item.Buoyancy;
-        if (buoy > 0f)
-        {
-            string buoyLabel = buoy >= 1f ? "Floats" : $"{buoy * 100f:0}%";
-            sb.Append($"\nBUOYANCY  {buoyLabel}");
-        }
-
-        descriptionStats.text = sb.ToString();
+        RefreshCursorPosition();
     }
 
     private bool WasTogglePressed()
     {
         if (Keyboard.current == null || LaptopUI.IsOpen) return false;
-        if (searchInput != null && searchInput.isFocused)  return false;
+        if (searchInput != null && searchInput.isFocused) return false;
+        if (ContainerUI.IsOpen) return false;
         return Keyboard.current.iKey.wasPressedThisFrame;
-    }
-
-    // ── Primitive builders ────────────────────────────────────────────────────
-    private RectTransform Rect(string name, RectTransform parent,
-        Vector2 ancMin, Vector2 ancMax, Vector2 size, Vector2 pos)
-    {
-        var go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        var r = go.GetComponent<RectTransform>();
-        r.anchorMin = ancMin; r.anchorMax = ancMax;
-        r.pivot = AncC; r.sizeDelta = size; r.anchoredPosition = pos;
-        return r;
-    }
-
-    private RectTransform Img(string name, RectTransform parent,
-        Vector2 ancMin, Vector2 ancMax, Vector2 size, Vector2 pos, Color color, bool rounded)
-    {
-        var r   = Rect(name, parent, ancMin, ancMax, size, pos);
-        var img = r.gameObject.AddComponent<Image>();
-        img.color = color;
-        if (rounded) { img.sprite = roundedSprite; img.type = Image.Type.Sliced; }
-        return r;
-    }
-
-    private Image CImg(string name, RectTransform parent, Vector2 size, Vector2 pos)
-    {
-        var r   = Rect(name, parent, AncC, AncC, size, pos);
-        var img = r.gameObject.AddComponent<Image>();
-        img.preserveAspect = true;
-        img.raycastTarget  = false;
-        return img;
-    }
-
-    private Text Txt(string name, RectTransform parent, string value,
-        int fontSize, FontStyle style, TextAnchor alignment,
-        Vector2 ancMin, Vector2 ancMax, Vector2 size, Vector2 pos)
-    {
-        var r = Rect(name, parent, ancMin, ancMax, size, pos);
-        var t = r.gameObject.AddComponent<Text>();
-        t.font               = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        t.text               = value;
-        t.fontSize           = fontSize;
-        t.fontStyle          = style;
-        t.alignment          = alignment;
-        t.color              = Color.white;
-        t.raycastTarget      = false;
-        t.horizontalOverflow = HorizontalWrapMode.Wrap;
-        t.verticalOverflow   = VerticalWrapMode.Truncate;
-        return t;
-    }
-
-    private static void AddClick(GameObject go, System.Action action)
-    {
-        var trigger = go.AddComponent<EventTrigger>();
-        var entry   = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
-        entry.callback.AddListener(_ => action());
-        trigger.triggers.Add(entry);
-    }
-
-    private static Sprite LoadSprite(string path)
-    {
-        Texture2D tex = Resources.Load<Texture2D>(path);
-        if (tex == null) return null;
-        return Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), AncC, 100f);
-    }
-
-    private static Sprite CreateRoundedSprite(int size, int radius)
-    {
-        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
-        { name = "RoundedUI", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-
-        var pixels = new Color[size * size];
-        float L = radius - 0.5f, R = size - radius - 0.5f;
-        float B = radius - 0.5f, T = size - radius - 0.5f;
-        float r2 = radius * radius;
-        for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                float nx = Mathf.Clamp(x, L, R), ny = Mathf.Clamp(y, B, T);
-                float dx = x - nx, dy = y - ny;
-                pixels[y * size + x] = new Color(1, 1, 1, dx * dx + dy * dy <= r2 ? 1f : 0f);
-            }
-        tex.SetPixels(pixels);
-        tex.Apply();
-        return Sprite.Create(tex, new Rect(0, 0, size, size), AncC, 100f, 0,
-            SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
     }
 }

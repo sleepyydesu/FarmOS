@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
   itemName: Engine
   description: Drives connected wheels. Needs a connected fuel container with fuel.
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: 433a97fa89413d94c8d71054979f70e3, type: 3}
   category: 1
   maxStack: 50
   weight: 1
@@ -23,6 +23,8 @@ MonoBehaviour:
   blockWeight: 80
   buoyancy: 0
   blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
   toolBehaviour: 0
   toolDurability: 0
   axeTier: 0

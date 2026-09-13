@@ -2,35 +2,110 @@
 //
 // The window you get when you press F on a chest or a vault.
 //
-// IMGUI, like PartMenuUI — a deliberate placeholder that matches what the rest
-// of the block menus already look like, rather than a half-integration into
-// InventoryUI's procedural uGUI panel (which is built around the player's own
-// forty slots and would need real surgery to host a second container).
+// ── TWO PANELS, NOT ONE ───────────────────────────────────────────────────────
 //
-// It draws from a SERVER SNAPSHOT, not from the container object. On a client
-// the chest's slots are empty — contents never replicate by default — so
-// anything that reads the block directly works on the host and shows an empty
-// chest to everyone else, which is exactly the kind of bug that only turns up
-// when a second person joins.
+// The chest and your backpack are drawn as SEPARATE panels with a gap between
+// them, not as one continuous grid. It reads as two containers because it IS two
+// containers: every drag across that gap is a transfer between two different
+// places, and a layout that hides the boundary makes shift-click look like it
+// moved an item three slots to the left.
+//
+// ── IT DRAWS FROM A SERVER SNAPSHOT ───────────────────────────────────────────
+//
+// Never from the container object. On a client the chest's own slots are empty —
+// contents do not replicate — so anything reading the block directly works on
+// the host and shows an empty chest to everyone else, which is exactly the kind
+// of bug that only turns up when a second person joins.
+//
+// The description lives in ItemInfoPanel on the left of the screen, shared with
+// the backpack window. This file does not draw one.
 using System.Collections.Generic;
 using FishNet.Object;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 public class ContainerUI : MonoBehaviour
 {
     public static ContainerUI Instance { get; private set; }
     public static bool IsOpen => Instance != null && Instance.target != null;
 
+    // ── Metrics ───────────────────────────────────────────────────────────────
+    private const int   Columns = BackpackUpgrades.Columns;
+    private const float CellW   = 74f;
+    private const float CellH   = 74f;
+    private const float GapX    = 8f;
+    private const float GapY    = 8f;
+
+    private const float PadX      = 30f;
+    private const float HeaderH   = 62f;   // panel top → grid
+    private const float FooterH   = 26f;   // grid bottom → panel bottom
+    private const float PanelGap  = 16f;   // between the two panels
+
+    /// <summary>Rows of container grid shown before it scrolls.</summary>
+    private const int MaxContainerRows = 6;
+
+    /// <summary>Rows of the player's grid shown before it scrolls. Hotbar + backpack.</summary>
+    private const int MaxPlayerRows = 5;
+
+    /// <summary>Widgets built for the container. A vault has thousands of slots.</summary>
+    private const int MaxDrawnSlots = 300;
+
+    // ── State ─────────────────────────────────────────────────────────────────
     private NetworkObject target;
     private string title = "Container";
     private int slotCount;
-    private readonly List<int> indices = new();
-    private readonly List<ItemStack> stacks = new();
 
-    private Vector2 scroll;
+    private readonly Dictionary<int, ItemStack> contents = new();
     private int openedFrame;
 
-    private void Awake() => Instance = this;
+    // ── UI ────────────────────────────────────────────────────────────────────
+    private RectTransform root;
+    private RectTransform containerPanel;
+    private RectTransform playerPanel;
+    private RectTransform containerContent;
+    private RectTransform containerViewport;
+    private RectTransform playerContent;
+    private RectTransform playerViewport;
+    private Text          titleText;
+
+    private GameObject accessLabel;
+    private RectTransform accessRow;
+    private readonly List<Button> accessButtons = new();
+    private readonly List<ChestAccessBlock.AccessMode> accessModes = new();
+
+    private readonly List<InventorySlotUI> containerSlots = new();
+    private readonly List<InventorySlotUI> playerSlots = new();
+
+    private int builtSlotCount = -1;
+    private int builtPlayerSlots = -1;
+
+    private Sprite slotNormalSprite;
+    private Sprite slotHoverSprite;
+    private Sprite slotSelectedSprite;
+
+    private static float GridW => UIKit.GridWidth(Columns, CellW, GapX);
+    private static float PanelW => GridW + PadX * 2f;
+
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private void Awake()
+    {
+        Instance = this;
+
+        slotNormalSprite   = UIKit.LoadSprite("UI/SlotNormal");
+        slotHoverSprite    = UIKit.LoadSprite("UI/SlotHover");
+        slotSelectedSprite = UIKit.LoadSprite("UI/SlotSelected");
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Open / close
+    // ══════════════════════════════════════════════════════════════════════════
 
     public void Open(Component containerBlock)
     {
@@ -40,21 +115,41 @@ public class ContainerUI : MonoBehaviour
                ?? containerBlock.GetComponentInParent<NetworkObject>();
         if (nob == null) return;
 
+        InventoryUI.Instance?.SetInventoryOpen(false);
+
         target = nob;
         title = StorageManager.ContainerNameOf(nob);
         openedFrame = Time.frameCount;
         slotCount = 0;
-        indices.Clear();
-        stacks.Clear();
+        contents.Clear();
 
+        EnsureUI();
+        root.gameObject.SetActive(true);
+        titleText.text = title.ToUpperInvariant();
+
+        BuildAccessRow();
+        RebuildSlots();
+
+        UICursorState.Refresh();
         StorageManager.Instance?.RequestOpen(containerBlock);
     }
 
     public void Close()
     {
         if (target == null) return;
+
         target = null;
+        contents.Clear();
+        InventorySlotUI.SetHoveredSlot(null);
+
+        if (root != null) root.gameObject.SetActive(false);
+
+        // Whatever is on the cursor goes home rather than evaporating with the
+        // window — the same rule the backpack follows when it closes.
+        PlayerInventory.LocalInstance?.ReturnCursorStack();
+
         StorageManager.Instance?.RequestClose();
+        UICursorState.Refresh();
     }
 
     /// <summary>Applies a server snapshot. Ignores one for a container we are not looking at.</summary>
@@ -64,30 +159,40 @@ public class ContainerUI : MonoBehaviour
         if (nob == null || nob != target) return;
 
         slotCount = count;
-        indices.Clear();
-        stacks.Clear();
+        contents.Clear();
 
-        if (slotIndices == null || netStacks == null) return;
-
-        for (int i = 0; i < slotIndices.Length && i < netStacks.Length; i++)
+        if (slotIndices != null && netStacks != null)
         {
-            ItemStack s = netStacks[i].ToItemStack();
-            if (s == null || s.item == null) continue;
-            indices.Add(slotIndices[i]);
-            stacks.Add(s);
+            for (int i = 0; i < slotIndices.Length && i < netStacks.Length; i++)
+            {
+                ItemStack s = netStacks[i].ToItemStack();
+                if (s?.item == null) continue;
+                contents[slotIndices[i]] = s;
+            }
         }
+
+        RebuildSlots();
+        RefreshAll();
     }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Update
+    // ══════════════════════════════════════════════════════════════════════════
 
     private void Update()
     {
         if (target == null) return;
 
-        // Block removed, or we walked away.
-        if (target == null || DistanceToTarget() > 8f) { Close(); return; }
+        if (DistanceToTarget() > 8f) { Close(); return; }
 
         bool interact = InputManager.Instance != null && InputManager.Instance.InteractPressed;
-        bool escape = UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame == true;
-        if (Time.frameCount != openedFrame && (interact || escape)) Close();
+        bool escape   = Keyboard.current?.escapeKey.wasPressedThisFrame == true;
+        bool inv      = Keyboard.current?.iKey.wasPressedThisFrame == true;
+
+        if (Time.frameCount != openedFrame && (interact || escape || inv)) { Close(); return; }
+
+        RefreshHoveredSlot();
+        HandlePointerActions();
     }
 
     private float DistanceToTarget()
@@ -97,86 +202,345 @@ public class ContainerUI : MonoBehaviour
         return Vector3.Distance(target.transform.position, cam.transform.position);
     }
 
-    // ── Window ────────────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Layout
+    // ══════════════════════════════════════════════════════════════════════════
 
-    private void OnGUI()
+    private void EnsureUI()
     {
-        if (target == null) return;
+        if (root != null) return;
 
-        const int w = 460, h = 400;
-        Rect rect = new((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-        GUI.Box(rect, GUIContent.none);
+        InventoryUI.EnsureEventSystem();
+        ItemInfoPanel.Create();
 
-        GUILayout.BeginArea(new Rect(rect.x + 12, rect.y + 10, w - 24, h - 20));
+        var go = new GameObject("Container UI",
+            typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        DontDestroyOnLoad(go);
 
-        var rich = new GUIStyle(GUI.skin.label) { richText = true };
-        GUILayout.Label($"<b>{title}</b>", rich);
+        var canvas = go.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        // Below InventoryUI's 50, so the cursor ghost — which lives on the
+        // inventory canvas — always draws on top of these slots.
+        canvas.sortingOrder = 45;
 
-        int used = stacks.Count;
-        GUILayout.Label($"{used} / {slotCount} slots used   —   {TotalItems()} items");
+        var scaler = go.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 1f;
 
-        DrawAccessModeRow(rich);
+        root = go.GetComponent<RectTransform>();
 
-        GUILayout.Space(6);
-        GUILayout.Label("Click a stack to take it:");
+        UIKit.Img("Shade", root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero,
+            new Color(0f, 0f, 0f, 0.42f), false);
 
-        scroll = GUILayout.BeginScrollView(scroll);
+        BuildContainerPanel();
+        BuildPlayerPanel();
 
-        if (stacks.Count == 0)
-        {
-            GUILayout.Label("Empty.");
-        }
-        else
-        {
-            for (int i = 0; i < stacks.Count; i++)
-            {
-                ItemStack s = stacks[i];
-                string label = $"{s.item.itemName}  x{s.amount}";
-                if (GUILayout.Button(label, GUILayout.Height(24)))
-                    StorageManager.Instance?.RequestTake(target, indices[i]);
-            }
-        }
-
-        GUILayout.EndScrollView();
-
-        GUILayout.Space(4);
-        if (GUILayout.Button("Deposit backpack", GUILayout.Height(26)))
-            StorageManager.Instance?.RequestDepositAll(target);
-
-        if (GUILayout.Button("Close (F)", GUILayout.Height(24))) Close();
-
-        GUILayout.EndArea();
+        root.gameObject.SetActive(false);
     }
 
-    private void DrawAccessModeRow(GUIStyle rich)
+    private void BuildContainerPanel()
     {
-        if (target == null) return;
+        containerPanel = UIKit.Img("Container Panel", root, UIKit.C, UIKit.C,
+            new Vector2(PanelW, 300f), Vector2.zero, UIKit.PanelBg, true);
+
+        UIKit.Img("Accent", containerPanel, UIKit.TL, UIKit.TL, new Vector2(4f, 26f),
+            new Vector2(PadX, -30f), UIKit.Gold, false);
+
+        titleText = UIKit.Txt("Title", containerPanel, "CONTAINER", 18, FontStyle.Bold,
+            TextAnchor.MiddleLeft, UIKit.TL, UIKit.TL, new Vector2(420f, 28f),
+            new Vector2(PadX + 222f, -30f));
+
+        containerContent = UIKit.ScrollGrid("Container Slots", containerPanel, UIKit.TL, UIKit.TL,
+            new Vector2(GridW, CellH), Vector2.zero,
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
+        containerViewport = containerContent.parent as RectTransform;
+
+        accessRow = UIKit.Rect("Access", containerPanel, UIKit.TR, UIKit.TR,
+            new Vector2(420f, 26f), new Vector2(-(PadX + 210f), -30f));
+
+        var layout = accessRow.gameObject.AddComponent<HorizontalLayoutGroup>();
+        layout.spacing = 5f;
+        layout.childAlignment = TextAnchor.MiddleRight;
+        layout.childControlWidth = layout.childControlHeight = false;
+        layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+    }
+
+    private void BuildPlayerPanel()
+    {
+        playerPanel = UIKit.Img("Player Panel", root, UIKit.C, UIKit.C,
+            new Vector2(PanelW, 300f), Vector2.zero, UIKit.PanelBg, true);
+
+        UIKit.Img("Accent", playerPanel, UIKit.TL, UIKit.TL, new Vector2(4f, 26f),
+            new Vector2(PadX, -30f), new Color(0.55f, 0.58f, 0.62f), false);
+
+        UIKit.Txt("Title", playerPanel, "BACKPACK", 18, FontStyle.Bold, TextAnchor.MiddleLeft,
+            UIKit.TL, UIKit.TL, new Vector2(420f, 28f), new Vector2(PadX + 222f, -30f))
+            .color = new Color(0.82f, 0.82f, 0.84f);
+
+        UIKit.Txt("Hint", playerPanel, "SHIFT+CLICK TO MOVE A WHOLE STACK   ·   F OR ESC TO CLOSE",
+            10, FontStyle.Bold, TextAnchor.MiddleRight,
+            UIKit.TR, UIKit.TR, new Vector2(520f, 20f), new Vector2(-(PadX + 260f), -30f))
+            .color = UIKit.Dim;
+
+        playerContent = UIKit.ScrollGrid("Player Slots", playerPanel, UIKit.TL, UIKit.TL,
+            new Vector2(GridW, CellH), Vector2.zero,
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
+        playerViewport = playerContent.parent as RectTransform;
+    }
+
+    /// <summary>
+    /// Sizes both panels to their own row counts and stacks them with a gap.
+    ///
+    /// Done together because the pair has to stay centred as a unit: sizing them
+    /// independently and anchoring each to the middle would overlap them, and
+    /// anchoring to the top would leave the backpack dangling off the bottom when
+    /// the container is small.
+    /// </summary>
+    private void LayoutPanels()
+    {
+        int containerRows = Mathf.Clamp(
+            Mathf.CeilToInt(Mathf.Min(slotCount, MaxDrawnSlots) / (float)Columns),
+            1, MaxContainerRows);
+
+        int playerRows = Mathf.Clamp(
+            Mathf.CeilToInt(InventorySystem.UnlockedSlotCount / (float)Columns),
+            1, MaxPlayerRows);
+
+        float cH = UIKit.GridHeight(containerRows * Columns, Columns, CellH, GapY);
+        float pH = UIKit.GridHeight(playerRows * Columns, Columns, CellH, GapY);
+
+        float containerH = HeaderH + cH + FooterH;
+        float playerH    = HeaderH + pH + FooterH;
+        float totalH     = containerH + PanelGap + playerH;
+
+        // Top of the stack, measured from the screen centre.
+        float top = totalH * 0.5f;
+
+        containerPanel.sizeDelta = new Vector2(PanelW, containerH);
+        containerPanel.anchoredPosition = new Vector2(0f, top - containerH * 0.5f);
+
+        playerPanel.sizeDelta = new Vector2(PanelW, playerH);
+        playerPanel.anchoredPosition = new Vector2(0f, top - containerH - PanelGap - playerH * 0.5f);
+
+        containerViewport.sizeDelta        = new Vector2(GridW, cH);
+        containerViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - cH * 0.5f);
+
+        playerViewport.sizeDelta        = new Vector2(GridW, pH);
+        playerViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - pH * 0.5f);
+    }
+
+    /// <summary>
+    /// The pipe-access mode buttons, but only on blocks that HAVE an access
+    /// point. A plain chest showing a disabled Push/Auto/Pull row would suggest
+    /// it is one wire away from being on the network, and it is not — that is the
+    /// whole distinction the hatch variant exists to draw.
+    /// </summary>
+    private void BuildAccessRow()
+    {
+        foreach (var b in accessButtons) if (b != null) Destroy(b.gameObject);
+        accessButtons.Clear();
+        accessModes.Clear();
+        if (accessLabel != null) { Destroy(accessLabel); accessLabel = null; }
+
+        bool hasAccess = target != null &&
+            (target.TryGetComponent(out VaultPortBlock _) || target.TryGetComponent(out ChestAccessBlock _));
+
+        accessRow.gameObject.SetActive(hasAccess);
+        if (!hasAccess) return;
+
+        var label = UIKit.Txt("Label", accessRow, "PIPES", 10, FontStyle.Bold,
+            TextAnchor.MiddleRight, UIKit.C, UIKit.C, new Vector2(52f, 22f), Vector2.zero);
+        label.color = UIKit.Dim;
+        accessLabel = label.gameObject;
+
+        foreach (ChestAccessBlock.AccessMode m in
+                 System.Enum.GetValues(typeof(ChestAccessBlock.AccessMode)))
+        {
+            var captured = m;
+            var rect = UIKit.Img($"Mode {m}", accessRow, UIKit.C, UIKit.C,
+                new Vector2(70f, 22f), Vector2.zero, new Color(0.13f, 0.13f, 0.14f, 1f), true);
+
+            var txt = UIKit.Txt("T", rect, m.ToString().ToUpperInvariant(), 10, FontStyle.Bold,
+                TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            txt.color = UIKit.Muted;
+
+            var btn = rect.gameObject.AddComponent<Button>();
+            btn.targetGraphic = rect.GetComponent<Image>();
+            btn.onClick.AddListener(() =>
+                StorageManager.Instance?.RequestSetAccessMode(target, captured));
+
+            accessButtons.Add(btn);
+            accessModes.Add(captured);
+        }
+
+        RefreshAccessRow();
+    }
+
+    private void RefreshAccessRow()
+    {
+        if (target == null || accessButtons.Count == 0) return;
 
         ChestAccessBlock.AccessMode current;
         if (target.TryGetComponent(out VaultPortBlock port)) current = port.mode;
         else if (target.TryGetComponent(out ChestAccessBlock chest)) current = chest.mode;
         else return;
 
-        GUILayout.Space(4);
-        GUILayout.Label("Pipe access  —  <b>Push</b> is the only mode that SENDS", rich);
-
-        GUILayout.BeginHorizontal();
-        foreach (ChestAccessBlock.AccessMode m in
-                 System.Enum.GetValues(typeof(ChestAccessBlock.AccessMode)))
+        for (int i = 0; i < accessButtons.Count; i++)
         {
-            bool isCurrent = current == m;
-            GUI.enabled = !isCurrent;
-            if (GUILayout.Button(isCurrent ? $"[{m}]" : m.ToString(), GUILayout.Height(22)))
-                StorageManager.Instance?.RequestSetAccessMode(target, m);
-            GUI.enabled = true;
+            bool isCurrent = accessModes[i] == current;
+
+            if (accessButtons[i].targetGraphic is Image img)
+                img.color = isCurrent ? UIKit.Gold : new Color(0.13f, 0.13f, 0.14f, 1f);
+
+            var txt = accessButtons[i].GetComponentInChildren<Text>();
+            if (txt != null)
+                txt.color = isCurrent ? new Color(0.08f, 0.08f, 0.08f) : UIKit.Muted;
         }
-        GUILayout.EndHorizontal();
     }
 
-    private int TotalItems()
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Slots
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private void RebuildSlots()
     {
-        int total = 0;
-        foreach (var s in stacks) total += s.amount;
-        return total;
+        EnsurePlayerSlots();
+
+        int want = Mathf.Clamp(slotCount, 0, MaxDrawnSlots);
+        if (builtSlotCount != want)
+        {
+            builtSlotCount = want;
+
+            while (containerSlots.Count < want)
+            {
+                int index = containerSlots.Count;
+                containerSlots.Add(InventorySlotUI.Build($"C {index}", containerContent,
+                    new Vector2(CellW, CellH), SlotKind.Container, index, ContainerStackAt,
+                    slotNormalSprite, slotHoverSprite, slotSelectedSprite));
+            }
+
+            for (int i = 0; i < containerSlots.Count; i++)
+                containerSlots[i].gameObject.SetActive(i < want);
+        }
+
+        LayoutPanels();
+        RefreshAll();
+    }
+
+    /// <summary>
+    /// Only the UNLOCKED player slots get a widget, rebuilt if an upgrade lands
+    /// while a chest is open.
+    /// </summary>
+    private void EnsurePlayerSlots()
+    {
+        var inv = InventorySystem.Instance;
+        if (inv == null) return;
+
+        int want = InventorySystem.UnlockedSlotCount;
+        if (builtPlayerSlots == want) return;
+        builtPlayerSlots = want;
+
+        for (int i = playerContent.childCount - 1; i >= 0; i--)
+            Destroy(playerContent.GetChild(i).gameObject);
+        playerSlots.Clear();
+
+        for (int i = 0; i < want; i++)
+        {
+            int index = i;
+            playerSlots.Add(InventorySlotUI.Build($"P {index}", playerContent,
+                new Vector2(CellW, CellH), SlotKind.Player, index, inv.GetSlot,
+                slotNormalSprite, slotHoverSprite, slotSelectedSprite));
+        }
+    }
+
+    private ItemStack ContainerStackAt(int index) =>
+        contents.TryGetValue(index, out var s) ? s : null;
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Interaction
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private void RefreshHoveredSlot()
+    {
+        if (Mouse.current == null) return;
+        Vector2 mp = Mouse.current.position.ReadValue();
+
+        InventorySlotUI hovered = Pick(containerSlots, mp, containerViewport)
+                               ?? Pick(playerSlots, mp, playerViewport);
+
+        InventorySlotUI.SetHoveredSlot(hovered);
+    }
+
+    private static InventorySlotUI Pick(List<InventorySlotUI> slots, Vector2 mp, RectTransform viewport)
+    {
+        // A scrolled-away slot's rect can still contain the pointer even though
+        // the mask has clipped it off screen. Test the viewport first or you can
+        // click an item you cannot see.
+        if (viewport != null && !RectTransformUtility.RectangleContainsScreenPoint(viewport, mp))
+            return null;
+
+        foreach (var s in slots)
+        {
+            if (s == null || !s.gameObject.activeInHierarchy) continue;
+            if (RectTransformUtility.RectangleContainsScreenPoint(s.RectTransform, mp)) return s;
+        }
+        return null;
+    }
+
+    private void HandlePointerActions()
+    {
+        if (Mouse.current == null || target == null) return;
+
+        InventorySlotUI hovered = InventorySlotUI.HoveredSlot;
+        if (hovered == null || hovered.IsLocked) return;
+
+        bool left  = Mouse.current.leftButton.wasPressedThisFrame;
+        bool right = Mouse.current.rightButton.wasPressedThisFrame;
+        if (!left && !right) return;
+
+        bool shift = Keyboard.current != null &&
+            (Keyboard.current.leftShiftKey.isPressed || Keyboard.current.rightShiftKey.isPressed);
+
+        var storage = StorageManager.Instance;
+        if (storage == null) return;
+
+        if (hovered.IsContainerSlot)
+        {
+            if (left && shift) storage.RequestQuickMoveToPlayer(target, hovered.SlotIndex);
+            else if (left)     storage.RequestContainerClick(target, hovered.SlotIndex, false);
+            else if (right)    storage.RequestContainerClick(target, hovered.SlotIndex, true);
+            return;
+        }
+
+        if (hovered.IsPlayerSlot)
+        {
+            if (left && shift) QuickMoveToContainer(hovered.SlotIndex);
+            else if (left)     InventorySystem.Instance?.HandleLeftClick(hovered.SlotIndex);
+            else if (right)    InventorySystem.Instance?.HandleRightClick(hovered.SlotIndex);
+        }
+    }
+
+    /// <summary>
+    /// Shift + click on one of the player's slots while a container is open.
+    /// Called from InventorySystem too, so the gesture behaves the same whether
+    /// the click landed on this window's grid or on the hotbar.
+    /// </summary>
+    public void QuickMoveToContainer(int playerSlotIndex)
+    {
+        if (target == null) return;
+        StorageManager.Instance?.RequestQuickMoveToContainer(target, playerSlotIndex);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Refresh
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private void RefreshAll()
+    {
+        foreach (var s in containerSlots) if (s.gameObject.activeInHierarchy) s.Refresh();
+        foreach (var s in playerSlots) s.Refresh();
+
+        RefreshAccessRow();
     }
 }

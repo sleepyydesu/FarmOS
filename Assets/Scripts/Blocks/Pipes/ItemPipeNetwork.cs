@@ -23,10 +23,46 @@ public class ItemPipeNetwork : PipeNetwork
     /// <summary>Items still owed from the last partial tick. Pipes are slow, ticks are short.</summary>
     private float carry;
 
-    public override void CollectEndpoints() => GatherNeighbours(endpoints);
+    /// <summary>
+    /// True when at least one endpoint on this run is set to Push.
+    ///
+    /// Computed from block state every peer already has, so CLIENTS can answer
+    /// it too — which is what lets the pipes show themselves as running without
+    /// the transfers (server-only) having to be replicated just to drive a
+    /// visual. See ItemPipeBlock's motes.
+    /// </summary>
+    public bool HasSender { get; private set; }
+
+    public override void CollectEndpoints()
+    {
+        GatherNeighbours(endpoints);
+        RefreshHasSender();
+    }
+
+    /// <summary>
+    /// Re-asks whether anything is pushing. Cheap — a run has a handful of
+    /// endpoints — and called on the shared tick so flipping a chest to Push
+    /// starts the pipes moving without anyone having to replace a block.
+    /// </summary>
+    public void RefreshHasSender()
+    {
+        bool sender = false;
+        bool taker = false;
+
+        foreach (var e in endpoints)
+        {
+            if (e == null) continue;
+            if (e.ItemCanGive) sender = true;
+            if (e.ItemCanTake) taker = true;
+        }
+
+        // A sender with nowhere to send is not flowing either.
+        HasSender = sender && taker && endpoints.Count >= 2;
+    }
 
     public override void ServerTick(float dt)
     {
+        RefreshHasSender();
         if (endpoints.Count < 2) return;
 
         // At 8 items/sec and a 50 Hz tick a pipe owes 0.16 of an item per step,

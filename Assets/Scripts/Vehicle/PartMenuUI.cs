@@ -174,7 +174,7 @@ public class PartMenuUI : MonoBehaviour
 
     void DrawPort(FluidPortBlock port)
     {
-        GUILayout.Label("<b>Fluid Access Port</b>", RichLabel());
+        GUILayout.Label("<b>Fluid Valve</b>", RichLabel());
         GUILayout.Space(4);
 
         // A port IS a tank block, so it always has a tank: the merged box it is
@@ -206,7 +206,7 @@ public class PartMenuUI : MonoBehaviour
         FluidPortBlock partner = port.Partner;
         if (partner == null)
         {
-            GUILayout.Label("Not linked. Wire it to another port with the Connector tool " +
+            GUILayout.Label("Not linked. Wire it to another valve with the Connector tool " +
                             "and the vehicle will dock itself.");
         }
         else

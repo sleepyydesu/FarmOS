@@ -12,10 +12,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
   m_Name: Item_ChestAccess
   m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
-  itemName: Chest (access point)
-  description: A chest that item pipes can reach. Set it to Push to make it the chest
-    being emptied; Auto accepts deliveries without sending.
-  icon: {fileID: 0}
+  itemName: Hatch Chest
+  description: A chest with hatches on all four sides, so item pipes can reach it
+    from any direction. Set it to Push to make it the chest being emptied; Auto accepts
+    deliveries without sending. Pairs into a large chest like the plain one.
+  icon: {fileID: 21300000, guid: 15947fb0f3d59764e9fe89a6f6ce5172, type: 3}
   category: 1
   maxStack: 50
   weight: 1

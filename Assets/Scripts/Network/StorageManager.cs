@@ -4,11 +4,20 @@
 // mirroring VehicleManager and FluidManager: clients ask, the server decides.
 //
 // CONTENTS ARE SENT ONLY TO WHOEVER HAS THE CONTAINER OPEN, and only the slots
-// that actually hold something. A 8x8x8 vault at 6 slots a block is over three
+// that actually hold something. An 8x8x8 vault at 6 slots a block is over three
 // thousand slots; broadcasting that to every observer on every change would be
 // absurd, and broadcasting all of it even to one viewer would mostly be sending
 // "empty" three thousand times. So the payload is (slotCount, indices, stacks)
 // for the occupied slots, pushed with a TargetRpc to the one player looking.
+//
+// ── SLOT-LEVEL, NOT LIST-LEVEL ────────────────────────────────────────────────
+//
+// The window used to offer "take this whole stack" and "deposit my backpack".
+// Now that it is a real grid, every gesture a grid affords has to exist on the
+// server too: pick up, place, split, swap, and the shift-click quick move in
+// both directions. They all live here because a client that could move items
+// between a chest and its own inventory without asking is a client that can
+// duplicate items.
 using System.Collections.Generic;
 using FishNet.Connection;
 using FishNet.Object;
@@ -32,10 +41,7 @@ public class StorageManager : NetworkBehaviour
         if (TryGetNob(container, out var nob)) RpcRequestOpen(nob);
     }
 
-    public void RequestClose()
-    {
-        RpcRequestClose();
-    }
+    public void RequestClose() => RpcRequestClose();
 
     [ServerRpc(RequireOwnership = false)]
     private void RpcRequestOpen(NetworkObject nob, NetworkConnection conn = null)
@@ -54,30 +60,124 @@ public class StorageManager : NetworkBehaviour
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    //  Transfers
+    //  Grid gestures
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// <summary>Take one container slot into the player's inventory.</summary>
-    public void RequestTake(Component container, int slotIndex)
+    /// <summary>Left or right click on a container slot, with the cursor stack.</summary>
+    public void RequestContainerClick(NetworkObject nob, int slotIndex, bool rightClick)
     {
-        if (TryGetNob(container, out var nob)) RpcRequestTake(nob, slotIndex);
+        if (nob != null) RpcContainerClick(nob, slotIndex, rightClick);
     }
 
-    /// <summary>Put everything in the player's backpack into the container.</summary>
-    public void RequestDepositAll(Component container)
+    /// <summary>Shift + click a container slot: send the whole stack to the player.</summary>
+    public void RequestQuickMoveToPlayer(NetworkObject nob, int slotIndex)
     {
-        if (TryGetNob(container, out var nob)) RpcRequestDepositAll(nob);
+        if (nob != null) RpcQuickMoveToPlayer(nob, slotIndex);
+    }
+
+    /// <summary>Shift + click one of the player's slots: send the whole stack to the container.</summary>
+    public void RequestQuickMoveToContainer(NetworkObject nob, int playerSlotIndex)
+    {
+        if (nob != null) RpcQuickMoveToContainer(nob, playerSlotIndex);
     }
 
     [ServerRpc(RequireOwnership = false)]
-    private void RpcRequestTake(NetworkObject nob, int slotIndex, NetworkConnection conn = null)
+    private void RpcContainerClick(NetworkObject nob, int slotIndex, bool rightClick,
+                                   NetworkConnection conn = null)
     {
         IItemContainer c = ResolveContainer(nob);
         PlayerInventory inv = InventoryOf(conn);
         if (c == null || inv == null) return;
+        if (slotIndex < 0 || slotIndex >= c.SlotCount) return;
+
+        ItemStack slot = c.GetSlot(slotIndex);
+        ItemStack held = inv.ServerGetCursor();
+
+        if (rightClick) ContainerRightClick(c, inv, slotIndex, slot, held);
+        else            ContainerLeftClick(c, inv, slotIndex, slot, held);
+
+        PushSnapshot(conn, nob, c);
+    }
+
+    [Server]
+    private static void ContainerLeftClick(IItemContainer c, PlayerInventory inv,
+                                           int slotIndex, ItemStack slot, ItemStack held)
+    {
+        bool slotEmpty = slot?.item == null || slot.amount <= 0;
+
+        if (held == null)
+        {
+            if (slotEmpty) return;
+            inv.ServerSetCursor(slot.item, slot.amount);
+            c.SetSlot(slotIndex, null);
+            return;
+        }
+
+        if (slotEmpty)
+        {
+            c.SetSlot(slotIndex, new ItemStack(held.item, held.amount));
+            inv.ServerSetCursor(null, 0);
+            return;
+        }
+
+        if (slot.item == held.item && slot.amount < slot.item.MaxStack)
+        {
+            int moved = Mathf.Min(slot.item.MaxStack - slot.amount, held.amount);
+            c.SetSlot(slotIndex, new ItemStack(slot.item, slot.amount + moved));
+            int left = held.amount - moved;
+            inv.ServerSetCursor(left > 0 ? held.item : null, left);
+            return;
+        }
+
+        // Swap. Both stacks are copied rather than handed over by reference —
+        // container slots hand out live ItemStack objects, and writing one back
+        // into the other side would make two slots share one stack.
+        c.SetSlot(slotIndex, new ItemStack(held.item, held.amount));
+        inv.ServerSetCursor(slot.item, slot.amount);
+    }
+
+    [Server]
+    private static void ContainerRightClick(IItemContainer c, PlayerInventory inv,
+                                            int slotIndex, ItemStack slot, ItemStack held)
+    {
+        bool slotEmpty = slot?.item == null || slot.amount <= 0;
+
+        if (held == null)
+        {
+            if (slotEmpty) return;
+            int taken = Mathf.CeilToInt(slot.amount * 0.5f);
+            inv.ServerSetCursor(slot.item, taken);
+            int left = slot.amount - taken;
+            c.SetSlot(slotIndex, left > 0 ? new ItemStack(slot.item, left) : null);
+            return;
+        }
+
+        if (slotEmpty)
+        {
+            c.SetSlot(slotIndex, new ItemStack(held.item, 1));
+            int left = held.amount - 1;
+            inv.ServerSetCursor(left > 0 ? held.item : null, left);
+            return;
+        }
+
+        if (slot.item == held.item && slot.amount < slot.item.MaxStack)
+        {
+            c.SetSlot(slotIndex, new ItemStack(slot.item, slot.amount + 1));
+            int left = held.amount - 1;
+            inv.ServerSetCursor(left > 0 ? held.item : null, left);
+        }
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcQuickMoveToPlayer(NetworkObject nob, int slotIndex, NetworkConnection conn = null)
+    {
+        IItemContainer c = ResolveContainer(nob);
+        PlayerInventory inv = InventoryOf(conn);
+        if (c == null || inv == null) return;
+        if (slotIndex < 0 || slotIndex >= c.SlotCount) return;
 
         ItemStack stack = c.GetSlot(slotIndex);
-        if (stack == null || stack.item == null || stack.amount <= 0) return;
+        if (stack?.item == null || stack.amount <= 0) return;
 
         // Take only what fits. ServerAdd returns the LEFTOVER, and putting the
         // remainder back is the difference between a full backpack being a
@@ -85,10 +185,33 @@ public class StorageManager : NetworkBehaviour
         int leftover = inv.ServerAdd(stack.item, stack.amount);
         if (leftover >= stack.amount) return;
 
-        stack.amount = leftover;
-        c.SetSlot(slotIndex, leftover > 0 ? stack : null);
-
+        c.SetSlot(slotIndex, leftover > 0 ? new ItemStack(stack.item, leftover) : null);
         PushSnapshot(conn, nob, c);
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcQuickMoveToContainer(NetworkObject nob, int playerSlotIndex,
+                                         NetworkConnection conn = null)
+    {
+        IItemContainer c = ResolveContainer(nob);
+        PlayerInventory inv = InventoryOf(conn);
+        if (c == null || inv == null) return;
+
+        ItemStack s = inv.GetSlot(playerSlotIndex);
+        if (s?.item == null || s.amount <= 0) return;
+        if (!inv.IsSlotUnlocked(playerSlotIndex)) return;
+
+        int leftover = c.Add(s.item, s.amount);
+        if (leftover == s.amount) return;
+
+        inv.ServerSetSlot(playerSlotIndex, leftover > 0 ? s.item : null, leftover);
+        PushSnapshot(conn, nob, c);
+    }
+
+    /// <summary>Put everything in the player's backpack into the container.</summary>
+    public void RequestDepositAll(Component container)
+    {
+        if (TryGetNob(container, out var nob)) RpcRequestDepositAll(nob);
     }
 
     [ServerRpc(RequireOwnership = false)]
@@ -100,10 +223,10 @@ public class StorageManager : NetworkBehaviour
 
         // Backpack only — emptying the hotbar out from under someone mid-build
         // is never what "deposit all" was meant to do.
-        for (int i = PlayerInventory.HotbarSlots; i < PlayerInventory.TotalSlots; i++)
+        foreach (int i in inv.ServerBackpackIndices())
         {
             ItemStack s = inv.GetSlot(i);
-            if (s == null || s.item == null || s.amount <= 0) continue;
+            if (s?.item == null || s.amount <= 0) continue;
 
             int leftover = c.Add(s.item, s.amount);
             if (leftover == s.amount) continue;
@@ -121,6 +244,11 @@ public class StorageManager : NetworkBehaviour
     public void RequestSetAccessMode(Component block, ChestAccessBlock.AccessMode mode)
     {
         if (TryGetNob(block, out var nob)) RpcRequestSetAccessMode(nob, (int)mode);
+    }
+
+    public void RequestSetAccessMode(NetworkObject nob, ChestAccessBlock.AccessMode mode)
+    {
+        if (nob != null) RpcRequestSetAccessMode(nob, (int)mode);
     }
 
     [ServerRpc(RequireOwnership = false)]
@@ -189,11 +317,14 @@ public class StorageManager : NetworkBehaviour
 
     // ══════════════════════════════════════════════════════════════════════════
 
-    /// <summary>The container behind a networked block: a chest, or a vault block's whole group.</summary>
+    /// <summary>
+    /// The container behind a networked block: a chest (or the PAIR it forms with
+    /// the chest beside it), or a vault block's whole group.
+    /// </summary>
     public static IItemContainer ResolveContainer(NetworkObject nob)
     {
         if (nob == null) return null;
-        if (nob.TryGetComponent(out ChestBlock chest)) return chest;
+        if (nob.TryGetComponent(out ChestBlock chest)) return chest.Container;
         if (nob.TryGetComponent(out StorageVaultBlock vault)) return vault.Vault;
         return null;
     }
@@ -201,8 +332,8 @@ public class StorageManager : NetworkBehaviour
     public static string ContainerNameOf(NetworkObject nob)
     {
         if (nob == null) return "Container";
-        if (nob.TryGetComponent(out ChestBlock chest)) return chest.ContainerName;
-        if (nob.TryGetComponent(out VaultPortBlock _)) return "Storage Vault (port)";
+        if (nob.TryGetComponent(out ChestBlock chest)) return chest.DisplayName;
+        if (nob.TryGetComponent(out VaultPortBlock _)) return "Storage Vault  ·  Hatch";
         if (nob.TryGetComponent(out StorageVaultBlock _)) return "Storage Vault";
         return "Container";
     }

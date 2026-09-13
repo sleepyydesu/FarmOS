@@ -113,6 +113,26 @@ public abstract class PipeBlock : BaseBlock
         return true;
     }
 
+    /// <summary>The arm directions currently drawn. Read by subclasses that animate them.</summary>
+    public IReadOnlyList<Vector3Int> BuiltDirections => builtDirs;
+
+    /// <summary>Root of the generated geometry, in CONSTRUCT space. Null before the first build.</summary>
+    protected Transform VisualRoot => visualRoot;
+
+    /// <summary>
+    /// What the tube itself is made of. Overridden by the item pipe, which is
+    /// translucent so you can watch goods move through it.
+    /// </summary>
+    protected virtual Material BodyMaterial() => FluidMaterials.Opaque(pipeColor);
+
+    /// <summary>
+    /// Called once the hub and arms exist, with everything a subclass needs to
+    /// hang its own detail off them. This is where the two pipe kinds stop being
+    /// the same object: fluid pipes get banded collars, item pipes get the motes
+    /// that make the flow visible.
+    /// </summary>
+    protected virtual void OnVisualBuilt(List<Vector3Int> dirs, float cellSize, float radius) { }
+
     private void BuildVisual(List<Vector3Int> dirs)
     {
         ClearVisual();
@@ -131,7 +151,7 @@ public abstract class PipeBlock : BaseBlock
         Quaternion inv = Quaternion.Inverse(transform.localRotation);
         visualRoot.localRotation = inv;
 
-        Material mat = FluidMaterials.Opaque(pipeColor);
+        Material mat = BodyMaterial();
 
         // Hub: always drawn, so a lone pipe is still a visible object.
         AddPart("Hub", Vector3.zero, Vector3.one * (r * 1.35f), mat);
@@ -148,9 +168,11 @@ public abstract class PipeBlock : BaseBlock
 
             AddPart($"Arm{d.x}{d.y}{d.z}", axis * (len * 0.5f), scale, mat);
         }
+
+        OnVisualBuilt(dirs, cellSize, r);
     }
 
-    private void AddPart(string name, Vector3 localPos, Vector3 scale, Material mat)
+    protected GameObject AddPart(string name, Vector3 localPos, Vector3 scale, Material mat)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
         go.name = name;
@@ -163,6 +185,7 @@ public abstract class PipeBlock : BaseBlock
         go.transform.localScale = scale;
         go.layer = gameObject.layer;
         go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        return go;
     }
 
     /// <summary>
@@ -180,8 +203,12 @@ public abstract class PipeBlock : BaseBlock
         }
     }
 
+    /// <summary>Called before the generated geometry is destroyed. Drop cached references here.</summary>
+    protected virtual void OnVisualCleared() { }
+
     private void ClearVisual()
     {
+        OnVisualCleared();
         if (visualRoot == null) return;
         if (Application.isPlaying) Destroy(visualRoot.gameObject);
         else DestroyImmediate(visualRoot.gameObject);

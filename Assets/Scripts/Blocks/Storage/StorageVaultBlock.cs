@@ -25,8 +25,15 @@ public class StorageVaultBlock : MultiblockBlock
 
     [Header("Shell look")]
     [Range(0.02f, 0.3f)] public float frameThickness = 0.08f;
-    public Color shellColor = new(0.38f, 0.40f, 0.44f);
-    public Color trimColor = new(0.78f, 0.62f, 0.32f);
+
+    [Tooltip("The recessed panel in the middle of each cell face.")]
+    public Color shellColor = new(0.30f, 0.32f, 0.35f);
+
+    [Tooltip("The raised frame around every panel, and the edge beams.")]
+    public Color trimColor = new(0.52f, 0.54f, 0.58f);
+
+    [Tooltip("Bolt heads at the corners of each panel. Set alpha to 0 to skip them.")]
+    public Color boltColor = new(0.68f, 0.70f, 0.74f);
 
     [Tooltip("Child object whose renderers survive the merge — a port's hatch.")]
     public Transform alwaysVisible;
@@ -162,29 +169,109 @@ public class StorageVaultBlock : MultiblockBlock
         shellRoot.localPosition = inv * (((Vector3)g.size - Vector3.one) * 0.5f * cell);
         shellRoot.localRotation = inv;
 
-        Material body = FluidMaterials.Opaque(shellColor);
-        Material trim = FluidMaterials.Opaque(trimColor);
+        Material panel = FluidMaterials.Opaque(shellColor);
+        Material trim  = FluidMaterials.Opaque(trimColor);
 
-        // Body, very slightly inset so the posts and bands read as proud of it.
-        AddBox("Body", Vector3.zero, box - Vector3.one * (t * 0.5f), body);
+        // ── Body ─────────────────────────────────────────────────────────────
+        // Inset, so every beam laid over it reads as PROUD of the surface rather
+        // than flush with it. Without the inset the frame and the panel are the
+        // same plane and the whole thing looks painted on.
+        AddBox("Body", Vector3.zero, box - Vector3.one * (t * 0.6f), panel);
 
-        // Corner posts on the vertical edges.
+        // ── Edge frame ───────────────────────────────────────────────────────
+        // All twelve edges of the box. This is the outline that makes a vault
+        // read as a strongbox instead of a crate: the panels are clearly set
+        // INTO something.
+        float ex = box.x, ey = box.y, ez = box.z;
+
         for (int sx = -1; sx <= 1; sx += 2)
             for (int sz = -1; sz <= 1; sz += 2)
-                AddBox($"Post{sx}{sz}",
-                       new Vector3(sx * (box.x * 0.5f - t * 0.5f), 0f, sz * (box.z * 0.5f - t * 0.5f)),
-                       new Vector3(t, box.y, t), trim);
+                AddBox($"EdgeY{sx}{sz}",
+                       new Vector3(sx * (ex * 0.5f - t * 0.5f), 0f, sz * (ez * 0.5f - t * 0.5f)),
+                       new Vector3(t, ey, t), trim);
 
-        // A band per cell boundary, so the size of a vault is readable at a glance.
-        for (int y = 1; y < g.size.y; y++)
+        for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                AddBox($"EdgeX{sy}{sz}",
+                       new Vector3(0f, sy * (ey * 0.5f - t * 0.5f), sz * (ez * 0.5f - t * 0.5f)),
+                       new Vector3(ex, t, t), trim);
+
+        for (int sy = -1; sy <= 1; sy += 2)
+            for (int sx = -1; sx <= 1; sx += 2)
+                AddBox($"EdgeZ{sy}{sx}",
+                       new Vector3(sx * (ex * 0.5f - t * 0.5f), sy * (ey * 0.5f - t * 0.5f), 0f),
+                       new Vector3(t, t, ez), trim);
+
+        // ── Panel seams ──────────────────────────────────────────────────────
+        // A raised divider on every internal cell boundary, on the faces that
+        // boundary actually shows on. This is what makes the size of a merged
+        // vault countable — a 2x3 vault is visibly six panels, not one big face.
+        float seam = t * 0.6f;
+        float lift = 0.004f;   // clear of the body so it never z-fights
+
+        for (int x = 1; x < g.size.x; x++)
         {
-            float py = -box.y * 0.5f + y * cell;
-            AddBox($"Band{y}", new Vector3(0f, py, 0f),
-                   new Vector3(box.x + 0.004f, t * 0.5f, box.z + 0.004f), trim);
+            float px = -ex * 0.5f + x * cell;
+            AddBox($"SeamXN{x}", new Vector3(px, 0f, ez * 0.5f - seam * 0.35f + lift),
+                   new Vector3(seam, ey - t * 2f, seam * 0.7f), trim);
+            AddBox($"SeamXS{x}", new Vector3(px, 0f, -ez * 0.5f + seam * 0.35f - lift),
+                   new Vector3(seam, ey - t * 2f, seam * 0.7f), trim);
+            AddBox($"SeamXT{x}", new Vector3(px, ey * 0.5f - seam * 0.35f + lift, 0f),
+                   new Vector3(seam, seam * 0.7f, ez - t * 2f), trim);
         }
 
-        AddBox("Lid", new Vector3(0f, box.y * 0.5f - t * 0.4f, 0f),
-               new Vector3(box.x + 0.004f, t * 0.8f, box.z + 0.004f), trim);
+        for (int z = 1; z < g.size.z; z++)
+        {
+            float pz = -ez * 0.5f + z * cell;
+            AddBox($"SeamZE{z}", new Vector3(ex * 0.5f - seam * 0.35f + lift, 0f, pz),
+                   new Vector3(seam * 0.7f, ey - t * 2f, seam), trim);
+            AddBox($"SeamZW{z}", new Vector3(-ex * 0.5f + seam * 0.35f - lift, 0f, pz),
+                   new Vector3(seam * 0.7f, ey - t * 2f, seam), trim);
+            AddBox($"SeamZT{z}", new Vector3(0f, ey * 0.5f - seam * 0.35f + lift, pz),
+                   new Vector3(ex - t * 2f, seam * 0.7f, seam), trim);
+        }
+
+        for (int y = 1; y < g.size.y; y++)
+        {
+            float py = -ey * 0.5f + y * cell;
+            AddBox($"SeamYN{y}", new Vector3(0f, py, ez * 0.5f - seam * 0.35f + lift),
+                   new Vector3(ex - t * 2f, seam, seam * 0.7f), trim);
+            AddBox($"SeamYS{y}", new Vector3(0f, py, -ez * 0.5f + seam * 0.35f - lift),
+                   new Vector3(ex - t * 2f, seam, seam * 0.7f), trim);
+            AddBox($"SeamYE{y}", new Vector3(ex * 0.5f - seam * 0.35f + lift, py, 0f),
+                   new Vector3(seam * 0.7f, seam, ez - t * 2f), trim);
+            AddBox($"SeamYW{y}", new Vector3(-ex * 0.5f + seam * 0.35f - lift, py, 0f),
+                   new Vector3(seam * 0.7f, seam, ez - t * 2f), trim);
+        }
+
+        // ── Bolts ────────────────────────────────────────────────────────────
+        // Four per front/back face, inside the frame. Cheap detail that sells
+        // the metal, and skippable by zeroing boltColor's alpha for a clean look.
+        if (boltColor.a > 0.01f) AddBolts(box, t);
+    }
+
+    /// <summary>
+    /// Bolt heads inset from each corner of the two largest faces.
+    ///
+    /// Only the front and back get them. Every face on every cell would be a few
+    /// hundred extra objects on a big vault to draw dots most of which are
+    /// against another block.
+    /// </summary>
+    private void AddBolts(Vector3 box, float t)
+    {
+        Material bolt = FluidMaterials.Opaque(boltColor);
+
+        float d = t * 0.42f;
+        float inset = t * 1.9f;
+
+        for (int sz = -1; sz <= 1; sz += 2)
+            for (int sx = -1; sx <= 1; sx += 2)
+                for (int sy = -1; sy <= 1; sy += 2)
+                    AddBox($"Bolt{sz}{sx}{sy}",
+                           new Vector3(sx * (box.x * 0.5f - inset),
+                                       sy * (box.y * 0.5f - inset),
+                                       sz * (box.z * 0.5f + 0.003f)),
+                           new Vector3(d, d, d * 0.35f), bolt);
     }
 
     private void AddBox(string name, Vector3 localPos, Vector3 scale, Material mat)

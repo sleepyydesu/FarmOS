@@ -427,6 +427,7 @@ MonoBehaviour:
   isStatic: 1
   connections: []
   slotCount: 18
+  allowPairing: 1
 --- !u!65 &295036584374995920
 BoxCollider:
   m_ObjectHideFlags: 0

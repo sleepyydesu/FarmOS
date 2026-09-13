@@ -1,17 +1,25 @@
 // Scripts/Debug/CreativeMode.cs
 //
-// Press G to toggle creative mode. Replaces DebugItemGiver, which dumped every
-// registered item into your inventory once and had no way back.
+// Press G to toggle creative mode.
 //
-// The difference that matters is REVERSIBILITY. The old G was a one-way door:
-// after pressing it your inventory was forty slots of debug items and whatever
-// you had been carrying was gone. This snapshots the inventory on the way in and
-// puts it back on the way out, so it is a mode you can visit rather than a
-// decision you have to reload a save to undo.
+// ── WHAT CHANGED, AND WHY ─────────────────────────────────────────────────────
 //
-// Placing blocks is already free — BlockPlacer has never consumed the held item —
-// so creative today means "every item, in infinite stacks". When placement does
-// start costing, IsCreative(connection) is the flag to check.
+// The first version dumped the whole registry into your inventory. The second
+// snapshotted your inventory first so it was at least reversible. Both were the
+// same mistake: they treated "every item in the game" as something that has to
+// physically occupy inventory slots.
+//
+// It does not fit (the registry is already bigger than forty slots), and the
+// top-up tick that kept the stacks full would refill the first EMPTY slot from
+// the top of the registry — so the moment you dragged something out, a wood
+// block appeared where your empty slot should have been. That bug was not a
+// tuning problem; it was the design.
+//
+// Creative is now a FLAG. The catalogue lives in the inventory window as a
+// scrollable list (see CreativeCatalog / InventoryUI), the player's own slots are
+// left exactly as they were, and taking an item is a request for a stack rather
+// than a side effect of a refill loop. Turning creative off leaves whatever you
+// took — which is what you wanted, or you would not have taken it.
 using System.Collections.Generic;
 using FishNet.Connection;
 using FishNet.Object;
@@ -22,21 +30,21 @@ public class CreativeMode : NetworkBehaviour
 {
     public static CreativeMode Instance { get; private set; }
 
-    [Tooltip("Stack size handed out per item in creative. Topped back up as it is spent.")]
-    [Min(1)] public int creativeStackSize = 999;
-
     [Tooltip("Show the CREATIVE badge on screen while it is on.")]
     public bool showBadge = true;
 
     /// <summary>True when the LOCAL player is in creative. Mirrored from the server.</summary>
     public static bool IsActiveLocally { get; private set; }
 
-    // Server state: who is in creative, and what they were carrying before.
-    private readonly Dictionary<NetworkConnection, NetworkItemStack[]> saved = new();
+    /// <summary>Raised on the local client when creative is switched on or off.</summary>
+    public static event System.Action LocalStateChanged;
+
+    // Server state: who is in creative.
+    private readonly HashSet<NetworkConnection> active = new();
 
     private void Awake() => Instance = this;
 
-    public bool IsCreative(NetworkConnection conn) => conn != null && saved.ContainsKey(conn);
+    public bool IsCreative(NetworkConnection conn) => conn != null && active.Contains(conn);
 
     // ── Input (client) ────────────────────────────────────────────────────────
 
@@ -56,102 +64,76 @@ public class CreativeMode : NetworkBehaviour
     [ServerRpc(RequireOwnership = false)]
     private void RpcRequestToggle(NetworkConnection conn = null)
     {
-        PlayerInventory inv = InventoryOf(conn);
-        if (inv == null || conn == null) return;
+        if (conn == null) return;
 
-        if (saved.ContainsKey(conn)) ServerExit(conn, inv);
-        else ServerEnter(conn, inv);
-    }
+        bool nowActive;
+        if (active.Contains(conn)) { active.Remove(conn); nowActive = false; }
+        else                       { active.Add(conn);    nowActive = true;  }
 
-    [Server]
-    private void ServerEnter(NetworkConnection conn, PlayerInventory inv)
-    {
-        saved[conn] = inv.ServerSnapshot();
-
-        inv.ServerClearAll();
-        int granted = FillWithEverything(inv);
-
-        TargetSetCreative(conn, true, granted);
-    }
-
-    [Server]
-    private void ServerExit(NetworkConnection conn, PlayerInventory inv)
-    {
-        if (saved.TryGetValue(conn, out var snapshot)) inv.ServerRestore(snapshot);
-        saved.Remove(conn);
-
-        TargetSetCreative(conn, false, 0);
+        TargetSetCreative(conn, nowActive);
     }
 
     /// <summary>
-    /// One stack of every registered item, in registry order. Returns how many
-    /// made it in — the inventory is forty slots, and if the registry outgrows
-    /// that the player deserves to be told rather than left wondering which
-    /// items are missing.
+    /// Hands the player a stack from the catalogue, onto their cursor.
+    ///
+    /// Validated server-side against the registry AND against creative actually
+    /// being on for that connection — a client asking for a free stack is exactly
+    /// the request you would expect someone to try sending by hand.
     /// </summary>
-    [Server]
-    private int FillWithEverything(PlayerInventory inv)
+    public void RequestGrant(ItemDefinition item)
     {
-        ItemRegistry registry = ItemRegistry.Instance;
-        if (registry == null) return 0;
-
-        int granted = 0, skipped = 0;
-
-        foreach (ItemDefinition item in registry.items)
-        {
-            if (item == null) continue;
-
-            // Non-stackables (the Connector and Lift tools) get exactly one.
-            int want = item.MaxStack <= 1 ? 1 : Mathf.Min(creativeStackSize, item.MaxStack);
-
-            if (inv.ServerAdd(item, want) == want) skipped++;
-            else granted++;
-        }
-
-        if (skipped > 0)
-            Debug.LogWarning($"[CreativeMode] Inventory is full — {skipped} item type(s) " +
-                             $"did not fit. Raise PlayerInventory.BackpackSlots or trim the registry.");
-
-        return granted;
+        string id = ItemRegistry.Instance?.GetId(item);
+        if (!string.IsNullOrEmpty(id)) RpcRequestGrant(id);
     }
 
-    /// <summary>Tops creative stacks back up. Harmless today; matters once placing costs.</summary>
-    [Server]
-    private void ServerTopUp()
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcRequestGrant(string itemId, NetworkConnection conn = null)
     {
-        foreach (var kv in saved)
-        {
-            PlayerInventory inv = InventoryOf(kv.Key);
-            if (inv != null) FillWithEverything(inv);
-        }
-    }
+        if (conn == null || !active.Contains(conn)) return;
 
-    private float nextTopUp;
+        ItemDefinition item = ItemRegistry.Instance?.Get(itemId);
+        if (item == null) return;
 
-    private void FixedUpdate()
-    {
-        if (!IsServerInitialized || saved.Count == 0) return;
-        if (Time.time < nextTopUp) return;
+        PlayerInventory inv = InventoryOf(conn);
+        if (inv == null) return;
 
-        nextTopUp = Time.time + 2f;
-        ServerTopUp();
+        // Straight onto the cursor, so picking from the catalogue behaves like
+        // picking up a stack: you are holding it, and you put it where you want.
+        // If something is already on the cursor it goes home first rather than
+        // being overwritten — losing a stack to a misclick is not acceptable
+        // even in creative.
+        if (inv.ServerGetCursor() != null) inv.ServerReturnCursor();
+        inv.ServerSetCursor(item, item.MaxStack);
     }
 
     public override void OnStopServer()
     {
         base.OnStopServer();
-        saved.Clear();
+        active.Clear();
     }
 
     // ── Client mirror ─────────────────────────────────────────────────────────
 
     [TargetRpc]
-    private void TargetSetCreative(NetworkConnection conn, bool active, int itemCount)
+    private void TargetSetCreative(NetworkConnection conn, bool isActive)
     {
-        IsActiveLocally = active;
-        Debug.Log(active
-            ? $"[CreativeMode] ON — {itemCount} item types in your inventory. G to leave."
-            : "[CreativeMode] OFF — your inventory is back as it was.");
+        IsActiveLocally = isActive;
+        LocalStateChanged?.Invoke();
+
+        Debug.Log(isActive
+            ? "[CreativeMode] ON — open the inventory (I) for the full item list. G to leave."
+            : "[CreativeMode] OFF");
+    }
+
+    public override void OnStopClient()
+    {
+        base.OnStopClient();
+
+        // Creative is a per-connection flag held on the server; leaving the
+        // server ends it. Clearing the mirror here is what stops the inventory
+        // window from coming back up showing a catalogue on the next join.
+        IsActiveLocally = false;
+        LocalStateChanged?.Invoke();
     }
 
     private void OnGUI()

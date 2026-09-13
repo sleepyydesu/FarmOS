@@ -49,6 +49,19 @@ public class InputManager : MonoBehaviour
     private InputAction zoomAction;
     private bool zoomActionSearched;
 
+    // -- Hotbar step (one notch of the wheel, or one shoulder press) ----------
+    // Reads the "HotbarScroll" action (1D axis: mouse wheel Y, gamepad shoulders)
+    // and turns it into an EDGE: -1, 0 or +1, emitted once per notch.
+    //
+    // The edge is what makes one action serve both devices. A wheel delta is
+    // already momentary, but a held shoulder button reads as a steady 1 and
+    // would spin the hotbar at the frame rate. Comparing against last frame's
+    // sign costs nothing and means adding a controller later needs no new code.
+    public int HotbarStep { get; private set; }
+    private InputAction hotbarScrollAction;
+    private bool hotbarScrollSearched;
+    private int lastHotbarSign;
+
     // -- Crouch -------------------------------------------------------------
     // Reads the "Crouch" action if the Input Action Asset has one, and falls
     // back to Left Ctrl / C until it does. Same shape as the two axes above so
@@ -82,6 +95,7 @@ public class InputManager : MonoBehaviour
         LiftUpDown = 0f;
         CameraZoom = 0f;
         CrouchHeld = false;
+        HotbarStep = 0;
 
         // if laptop is open, only read UI input
         if (LaptopUI.IsOpen)
@@ -116,6 +130,36 @@ public class InputManager : MonoBehaviour
         LiftUpDown = ReadLiftUpDown();
         CameraZoom = ReadCameraZoom();
         CrouchHeld = ReadCrouch();
+        HotbarStep = ReadHotbarStep();
+    }
+
+    private int ReadHotbarStep()
+    {
+        if (!hotbarScrollSearched)
+        {
+            hotbarScrollSearched = true;
+            hotbarScrollAction = actions.asset.FindAction("HotbarScroll", throwIfNotFound: false);
+        }
+
+        float raw;
+        if (hotbarScrollAction != null)
+        {
+            raw = hotbarScrollAction.ReadValue<float>();
+        }
+        else
+        {
+            // fallback: the wheel directly, until the HotbarScroll action is added
+            var m = Mouse.current;
+            raw = m != null ? m.scroll.ReadValue().y : 0f;
+        }
+
+        // A wheel notch is +-120 on Windows and +-1 elsewhere. Only the sign is
+        // ever meaningful, so never scale it - just compare it to zero.
+        int sign = raw > 0.01f ? 1 : raw < -0.01f ? -1 : 0;
+
+        int step = (sign != 0 && lastHotbarSign == 0) ? sign : 0;
+        lastHotbarSign = sign;
+        return step;
     }
 
     private bool ReadCrouch()
