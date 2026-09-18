@@ -63,11 +63,12 @@ public class ContainerUI : MonoBehaviour
     private RectTransform root;
     private RectTransform containerPanel;
     private RectTransform playerPanel;
-    private RectTransform containerContent;
-    private RectTransform containerViewport;
-    private RectTransform playerContent;
-    private RectTransform playerViewport;
-    private Text          titleText;
+    private UIKit.GridView containerGrid;
+    private UIKit.GridView playerGrid;
+    private Text           titleText;
+
+    private RectTransform containerContent => containerGrid.content;
+    private RectTransform playerContent    => playerGrid.content;
 
     private GameObject accessLabel;
     private RectTransform accessRow;
@@ -85,7 +86,7 @@ public class ContainerUI : MonoBehaviour
     private Sprite slotSelectedSprite;
 
     private static float GridW => UIKit.GridWidth(Columns, CellW, GapX);
-    private static float PanelW => GridW + PadX * 2f;
+    private static float PanelW => GridW + UIKit.BarSpace + PadX * 2f;
 
     // ══════════════════════════════════════════════════════════════════════════
 
@@ -251,10 +252,9 @@ public class ContainerUI : MonoBehaviour
             TextAnchor.MiddleLeft, UIKit.TL, UIKit.TL, new Vector2(420f, 28f),
             new Vector2(PadX + 222f, -30f));
 
-        containerContent = UIKit.ScrollGrid("Container Slots", containerPanel, UIKit.TL, UIKit.TL,
+        containerGrid = UIKit.ScrollGrid("Container Slots", containerPanel, UIKit.TL, UIKit.TL,
             new Vector2(GridW, CellH), Vector2.zero,
-            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
-        containerViewport = containerContent.parent as RectTransform;
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns);
 
         accessRow = UIKit.Rect("Access", containerPanel, UIKit.TR, UIKit.TR,
             new Vector2(420f, 26f), new Vector2(-(PadX + 210f), -30f));
@@ -283,10 +283,9 @@ public class ContainerUI : MonoBehaviour
             UIKit.TR, UIKit.TR, new Vector2(520f, 20f), new Vector2(-(PadX + 260f), -30f))
             .color = UIKit.Dim;
 
-        playerContent = UIKit.ScrollGrid("Player Slots", playerPanel, UIKit.TL, UIKit.TL,
+        playerGrid = UIKit.ScrollGrid("Player Slots", playerPanel, UIKit.TL, UIKit.TL,
             new Vector2(GridW, CellH), Vector2.zero,
-            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
-        playerViewport = playerContent.parent as RectTransform;
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns);
     }
 
     /// <summary>
@@ -323,11 +322,13 @@ public class ContainerUI : MonoBehaviour
         playerPanel.sizeDelta = new Vector2(PanelW, playerH);
         playerPanel.anchoredPosition = new Vector2(0f, top - containerH - PanelGap - playerH * 0.5f);
 
-        containerViewport.sizeDelta        = new Vector2(GridW, cH);
-        containerViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - cH * 0.5f);
+        float gx = PadX + (GridW + UIKit.BarSpace) * 0.5f;
 
-        playerViewport.sizeDelta        = new Vector2(GridW, pH);
-        playerViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - pH * 0.5f);
+        containerGrid.SetGridSize(new Vector2(GridW, cH));
+        containerGrid.SetPosition(new Vector2(gx, -HeaderH - cH * 0.5f));
+
+        playerGrid.SetGridSize(new Vector2(GridW, pH));
+        playerGrid.SetPosition(new Vector2(gx, -HeaderH - pH * 0.5f));
     }
 
     /// <summary>
@@ -466,19 +467,18 @@ public class ContainerUI : MonoBehaviour
         if (Mouse.current == null) return;
         Vector2 mp = Mouse.current.position.ReadValue();
 
-        InventorySlotUI hovered = Pick(containerSlots, mp, containerViewport)
-                               ?? Pick(playerSlots, mp, playerViewport);
+        InventorySlotUI hovered = Pick(containerSlots, mp, containerGrid)
+                               ?? Pick(playerSlots, mp, playerGrid);
 
         InventorySlotUI.SetHoveredSlot(hovered);
     }
 
-    private static InventorySlotUI Pick(List<InventorySlotUI> slots, Vector2 mp, RectTransform viewport)
+    private static InventorySlotUI Pick(List<InventorySlotUI> slots, Vector2 mp, UIKit.GridView grid)
     {
         // A scrolled-away slot's rect can still contain the pointer even though
         // the mask has clipped it off screen. Test the viewport first or you can
         // click an item you cannot see.
-        if (viewport != null && !RectTransformUtility.RectangleContainsScreenPoint(viewport, mp))
-            return null;
+        if (!grid.Contains(mp)) return null;
 
         foreach (var s in slots)
         {

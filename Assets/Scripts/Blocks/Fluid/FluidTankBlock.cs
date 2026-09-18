@@ -204,7 +204,7 @@ public class FluidTankBlock : MultiblockBlock
 
         // Rims: proud of the plates, in the warm metal. This is the single
         // strongest cue that separates "a tank" from "a grey box with windows".
-        float rim = t * 0.55f;
+        float rim = t * 0.45f;
         AddBox("RimBottom", new Vector3(0f, -box.y * 0.5f + rim * 0.5f, 0f),
                new Vector3(box.x + t * 0.30f, rim, box.z + t * 0.30f), trim);
         AddBox("RimTop", new Vector3(0f, box.y * 0.5f - rim * 0.5f, 0f),
@@ -244,15 +244,29 @@ public class FluidTankBlock : MultiblockBlock
                    new Vector3(mull * 0.8f, postH, mull), frame);
         }
 
-        // A band on every horizontal cell boundary, in trim. Every cell of the
-        // box gets its own framed pane, at every size, with no special case for
-        // short tanks — the rule that kept the old shell from looking like one
-        // object when it was two cells tall.
+        // A band on every horizontal cell boundary — but as FOUR BEAMS around the
+        // outside, never one slab across the box.
+        //
+        // The slab version was a solid floor sitting inside the glass at every
+        // cell line, so a 3-tall tank looked like a three-storey building with
+        // ceilings rather than one tank with banding, and the fluid level was
+        // hidden behind whichever floor it was under. The tank is a single volume;
+        // nothing may cross its interior.
+        float bandT = t * 0.5f;
+        float bandOut = t * 0.12f;
+
         for (int y = 1; y < g.size.y; y++)
         {
             float py = -box.y * 0.5f + y * cell;
-            AddBox($"Band{y}", new Vector3(0f, py, 0f),
-                   new Vector3(box.x + t * 0.12f, t * 0.5f, box.z + t * 0.12f), trim);
+
+            AddBox($"BandN{y}", new Vector3(0f, py, box.z * 0.5f - t * 0.35f),
+                   new Vector3(box.x + bandOut, bandT, t * 0.8f), trim);
+            AddBox($"BandS{y}", new Vector3(0f, py, -box.z * 0.5f + t * 0.35f),
+                   new Vector3(box.x + bandOut, bandT, t * 0.8f), trim);
+            AddBox($"BandE{y}", new Vector3(box.x * 0.5f - t * 0.35f, py, 0f),
+                   new Vector3(t * 0.8f, bandT, box.z + bandOut), trim);
+            AddBox($"BandW{y}", new Vector3(-box.x * 0.5f + t * 0.35f, py, 0f),
+                   new Vector3(t * 0.8f, bandT, box.z + bandOut), trim);
         }
 
         // ── Glass ────────────────────────────────────────────────────────────

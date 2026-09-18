@@ -49,6 +49,17 @@ public class InventorySystem : MonoBehaviour
     [Tooltip("Invert scroll-wheel direction for hotbar selection.")]
     [SerializeField] private bool invertHotbarScroll = false;
 
+    /// <summary>
+    /// Wheel UP selects the slot to the LEFT.
+    ///
+    /// That is backwards from the raw axis — up is +1 — but it is what every game
+    /// with a hotbar does, because the bar reads as a strip you are scrolling
+    /// PAST rather than a cursor you are pushing along it. The sign lives here
+    /// rather than in InputManager so the gamepad binding, which has no "natural"
+    /// direction, still gets the same behaviour.
+    /// </summary>
+    private const int ScrollSign = -1;
+
     // ── State ─────────────────────────────────────────────────────────────────
     public static bool IsInventoryOpen { get; private set; }
     public static bool IsSearchFocused =>
@@ -137,7 +148,7 @@ public class InventorySystem : MonoBehaviour
         int step = InputManager.Instance.HotbarStep;
         if (step == 0) return;
 
-        _localInventory.CycleHotbar(invertHotbarScroll ? -step : step);
+        _localInventory.CycleHotbar(step * ScrollSign * (invertHotbarScroll ? -1 : 1));
     }
 
     // ── UI action forwarding (InventoryUI calls these) ────────────────────────

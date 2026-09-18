@@ -112,40 +112,82 @@ public static class UIKit
     }
 
     /// <summary>
-    /// A vertically-scrolling viewport with a grid inside it.
+    /// A scrolling grid: the area, the viewport that clips it, the content the
+    /// cells go in, and the bar down the right.
     ///
-    /// Returns the CONTENT rect — put slots in there. The content's height is
-    /// driven by a ContentSizeFitter, so the scrollbar appears exactly when the
-    /// rows outgrow the viewport and not before; a fixed content height is how
-    /// you get a scroll view that scrolls past the end of a half-empty grid.
+    /// Callers size and position the AREA. Everything inside is anchored to it,
+    /// so one assignment moves the viewport and the bar together — which is the
+    /// bug this struct exists to prevent. The first version positioned the bar
+    /// from the viewport's rect AT CREATION TIME, and the panel is sized later
+    /// from the row count, so the bar stayed parked wherever the placeholder
+    /// viewport had been: floating near the top of the window, detached from the
+    /// grid it scrolled.
     /// </summary>
-    public static RectTransform ScrollGrid(string name, RectTransform parent,
-        Vector2 ancMin, Vector2 ancMax, Vector2 size, Vector2 pos,
-        Vector2 cellSize, Vector2 spacing, int columns,
-        out ScrollRect scrollRect)
+    public struct GridView
     {
-        var viewport = Rect(name, parent, ancMin, ancMax, size, pos);
+        public RectTransform area;
+        public RectTransform viewport;
+        public RectTransform content;
+        public ScrollRect    scroll;
+        public Scrollbar     bar;
 
-        scrollRect = viewport.gameObject.AddComponent<ScrollRect>();
-        scrollRect.horizontal = false;
-        scrollRect.vertical = true;
-        scrollRect.movementType = ScrollRect.MovementType.Clamped;
-        scrollRect.scrollSensitivity = 42f;
-        scrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+        /// <summary>Sets the grid's visible size. The bar's column is added on top.</summary>
+        public void SetGridSize(Vector2 gridSize)
+        {
+            if (area != null) area.sizeDelta = new Vector2(gridSize.x + BarSpace, gridSize.y);
+        }
 
-        // A Mask needs a Graphic to mask against. It is fully transparent — the
-        // recess behind the grid is drawn separately so it can be a different size.
-        var maskImg = viewport.gameObject.AddComponent<Image>();
-        maskImg.color = new Color(0f, 0f, 0f, 0.001f);
-        var mask = viewport.gameObject.AddComponent<Mask>();
-        mask.showMaskGraphic = false;
+        public void SetPosition(Vector2 pos)
+        {
+            if (area != null) area.anchoredPosition = pos;
+        }
 
-        var content = Rect("Content", viewport, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                           new Vector2(0f, 0f), Vector2.zero);
-        content.pivot = new Vector2(0.5f, 1f);
-        content.anchoredPosition = Vector2.zero;
+        public bool Contains(Vector2 screenPoint) =>
+            viewport != null &&
+            RectTransformUtility.RectangleContainsScreenPoint(viewport, screenPoint);
+    }
 
-        var layout = content.gameObject.AddComponent<GridLayoutGroup>();
+    /// <summary>Width reserved to the right of a grid for its scrollbar.</summary>
+    public const float BarWidth = 6f;
+    public const float BarGap   = 8f;
+    public const float BarSpace = BarWidth + BarGap;
+
+    public static GridView ScrollGrid(string name, RectTransform parent,
+        Vector2 ancMin, Vector2 ancMax, Vector2 gridSize, Vector2 pos,
+        Vector2 cellSize, Vector2 spacing, int columns)
+    {
+        var view = new GridView();
+
+        view.area = Rect(name, parent, ancMin, ancMax,
+            new Vector2(gridSize.x + BarSpace, gridSize.y), pos);
+
+        // Viewport fills the area except the bar's column on the right.
+        view.viewport = Rect("Viewport", view.area, Vector2.zero, Vector2.one,
+            new Vector2(-BarSpace, 0f), new Vector2(-BarSpace * 0.5f, 0f));
+
+        // RectMask2D, NOT Mask.
+        //
+        // Mask works by writing a near-transparent Image into the stencil buffer,
+        // and the masking shader discards with clip(alpha - 0.001). The image this
+        // used to add had alpha 0.001 — exactly on the discard boundary — so the
+        // whole grid could be clipped away depending on which side of the compare
+        // the float landed on. That is why the slots existed, raycast correctly,
+        // and drew nothing at all. RectMask2D clips by rectangle instead and needs
+        // no graphic, no stencil and no alpha threshold.
+        view.viewport.gameObject.AddComponent<RectMask2D>();
+
+        // A fully transparent raycast target so the wheel over the grid reaches
+        // the ScrollRect. Safe now that nothing alpha-tests it.
+        var catcher = view.viewport.gameObject.AddComponent<Image>();
+        catcher.color = new Color(0f, 0f, 0f, 0f);
+        catcher.raycastTarget = true;
+
+        view.content = Rect("Content", view.viewport, new Vector2(0f, 1f), new Vector2(1f, 1f),
+                            Vector2.zero, Vector2.zero);
+        view.content.pivot = new Vector2(0.5f, 1f);
+        view.content.anchoredPosition = Vector2.zero;
+
+        var layout = view.content.gameObject.AddComponent<GridLayoutGroup>();
         layout.cellSize = cellSize;
         layout.spacing = spacing;
         layout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
@@ -153,30 +195,35 @@ public static class UIKit
         layout.childAlignment = TextAnchor.UpperCenter;
         layout.padding = new RectOffset(0, 0, 0, 0);
 
-        var fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+        // Content height follows the rows, so the bar appears exactly when the
+        // rows outgrow the viewport and not before.
+        var fitter = view.content.gameObject.AddComponent<ContentSizeFitter>();
         fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
 
-        scrollRect.viewport = viewport;
-        scrollRect.content = content;
+        view.scroll = view.area.gameObject.AddComponent<ScrollRect>();
+        view.scroll.horizontal = false;
+        view.scroll.vertical = true;
+        view.scroll.movementType = ScrollRect.MovementType.Clamped;
+        view.scroll.scrollSensitivity = 34f;
+        view.scroll.viewport = view.viewport;
+        view.scroll.content = view.content;
 
-        AddScrollbar(scrollRect, viewport);
-        return content;
+        view.bar = BuildScrollbar(view.area);
+        view.scroll.verticalScrollbar = view.bar;
+        view.scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
+
+        return view;
     }
 
-    private static void AddScrollbar(ScrollRect scrollRect, RectTransform viewport)
+    private static Scrollbar BuildScrollbar(RectTransform area)
     {
-        // Parented to the viewport's PARENT, not the viewport: a child of a
-        // masked rect gets masked, and the bar would be clipped away.
-        var host = viewport.parent as RectTransform ?? viewport;
-
-        var bar = Rect("Scrollbar", host, new Vector2(0f, 0f), new Vector2(0f, 1f),
-                       new Vector2(6f, 0f), Vector2.zero);
-        bar.anchorMin = new Vector2(viewport.anchorMin.x, viewport.anchorMin.y);
-        bar.anchorMax = new Vector2(viewport.anchorMax.x, viewport.anchorMax.y);
-        bar.sizeDelta = new Vector2(6f, viewport.sizeDelta.y);
-        bar.anchoredPosition = viewport.anchoredPosition +
-                               new Vector2(viewport.sizeDelta.x * 0.5f + 9f, 0f);
+        // Anchored to the area's right edge and stretched vertically, so it
+        // tracks every resize with no code.
+        var bar = Rect("Scrollbar", area, new Vector2(1f, 0f), new Vector2(1f, 1f),
+                       new Vector2(BarWidth, 0f), Vector2.zero);
+        bar.pivot = new Vector2(1f, 0.5f);
+        bar.anchoredPosition = Vector2.zero;
 
         var track = bar.gameObject.AddComponent<Image>();
         track.color = new Color(1f, 1f, 1f, 0.05f);
@@ -197,8 +244,7 @@ public static class UIKit
         sb.targetGraphic = handleImg;
         sb.handleRect = handle;
         sb.transition = Selectable.Transition.ColorTint;
-
-        scrollRect.verticalScrollbar = sb;
+        return sb;
     }
 
     // ══════════════════════════════════════════════════════════════════════════

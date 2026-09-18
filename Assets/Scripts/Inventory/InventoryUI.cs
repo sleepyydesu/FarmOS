@@ -87,11 +87,12 @@ public class InventoryUI : MonoBehaviour
     private Text          cursorLabel;
     private Text          cursorAmount;
 
-    private RectTransform backpackContent;
-    private RectTransform backpackViewport;
-    private RectTransform creativeContent;
-    private RectTransform creativeViewport;
-    private Text          creativeHeading;
+    private UIKit.GridView backpackGrid;
+    private UIKit.GridView creativeGrid;
+    private Text           creativeHeading;
+
+    private RectTransform backpackContent => backpackGrid.content;
+    private RectTransform creativeContent => creativeGrid.content;
 
     private int builtRows = -1;
 
@@ -238,7 +239,8 @@ public class InventoryUI : MonoBehaviour
     }
 
     /// <summary>Grid, gutters, and room for the socket column on the right.</summary>
-    private static float PanelWidth() => GridW + PadX * 2f + SocketGap + CellW;
+    private static float PanelWidth() =>
+        GridW + UIKit.BarSpace + PadX * 2f + SocketGap + CellW;
 
     /// <summary>
     /// Sizes the panel and the scroll viewport to the rows actually unlocked.
@@ -258,16 +260,14 @@ public class InventoryUI : MonoBehaviour
 
         inventoryPanel.sizeDelta = new Vector2(PanelWidth(), panelH);
 
-        if (backpackViewport != null)
-        {
-            backpackViewport.sizeDelta        = new Vector2(GridW, gridH);
-            backpackViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - gridH * 0.5f);
-        }
-        if (creativeViewport != null)
-        {
-            creativeViewport.sizeDelta        = new Vector2(GridW, gridH);
-            creativeViewport.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - gridH * 0.5f);
-        }
+        // Sizing the AREA moves the viewport and its bar together.
+        Vector2 gridSize = new Vector2(GridW, gridH);
+        Vector2 gridPos  = new Vector2(PadX + (GridW + UIKit.BarSpace) * 0.5f, -HeaderH - gridH * 0.5f);
+
+        backpackGrid.SetGridSize(gridSize);
+        backpackGrid.SetPosition(gridPos);
+        creativeGrid.SetGridSize(gridSize);
+        creativeGrid.SetPosition(gridPos);
         if (upgradeHolder != null)
             upgradeHolder.anchoredPosition = new Vector2(-(PadX + CellW * 0.5f), -HeaderH - CellH * 0.5f);
     }
@@ -367,22 +367,20 @@ public class InventoryUI : MonoBehaviour
     // ── Grid ──────────────────────────────────────────────────────────────────
     private void BuildGridArea(RectTransform p)
     {
-        backpackContent = UIKit.ScrollGrid("Backpack Slots", p, AncTL, AncTL,
+        backpackGrid = UIKit.ScrollGrid("Backpack Slots", p, AncTL, AncTL,
             new Vector2(GridW, CellH), Vector2.zero,
-            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
-        backpackViewport = backpackContent.parent as RectTransform;
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns);
 
-        creativeContent = UIKit.ScrollGrid("Creative Slots", p, AncTL, AncTL,
+        creativeGrid = UIKit.ScrollGrid("Creative Slots", p, AncTL, AncTL,
             new Vector2(GridW, CellH), Vector2.zero,
-            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns, out _);
-        creativeViewport = creativeContent.parent as RectTransform;
+            new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns);
 
         creativeHeading = UIKit.Txt("Creative Heading", p, "ALL ITEMS", 12, FontStyle.Bold,
             TextAnchor.MiddleRight, AncTR, AncTR, new Vector2(240f, 20f),
             new Vector2(-(PadX + 120f), -74f));
         creativeHeading.color = new Color(0.55f, 1f, 0.6f);
 
-        creativeViewport.gameObject.SetActive(false);
+        creativeGrid.area.gameObject.SetActive(false);
         creativeHeading.gameObject.SetActive(false);
 
         RebuildBackpackSlots();
@@ -561,8 +559,8 @@ public class InventoryUI : MonoBehaviour
     {
         bool creative = CreativeBrowsing;
 
-        if (backpackViewport != null) backpackViewport.gameObject.SetActive(!creative);
-        if (creativeViewport != null) creativeViewport.gameObject.SetActive(creative);
+        backpackGrid.area.gameObject.SetActive(!creative);
+        creativeGrid.area.gameObject.SetActive(creative);
         if (creativeHeading  != null) creativeHeading.gameObject.SetActive(creative);
         if (upgradeHolder    != null) upgradeHolder.gameObject.SetActive(!creative);
 
@@ -783,8 +781,9 @@ public class InventoryUI : MonoBehaviour
             // A scrolled-away slot's rect can still contain the pointer even
             // though the mask has clipped it off screen.
             bool inBackpack = slot.SlotIndex >= InventorySystem.HotbarSlotCount;
-            if (inBackpack && backpackViewport != null && backpackViewport.gameObject.activeInHierarchy
-                && !RectTransformUtility.RectangleContainsScreenPoint(backpackViewport, mp))
+            if (inBackpack && backpackGrid.area != null
+                && backpackGrid.area.gameObject.activeInHierarchy
+                && !backpackGrid.Contains(mp))
                 continue;
 
             hovered = slot;
@@ -795,8 +794,7 @@ public class InventoryUI : MonoBehaviour
             RectTransformUtility.RectangleContainsScreenPoint(upgradeUi.RectTransform, mp))
             hovered = upgradeUi;
 
-        if (hovered == null && CreativeBrowsing && creativeViewport != null &&
-            RectTransformUtility.RectangleContainsScreenPoint(creativeViewport, mp))
+        if (hovered == null && CreativeBrowsing && creativeGrid.Contains(mp))
         {
             foreach (var slot in creativeUis)
             {
