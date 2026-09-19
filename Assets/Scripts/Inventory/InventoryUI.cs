@@ -142,6 +142,37 @@ public class InventoryUI : MonoBehaviour
         return ui;
     }
 
+    /// <summary>
+    /// Tears down the whole persistent gameplay UI. The counterpart of
+    /// <see cref="Create"/>, called from PlayerInventory.OnStopClient when the
+    /// owning player leaves the world.
+    ///
+    /// This exists because Create marks the canvas DontDestroyOnLoad — correct,
+    /// since the UI has to survive FishNet's scene swaps mid-session — and until
+    /// there was a way to LEAVE a world, nothing ever needed to take it down
+    /// again. Quitting to the main menu therefore left the hotbar floating over
+    /// the menu, and re-entering a world reused a stale window still bound to
+    /// the previous player.
+    ///
+    /// The EventSystem is deliberately left alone: it is also
+    /// DontDestroyOnLoad, but the main menu needs it to receive clicks.
+    /// </summary>
+    public static void DestroyUI()
+    {
+        if (Instance != null) Destroy(Instance.gameObject);
+        Instance = null;
+
+        // Created alongside this window (and by ContainerUI), so it goes with it.
+        if (ItemInfoPanel.Instance != null) Destroy(ItemInfoPanel.Instance.gameObject);
+
+        // The chest window is its own DontDestroyOnLoad canvas and would
+        // otherwise come back into the next world still pointing at a container
+        // that no longer exists.
+        if (ContainerUI.Instance != null) Destroy(ContainerUI.Instance.gameObject);
+
+        InventorySlotUI.SetHoveredSlot(null);
+    }
+
     public static void EnsureEventSystem()
     {
         if (FindFirstObjectByType<EventSystem>() == null)

@@ -83,6 +83,31 @@ public class VehicleManager : NetworkBehaviour
         ObserversApplyClearConnections(nob);
     }
 
+    /// <summary>
+    /// Wires two parts server-side, for the save system.
+    ///
+    /// Goes through the same AddConnection + ObserversApplyConnect pair the
+    /// Connector tool uses, so a loaded vehicle is wired on every client exactly
+    /// as a hand-built one is — rather than only on the host, which would look
+    /// like it worked right up until someone else joined.
+    ///
+    /// It does NOT re-run the SameCreation check. The saved graph was already
+    /// validated when the player built it, and at restore time the joints that
+    /// define creation membership have not been refreshed yet, so the check
+    /// would reject wires that are perfectly legitimate.
+    /// </summary>
+    [Server]
+    public void ServerRestoreConnection(VehiclePart a, VehiclePart b)
+    {
+        if (a == null || b == null || a == b) return;
+        if (a.IsConnectedTo(b)) return;
+
+        a.AddConnection(b);
+
+        if (TryGetNob(a, out var na) && TryGetNob(b, out var nb))
+            ObserversApplyConnect(na, nb);
+    }
+
     [ObserversRpc(ExcludeServer = true)]
     private void ObserversApplyConnect(NetworkObject a, NetworkObject b)
     {

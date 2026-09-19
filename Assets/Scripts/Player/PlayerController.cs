@@ -35,6 +35,49 @@ public class PlayerController : NetworkBehaviour
     // the spawn point.
     private bool spawnGrounded;
 
+    // ── Restored spawn (loading a save) ───────────────────────────────────────
+    //
+    // The default spawn drops the player onto the terrain surface at whatever
+    // x/z the prefab sits at. That is right for a new world and wrong for a
+    // loaded one — you should come back standing where you left, not on a hill
+    // half a kilometre from your base.
+    //
+    // It is static because the pose is known BEFORE this controller exists:
+    // WorldRestore runs while the world is still generating, and the local
+    // player object is spawned by FishNet at some point during that. Handing it
+    // to the type rather than the instance removes the ordering problem
+    // entirely.
+    private static bool    hasRestoredSpawn;
+    private static Vector3 restoredPosition;
+    private static float   restoredYaw;
+
+    /// <summary>Called by WorldRestore. Consumed once, by whichever player object owns the camera.</summary>
+    public static void SetRestoredSpawn(Vector3 position, float yaw)
+    {
+        hasRestoredSpawn = true;
+        restoredPosition = position;
+        restoredYaw      = yaw;
+    }
+
+    public static void ClearRestoredSpawn() => hasRestoredSpawn = false;
+
+    /// <summary>
+    /// Moves the player, with the CharacterController switched off around the
+    /// write. A CharacterController owns its transform and silently discards a
+    /// direct position assignment while enabled, which is the classic reason a
+    /// teleport "does nothing".
+    /// </summary>
+    public void Teleport(Vector3 position, float yaw)
+    {
+        bool wasEnabled = cc != null && cc.enabled;
+        if (cc != null) cc.enabled = false;
+
+        transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
+        velocity = Vector3.zero;
+
+        if (cc != null) cc.enabled = wasEnabled;
+    }
+
     // Offline / editor testing (same pattern as PlayerCamera): scenes without a
     // NetworkManager (e.g. TestScene) never spawn network objects, so this
     // controller takes local control instead of waiting for FishNet.
@@ -95,7 +138,18 @@ public class PlayerController : NetworkBehaviour
                 yield return null;
         }
 
-        if (TerrainManager.Instance != null)
+        if (hasRestoredSpawn)
+        {
+            // A loaded world: stand where the save says, not on the default
+            // spawn hill. Consumed so a later quit-and-new-world doesn't
+            // inherit the old world's position.
+            hasRestoredSpawn = false;
+            Teleport(restoredPosition, restoredYaw);
+
+            if (PlayerCamera.Instance != null)
+                ControlSettings.Apply();
+        }
+        else if (TerrainManager.Instance != null)
         {
             Vector3 p = transform.position;
             float ground = TerrainManager.Instance.SampleHeight(p.x, p.z);
@@ -119,6 +173,7 @@ public class PlayerController : NetworkBehaviour
         if (!offlineMode && !IsOwner) return;
         if (!spawnGrounded) return;
         if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen) return;
+        if (PauseMenu.IsOpen) return;
 
         if (IsSeated)
         {

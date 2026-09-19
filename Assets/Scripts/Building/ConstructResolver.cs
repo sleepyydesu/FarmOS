@@ -419,12 +419,36 @@ public static class ConstructResolver
                 groundHits, GridSnap.GridSize * 0.8f, terrain);
 
             if (n > 0) return true;
+
+            // Terrain chunks stream in and out, so a miss here may only mean the
+            // ground under this block is not a collider right now. The heightmap
+            // always knows, and a base must never be judged airborne because the
+            // chunk it stands on happens to be unloaded.
+            if (HeightmapSaysGround(block.transform.position)) return true;
         }
 
         return false;
     }
 
     /// <summary>True when a single world cell sits directly on terrain.</summary>
+    /// <summary>
+    /// Ground test that does not depend on a collider existing.
+    ///
+    /// Terrain is streamed, so a chunk the player is nowhere near has no
+    /// collider — and a construct standing on it would otherwise be judged
+    /// airborne, turned dynamic, and dropped through the world.
+    /// </summary>
+    private static bool HeightmapSaysGround(Vector3 worldPos)
+    {
+        TerrainManager tm = TerrainManager.Instance;
+        if (tm == null || tm.HeightMap == null) return false;
+
+        float ground = tm.HeightAt(worldPos.x, worldPos.z);
+        float bottom = worldPos.y - GridSnap.GridSize * 0.5f;
+
+        return bottom <= ground + GridSnap.GridSize * 0.35f;
+    }
+
     public static bool CellTouchesGround(Vector3 worldPos)
     {
         int terrain = LayerMask.GetMask("Terrain");
@@ -436,6 +460,7 @@ public static class ConstructResolver
                    Quaternion.identity, terrain) ||
                Physics.Raycast(
                    new Ray(worldPos + Vector3.up * 0.2f, Vector3.down),
-                   GridSnap.GridSize * 0.8f, terrain);
+                   GridSnap.GridSize * 0.8f, terrain) ||
+                   HeightmapSaysGround(worldPos);
     }
 }

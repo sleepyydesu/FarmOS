@@ -185,11 +185,21 @@ public class FoliageScatter : MonoBehaviour
             }
         }
 
-        BuildCombinedChild(grassInstances, grassMaterial, $"FoliageGrass_{chunk.chunkCoord.x}_{chunk.chunkCoord.y}");
-        BuildCombinedChild(propInstances,  propMaterial,  $"FoliageProps_{chunk.chunkCoord.x}_{chunk.chunkCoord.y}");
+        // Parented to the CHUNK, not to this scatterer: a streamed chunk that is
+        // released must take its foliage with it, and child-of-the-chunk makes that
+        // automatic rather than something a release path has to remember.
+        BuildCombinedChild(grassInstances, grassMaterial, $"FoliageGrass_{chunk.chunkCoord.x}_{chunk.chunkCoord.y}", chunk.transform);
+        BuildCombinedChild(propInstances,  propMaterial,  $"FoliageProps_{chunk.chunkCoord.x}_{chunk.chunkCoord.y}", chunk.transform);
     }
 
-    void BuildCombinedChild(List<CombineInstance> instances, Material mat, string name)
+    /// <summary>
+    /// Drops a chunk's foliage. A no-op now that the combined meshes are children
+    /// of the chunk itself and die with it — kept as the named seam so a future
+    /// change to where foliage lives has one obvious place to hook.
+    /// </summary>
+    public void ReleaseChunk(Vector2Int chunkCoord) { }
+
+    void BuildCombinedChild(List<CombineInstance> instances, Material mat, string name, Transform parent = null)
     {
         if (instances.Count == 0 || mat == null) return;
 
@@ -207,7 +217,7 @@ public class FoliageScatter : MonoBehaviour
         combined.RecalculateBounds();
 
         var go = new GameObject(name);
-        go.transform.SetParent(transform, worldPositionStays: true);
+        go.transform.SetParent(parent != null ? parent : transform, worldPositionStays: true);
         var mf = go.AddComponent<MeshFilter>();
         mf.sharedMesh = combined;
         var mr = go.AddComponent<MeshRenderer>();

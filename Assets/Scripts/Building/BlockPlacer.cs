@@ -182,13 +182,13 @@ public class BlockPlacer : NetworkBehaviour
     /// rather than probed for afterwards.
     /// </summary>
     [Server]
-    private void PlaceFlushMount(GameObject prefab, Construct host, Vector3Int hostCell,
+    private MountJointBlock PlaceFlushMount(GameObject prefab, Construct host, Vector3Int hostCell,
                                  Vector3Int faceDir, Quaternion localRotation,
                                  LiftController lift)
     {
-        if (host == null || faceDir == Vector3Int.zero) return;
-        if (host.BlockAt(hostCell) == null) return;              // needs something to bolt to
-        if (host.MountOnFace(hostCell, faceDir) != null) return;  // one mount per face
+        if (host == null || faceDir == Vector3Int.zero) return null;
+        if (host.BlockAt(hostCell) == null) return null;              // needs something to bolt to
+        if (host.MountOnFace(hostCell, faceDir) != null) return null;  // one mount per face
 
         GameObject obj = Instantiate(prefab);
         obj.layer = GridSnap.BlockLayer;
@@ -198,10 +198,10 @@ public class BlockPlacer : NetworkBehaviour
         {
             Debug.LogError($"{prefab.name} is flush but has no MountJointBlock");
             Destroy(obj);
-            return;
+            return null;
         }
 
-        InitBlock(obj);
+        InitBlock(obj, prefab);
 
         if (obj.TryGetComponent<NetworkObject>(out var netObj))
             ServerManager.Spawn(netObj);
@@ -218,6 +218,47 @@ public class BlockPlacer : NetworkBehaviour
 
         if (ConnectivityChecker.Instance != null)
             ConnectivityChecker.Instance.ResolveConstruct(host);
+
+        return mount;
+    }
+
+    // ── Save restore ──────────────────────────────────────────────────────────
+    //
+    // WorldRestore rebuilds a saved base by REPLAYING placement rather than by
+    // deserialising block state, so it needs the same two entry points a player
+    // click uses. They are thin wrappers on purpose: everything that makes a
+    // placed block work — BlockHealth, the network spawn, construct membership,
+    // collider merging, OnPlaced — stays in one code path, so a change to
+    // placement cannot silently stop applying to loaded worlds.
+    //
+    // What they deliberately DON'T do is call ConstructResolver.OnBlockAdded.
+    // That is the "which construct does this block join, and have two bases
+    // just been bridged?" pass, and a restore already knows the answer: the save
+    // records the exact construct partition. Re-deriving it would merge bodies
+    // the player had separate.
+
+    /// <summary>Places one saved block into a construct being rebuilt.</summary>
+    [Server]
+    public BaseBlock ServerRestoreBlock(GameObject prefab, Construct host,
+                                       Vector3Int cell, Quaternion localRotation)
+    {
+        if (prefab == null || host == null) return null;
+        if (!host.IsCellFree(cell))
+        {
+            Debug.LogWarning($"[Save] Cell {cell} was already occupied while restoring — block skipped.");
+            return null;
+        }
+        return PlaceSingle(prefab, host, cell, localRotation);
+    }
+
+    /// <summary>Places one saved flush mount (a bearing) onto its host face.</summary>
+    [Server]
+    public MountJointBlock ServerRestoreFlushMount(GameObject prefab, Construct host,
+                                                   Vector3Int hostCell, Vector3Int faceDir,
+                                                   Quaternion localRotation)
+    {
+        if (prefab == null || host == null) return null;
+        return PlaceFlushMount(prefab, host, hostCell, faceDir, localRotation, null);
     }
 
     [Server]
@@ -235,7 +276,7 @@ public class BlockPlacer : NetworkBehaviour
             return null;
         }
 
-        InitBlock(obj);
+        InitBlock(obj, prefab);
 
         // Spawn over the network FIRST, then nest — FishNet replicates the
         // parenting, so blocks built on vehicles show up on every client.
@@ -247,12 +288,37 @@ public class BlockPlacer : NetworkBehaviour
         return block;
     }
 
-    private static void InitBlock(GameObject obj)
+    /// <summary>
+    /// Common setup for a freshly instantiated block, whichever path placed it.
+    ///
+    /// The definition back-fill is the important part. BaseBlock.definition is
+    /// what lets a block in the world say which ITEM it is — which the save
+    /// system needs, because at save time the hotbar stack that placed it is
+    /// long gone. Several block prefabs (Bearing, Wheel, Engine, DriverSeat,
+    /// Suspension) shipped with that field left null: nothing read it before, so
+    /// nothing complained, and then every vehicle silently failed to save.
+    ///
+    /// Filling it in HERE rather than fixing the prefabs means it cannot regress
+    /// — a new block prefab with an unassigned field still saves correctly, as
+    /// long as its item is in the registry. The prefabs are fixed too, but this
+    /// is the guarantee.
+    /// </summary>
+    private static void InitBlock(GameObject obj, GameObject prefab)
     {
         if (!obj.TryGetComponent<BlockHealth>(out var health))
             health = obj.AddComponent<BlockHealth>();
 
         health.Initialise();
+
+        if (obj.TryGetComponent<BaseBlock>(out var block) && block.definition == null)
+        {
+            block.definition = ItemRegistry.Instance?.ForBlockPrefab(prefab);
+
+            if (block.definition == null)
+                Debug.LogError($"[BlockPlacer] '{prefab.name}' has no ItemDefinition on the prefab " +
+                               "and no registry entry pointing at it. Blocks placed from it CANNOT " +
+                               "be saved — add its item to Assets/Resources/ItemRegistry.asset.");
+        }
     }
 
     /// <summary>Server-side placement helper for tools and world generation.</summary>

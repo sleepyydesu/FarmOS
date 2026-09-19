@@ -247,22 +247,23 @@ MonoBehaviour:
   _spectatorInterpolation: 2
   _enableTeleport: 0
   _teleportThreshold: 1
-  <PrefabId>k__BackingField: 65535
+  <PrefabId>k__BackingField: 27
   <SpawnableCollectionId>k__BackingField: 0
   <AssetPathHash>k__BackingField: 14472650205831113315
   SceneId: 0
   SerializedTransformProperties:
     Position: {x: 0, y: 0, z: 0}
-    Rotation: {x: 0, y: 0, z: 0, w: 0}
-    Scale: {x: 0, y: 0, z: 0}
-    IsValid: 0
+    Rotation: {x: 0, y: 0, z: 0, w: 1}
+    Scale: {x: 1, y: 1, z: 1}
+    IsValid: 1
   <IsNested>k__BackingField: 0
   WasActiveDuringEdit: 0
   WasActiveDuringEdit_Set1: 1
   <ComponentIndex>k__BackingField: 0
   <PredictedSpawn>k__BackingField: {fileID: 0}
   <PredictedOwner>k__BackingField: {fileID: 0}
-  NetworkBehaviours: []
+  NetworkBehaviours:
+  - {fileID: 6934117259733566749}
   InitializedParentNetworkBehaviour: {fileID: 0}
   InitializedNestedNetworkObjects: []
   RuntimeParentNetworkBehaviour: {fileID: 0}
@@ -273,7 +274,7 @@ MonoBehaviour:
   _initializeOrder: 0
   _preventDespawnOnDisconnect: 0
   _defaultDespawnType: 0
-  _initializedTimestamp: 0
+  _initializedTimestamp: -8584118967897457487
 --- !u!114 &6934117259733566749
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -286,9 +287,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a2836e36774ca1c4bbbee976e17b649c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: FishNet.Runtime::FishNet.Component.Transforming.NetworkTransform
-  _componentIndexCache: 255
+  _componentIndexCache: 0
   _addedNetworkObject: {fileID: 177672785759423695}
-  _networkObjectCache: {fileID: 0}
+  _networkObjectCache: {fileID: 177672785759423695}
   _componentConfiguration: 0
   _synchronizeParent: 0
   _packing:
@@ -332,15 +333,17 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8beca0257104a9d41a34d3345975abd3, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EngineBlock
-  definition: {fileID: 0}
-  gridPosition: {x: 0, y: 0, z: 0}
-  connectedNeighbours: []
+  definition: {fileID: 11400000, guid: 661b0b63632b7fe48a73c2d2fd68c353, type: 2}
   isStatic: 1
   connections: []
   enginePower: 9000
+  targetAccel: 9
   maxSpeed: 18
   fuelPerSecond: 0.6
+  internalFuelCapacity: 20
+  internalFuel: 20
   powerLevel: 3
+  freeRunThrottle: 1
 --- !u!65 &5921787237305743019
 BoxCollider:
   m_ObjectHideFlags: 0

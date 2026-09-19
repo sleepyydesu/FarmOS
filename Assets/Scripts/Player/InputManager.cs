@@ -97,6 +97,18 @@ public class InputManager : MonoBehaviour
         CrouchHeld = false;
         HotbarStep = 0;
 
+        // While the pause menu is up nothing gameplay-facing should read input at
+        // all: not movement, not look, not place/remove. Returning with every
+        // one-frame flag already cleared above means a click on "Resume" cannot
+        // also place a block behind the menu.
+        if (PauseMenu.IsOpen)
+        {
+            MoveInput = Vector2.zero;
+            LookInput = Vector2.zero;
+            IsSprinting = false;
+            return;
+        }
+
         // if laptop is open, only read UI input
         if (LaptopUI.IsOpen)
         {

@@ -41,6 +41,7 @@ public static class UICursorState
     public static bool WantsPointer =>
         !InGameplay
         || externalHolds > 0
+        || PauseMenu.IsOpen
         || LaptopUI.IsOpen
         || InventorySystem.IsInventoryOpen
         || ContainerUI.IsOpen

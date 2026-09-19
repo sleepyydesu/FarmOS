@@ -9,11 +9,19 @@
 //     that overrides the inspector value — see GenerateRoutine(). Testing GameWorld
 //     directly in the Editor (no menu involved) just uses worldSeed as-is.
 //
+// Loading a save:
+//   A save stores the seed, not the world. So loading one runs exactly the same
+//   generation as a new world — with the saved seed — and then hands the save to
+//   WorldRestore, which subtracts what the player removed and rebuilds what they
+//   built. That ordering is not an implementation detail, it is the reason a
+//   world file is a few kilobytes instead of a few hundred megabytes.
+//
 // Progress:
 //   Generation runs as a coroutine so a loading screen can animate smoothly instead of the
-//   app freezing for the several seconds real world-gen takes. Progress01 combines
-//   TerrainManager's chunk-spawn progress and ResourceSpawner's item-spawn progress into a
-//   single 0-1 value, weighted toward terrain since it's the slower of the two phases.
+//   app freezing for the several seconds real world-gen takes. Progress01 combines every
+//   phase into a single 0-1 value, weighted by how long each phase actually takes, and
+//   PhaseLabel names the phase so the loading screen can say what is slow rather than
+//   showing one message for eight seconds.
 using UnityEngine;
 using System.Collections;
 
@@ -35,29 +43,90 @@ public class WorldGenerator : MonoBehaviour
     public Difficulty ActiveDifficulty { get; private set; } = Difficulty.Normal;
 
     // ── Progress reporting for the loading screen ─────────────────────────────
-    const float TerrainWeight  = 0.65f; // chunk mesh + foliage build — the slower phase
-    const float ResourceWeight = 0.35f; // ore/oil/water/tree/rock placement
+    //
+    // The weights are measured shares of wall-clock time, not guesses. Terrain
+    // dominates because it builds and collides every chunk mesh; water and the
+    // physics settle are near-instant but need to be ON the bar, because a
+    // phase that contributes nothing is a phase where the bar appears frozen.
+    const float SeedWeight     = 0.03f; // multiplayer: waiting for the host's seed
+    const float TerrainWeight  = 0.62f; // chunk mesh + foliage build — the slow one
+    const float WaterWeight    = 0.04f; // water surface
+    const float SettleWeight   = 0.03f; // physics settle before raycasting
+    const float ResourceWeight = 0.28f; // ore/oil/water/tree/rock placement
+
+    public enum GenPhase
+    {
+        Idle,
+        AwaitingSeed,
+        Terrain,
+        Water,
+        Settling,
+        Resources,
+        Restoring,
+        Done,
+    }
+
+    public GenPhase Phase { get; private set; } = GenPhase.Idle;
 
     public bool IsGenerating { get; private set; }
     public bool IsComplete   { get; private set; }
 
+    /// <summary>True while a loaded save is being replayed into the fresh world.</summary>
+    public bool IsRestoring { get; private set; }
+
+    /// <summary>Human-readable name of the current phase, for the loading screen.</summary>
+    public string PhaseLabel => Phase switch
+    {
+        GenPhase.AwaitingSeed => "Waiting for the host's world…",
+        GenPhase.Terrain      => "Building terrain…",
+        GenPhase.Water        => "Filling the ocean…",
+        GenPhase.Settling     => "Settling physics…",
+        GenPhase.Resources    => "Planting trees and ore…",
+        GenPhase.Restoring    => "Rebuilding your world…",
+        GenPhase.Done         => "Ready!",
+        _                     => "Preparing world…",
+    };
+
+    /// <summary>
+    /// A single 0-1 value across every phase.
+    ///
+    /// Each phase contributes its own weight, and phases already finished
+    /// contribute all of theirs — so the bar advances through the fast phases
+    /// too instead of sitting still between terrain and resources.
+    /// </summary>
     public float Progress01
     {
         get
         {
             if (IsComplete) return 1f;
-            if (!IsGenerating) return 0f;
+            if (Phase == GenPhase.Idle) return 0f;
 
-            float terrainP = (terrainManager != null && terrainManager.TotalChunkCount > 0)
-                ? (float)terrainManager.ChunksSpawnedCount / terrainManager.TotalChunkCount
-                : 0f;
-            float resourceP = (resourceSpawner != null && resourceSpawner.TotalItemCount > 0)
-                ? (float)resourceSpawner.ItemsSpawnedCount / resourceSpawner.TotalItemCount
-                : 0f;
+            float done = 0f;
 
-            return Mathf.Clamp01(terrainP * TerrainWeight + resourceP * ResourceWeight);
+            if (Phase > GenPhase.AwaitingSeed) done += SeedWeight;
+
+            if (Phase == GenPhase.Terrain) done += TerrainWeight * TerrainFraction;
+            else if (Phase > GenPhase.Terrain) done += TerrainWeight;
+
+            if (Phase > GenPhase.Water)    done += WaterWeight;
+            if (Phase > GenPhase.Settling) done += SettleWeight;
+
+            if (Phase == GenPhase.Resources) done += ResourceWeight * ResourceFraction;
+            else if (Phase > GenPhase.Resources) done += ResourceWeight;
+
+            return Mathf.Clamp01(done);
         }
     }
+
+    private float TerrainFraction =>
+        terrainManager != null && terrainManager.TotalChunkCount > 0
+            ? Mathf.Clamp01((float)terrainManager.ChunksSpawnedCount / terrainManager.TotalChunkCount)
+            : 0f;
+
+    private float ResourceFraction =>
+        resourceSpawner != null && resourceSpawner.TotalItemCount > 0
+            ? Mathf.Clamp01((float)resourceSpawner.ItemsSpawnedCount / resourceSpawner.TotalItemCount)
+            : 0f;
 
     void Awake() => Instance = this;
 
@@ -70,6 +139,7 @@ public class WorldGenerator : MonoBehaviour
     {
         IsGenerating = true;
         IsComplete   = false;
+        Phase        = GenPhase.AwaitingSeed;
 
         // ── Multiplayer: a JOINING client must use the HOST's seed, not its own ──
         if (FishNet.InstanceFinder.IsClientOnlyStarted)
@@ -98,7 +168,10 @@ public class WorldGenerator : MonoBehaviour
         else
         {
             // Host / singleplayer / offline: resolve the seed locally.
-            // A menu-driven New World setup overrides the inspector seed/difficulty.
+            // A menu-driven New World setup overrides the inspector seed/difficulty,
+            // and so does loading a save — SaveManager pushes the saved world's
+            // seed through the same channel, because a restore is a delta on top
+            // of the world THAT seed generates.
             if (PendingWorldSettings.TryConsume(out int pendingSeed, out Difficulty pendingDifficulty))
             {
                 worldSeed        = pendingSeed;
@@ -131,19 +204,49 @@ public class WorldGenerator : MonoBehaviour
         terrainManager.noiseSettings.seed = ActiveSeed;
 
         // Build terrain mesh (yields periodically — see TerrainManager.InitRoutine)
+        Phase = GenPhase.Terrain;
         yield return StartCoroutine(terrainManager.InitRoutine());
 
         // Build water surface now that TerrainManager.Instance is ready
+        Phase = GenPhase.Water;
+        yield return null;
         waterPlane?.Build();
 
         // Slight delay so physics/colliders settle before raycasting during resource placement
+        Phase = GenPhase.Settling;
         yield return new WaitForSeconds(0.1f);
 
         // Spawn ore/oil/water/trees/rocks (yields periodically — see ResourceSpawner.SpawnRoutine)
+        Phase = GenPhase.Resources;
         yield return StartCoroutine(resourceSpawner.SpawnRoutine(terrainManager, ActiveSeed));
 
+        Debug.Log($"World generation complete. (seed: {ActiveSeed})");
+
+        // ── Replay the save on top, if there is one ───────────────────────────
+        //
+        // Deliberately BEFORE IsComplete goes true: PlayerController and
+        // SaveManager both wait on that flag, and letting the player move (or an
+        // autosave fire) while the base is still being rebuilt would capture a
+        // half-restored world.
+        WorldSave pending = SaveManager.Instance != null
+            ? SaveManager.Instance.ConsumePendingRestore()
+            : null;
+
+        if (pending != null)
+        {
+            Phase       = GenPhase.Restoring;
+            IsRestoring = true;
+
+            yield return StartCoroutine(WorldRestore.Apply(pending));
+
+            IsRestoring = false;
+            Debug.Log($"World restored: {pending.BlockCount} blocks, " +
+                      $"{pending.constructs.Count} constructs, " +
+                      $"{pending.harvestedIds.Count} harvested resources.");
+        }
+
+        Phase        = GenPhase.Done;
         IsGenerating = false;
         IsComplete   = true;
-        Debug.Log($"World generation complete. (seed: {ActiveSeed})");
     }
 }

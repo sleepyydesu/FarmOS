@@ -38,12 +38,14 @@ public class ItemRegistry : ScriptableObject
     // ── Runtime lookup tables (built on first use) ────────────────────────────
     private Dictionary<string, ItemDefinition> _byId;
     private Dictionary<ItemDefinition, string> _toId;
+    private Dictionary<GameObject, ItemDefinition> _byBlockPrefab;
 
     private void Build()
     {
         if (_byId != null) return;
         _byId = new Dictionary<string, ItemDefinition>(items.Count);
         _toId = new Dictionary<ItemDefinition, string>(items.Count);
+        _byBlockPrefab = new Dictionary<GameObject, ItemDefinition>(items.Count);
         foreach (var item in items)
         {
             if (item == null) continue;
@@ -55,6 +57,9 @@ public class ItemRegistry : ScriptableObject
             }
             _byId[id] = item;
             _toId[item] = id;
+
+            if (item.blockPrefab != null && !_byBlockPrefab.ContainsKey(item.blockPrefab))
+                _byBlockPrefab[item.blockPrefab] = item;
         }
     }
 
@@ -77,6 +82,25 @@ public class ItemRegistry : ScriptableObject
 
     /// <summary>True if the item is registered in this registry.</summary>
     public bool Contains(ItemDefinition item) => !string.IsNullOrEmpty(GetId(item));
+
+    /// <summary>
+    /// The item whose blockPrefab is <paramref name="prefab"/>, or null.
+    ///
+    /// The reverse direction exists because a placed block has to be able to say
+    /// WHICH ITEM IT IS, and nothing guaranteed that. BaseBlock.definition is an
+    /// inspector field on each prefab, and several block prefabs shipped with it
+    /// left null — harmless for placement, which carries the definition in the
+    /// player's hotbar stack, and fatal for saving, which has only the block in
+    /// the world to ask. This lets BlockPlacer back-fill the field from the
+    /// prefab it just instantiated, so the answer comes from the registry rather
+    /// than from whether someone remembered to drag a reference in.
+    /// </summary>
+    public ItemDefinition ForBlockPrefab(GameObject prefab)
+    {
+        if (prefab == null) return null;
+        Build();
+        return _byBlockPrefab.TryGetValue(prefab, out var def) ? def : null;
+    }
 
     private void OnEnable() => _byId = null; // force rebuild after domain reload
 }

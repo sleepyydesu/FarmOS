@@ -85,6 +85,14 @@ public class ResourceSpawner : MonoBehaviour
         terrain = terrainManager;
         rng     = new System.Random(seed);
 
+        // Resets the id counter this pass stamps from. Every Instantiate below
+        // is followed by WorldDeltas.Stamp, so the Nth thing spawned gets id N —
+        // and because `rng` is seeded and the phases below run in a fixed order,
+        // the Nth thing is the SAME thing on every load of this seed. That is
+        // the entire reason a chopped tree costs one byte in a save instead of a
+        // position, a prefab reference and a rotation.
+        WorldDeltas.BeginGeneration();
+
         int oreTotal = 0;
         if (oreRules != null) foreach (var rule in oreRules) oreTotal += rule.count;
         TotalItemCount   = oreTotal + oilDepositCount + waterSourceCount + treeCount + rockCount;
@@ -123,6 +131,7 @@ public class ResourceSpawner : MonoBehaviour
                 OreNode node = obj.GetComponent<OreNode>();
                 node.oreDefinition = rule.oreDefinition;
 
+                WorldDeltas.Stamp(obj);
                 spawnedPositions.Add(pos.Value);
                 spawned++;
                 ItemsSpawnedCount++;
@@ -171,7 +180,7 @@ public class ResourceSpawner : MonoBehaviour
             Vector3 pos = terrain.HeightmapToWorld(ix, iz);
             if (!IsFarEnough(pos)) continue;
 
-            Instantiate(oilDepositPrefab, pos, Quaternion.identity, transform);
+            WorldDeltas.Stamp(Instantiate(oilDepositPrefab, pos, Quaternion.identity, transform));
             spawnedPositions.Add(pos);
             spawned++;
             ItemsSpawnedCount++;
@@ -195,7 +204,7 @@ public class ResourceSpawner : MonoBehaviour
             Vector3? pos = FindFlatSpot(0f, waterMaxHeight, 0.1f, requireDry: false);
             if (pos == null) continue;
 
-            Instantiate(waterSourcePrefab, pos.Value, Quaternion.identity, transform);
+            WorldDeltas.Stamp(Instantiate(waterSourcePrefab, pos.Value, Quaternion.identity, transform));
             spawnedPositions.Add(pos.Value);
             spawned++;
             ItemsSpawnedCount++;
@@ -243,6 +252,9 @@ public class ResourceSpawner : MonoBehaviour
                     stump.definition = treeDefinition;
             }
 
+            // A tree is a Stump + Trunk pair, so it takes two ids — which is
+            // what lets a save remember "trunk felled, stump still there".
+            WorldDeltas.Stamp(obj);
             spawnedPositions.Add(pos.Value);
             spawned++;
             ItemsSpawnedCount++;
@@ -286,6 +298,7 @@ public class ResourceSpawner : MonoBehaviour
             if (rockDefinition != null && obj.TryGetComponent(out RockNode rock))
                 rock.definition = rockDefinition;
 
+            WorldDeltas.Stamp(obj);
             spawnedPositions.Add(pos.Value);
             spawned++;
             ItemsSpawnedCount++;

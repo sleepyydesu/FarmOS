@@ -5,7 +5,19 @@
 //   3. Build OceanMap: true = outside every island radius (= real ocean)
 //   4. Apply climate bias so (0,0) is always Forest
 //   5. Apply per-biome height scaling
-//   6. Spawn chunks
+//   6. Stream chunks in around the player (see TerrainStreamer)
+//
+// CHUNKS ARE STREAMED, NOT PRE-BUILT
+// ──────────────────────────────────
+// The heightmap covers the whole 8 km world and is cheap per cell, so it is
+// still built up front — every system that asks "how high is the ground here"
+// reads it, from anywhere, at any time.
+//
+// The CHUNK OBJECTS are a different matter. Building all 15,625 of them cost
+// ~32 M triangles, ~1 GB of mesh data and 15,625 mesh colliders for a world with
+// eight islands in it. So TerrainManager no longer loops the grid; it exposes
+// EnsureChunk / ReleaseChunk and lets TerrainStreamer decide which ones exist.
+// Set streamChunks = false to go back to building everything at once.
 using UnityEngine;
 using System.Collections.Generic;
 
@@ -38,6 +50,12 @@ public class TerrainManager : MonoBehaviour
     [Header("World Border")]
     [Tooltip("Hard world radius in world units. No terrain generates beyond this.")]
     public float worldBorderRadius = 4000f;
+
+    [Header("Streaming")]
+    [Tooltip("Create chunk objects around the player instead of all at once. " +
+             "Off rebuilds the whole grid up front — correct, but for an 8 km world " +
+             "that is 15,625 chunks and about a gigabyte of mesh data.")]
+    public bool streamChunks = true;
 
     [Header("Island Layout")]
     [Tooltip("Radius of the starting island at (0,0) in world units.\n" +
@@ -83,19 +101,40 @@ public class TerrainManager : MonoBehaviour
     public int   ChunkResolution => terrainSettings.chunkResolution;
     public float VertexSpacing   => terrainSettings.vertexSpacing;
 
-    private Dictionary<Vector2Int, TerrainChunk> chunks = new();
+    private readonly Dictionary<Vector2Int, TerrainChunk> chunks = new();
+
+    /// <summary>Coordinates of every chunk object that currently exists.</summary>
+    public IEnumerable<Vector2Int> LoadedChunkCoords => chunks.Keys;
+
+    public int LoadedChunkCount => chunks.Count;
 
     // Chunk grid dimensions — computed from worldBorderRadius
     private int chunksX, chunksZ;
 
-    void Awake() => Instance = this;
+    public int ChunksPerSide => chunksX;
+
+    private TerrainStreamer streamer;
+
+    void Awake()
+    {
+        Instance = this;
+
+        // Added here rather than declared with RequireComponent: the two would
+        // then require each other, which Unity allows but makes either of them
+        // impossible to remove. This also means an existing GameWorld scene needs
+        // no editing to pick streaming up.
+        streamer = GetComponent<TerrainStreamer>();
+        if (streamer == null) streamer = gameObject.AddComponent<TerrainStreamer>();
+    }
 
     // ── Public entry point ────────────────────────────────────────────────────
 
-    // Progress reporting for the loading screen — chunk-spawning is the one phase of Init()
-    // worth yielding through (it's the slowest part and has a known item count up front).
+    // Progress reporting for the loading screen. With streaming this counts the
+    // INITIAL LOAD around the spawn point, not the whole world — the rest arrives
+    // as the player walks, and putting it on the loading bar would mean waiting
+    // for scenery nobody is looking at yet.
     public int ChunksSpawnedCount { get; private set; }
-    public int TotalChunkCount => chunksX * chunksZ;
+    public int TotalChunkCount { get; private set; }
 
     /// <summary>Synchronous entry point — drains InitRoutine() immediately with no yields,
     /// so behaviour matches the old blocking Init() for any caller that doesn't care about
@@ -135,14 +174,38 @@ public class TerrainManager : MonoBehaviour
         // 5. Per-biome height scaling
         ApplyBiomeHeightScale();
 
-        // 6. Spawn chunks — this is the expensive part (mesh build + foliage scatter per chunk),
-        // so yield periodically instead of doing it all in one frame.
+        // 6. Chunks.
         ChunksSpawnedCount = 0;
+
+        if (streamChunks && streamer != null)
+        {
+            // Only the rings around the spawn point. The streamer takes over from
+            // here and follows the player for the rest of the session.
+            var load = streamer.LoadAround(Vector3.zero);
+            TotalChunkCount = 1;   // replaced by the real figure once it is known
+
+            while (load.MoveNext())
+            {
+                TotalChunkCount    = Mathf.Max(1, streamer.InitialLoadTotal);
+                ChunksSpawnedCount = Mathf.RoundToInt(streamer.LoadProgress01 * TotalChunkCount);
+                yield return null;
+            }
+
+            TotalChunkCount    = Mathf.Max(1, streamer.InitialLoadTotal);
+            ChunksSpawnedCount = TotalChunkCount;
+
+            Debug.Log($"TerrainManager: streaming on — {LoadedChunkCount} chunks loaded of " +
+                      $"{chunksX * chunksZ} possible ({chunkWidth} m each).");
+            yield break;
+        }
+
+        // Legacy path: build the entire grid. Correct, and very expensive.
+        TotalChunkCount = chunksX * chunksZ;
         for (int z = 0; z < chunksZ; z++)
         {
             for (int x = 0; x < chunksX; x++)
             {
-                SpawnChunk(x, z);
+                EnsureChunk(new Vector2Int(x, z), 1, true);
                 ChunksSpawnedCount++;
                 if (ChunksSpawnedCount % 4 == 0) yield return null;
             }
@@ -362,49 +425,179 @@ public class TerrainManager : MonoBehaviour
                         HeightMap[x, z] /= maxIsland;
     }
 
-    // ── Chunk spawning ────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Chunk lifetime
+    // ══════════════════════════════════════════════════════════════════════════
 
-    private void SpawnChunk(int cx, int cz)
+    public bool IsValidChunk(Vector2Int coord) =>
+        coord.x >= 0 && coord.x < chunksX && coord.y >= 0 && coord.y < chunksZ;
+
+    public TerrainChunk GetChunk(Vector2Int coord) =>
+        chunks.TryGetValue(coord, out TerrainChunk c) ? c : null;
+
+    /// <summary>
+    /// Whether this chunk is missing, or present but built at the wrong detail.
+    /// Lets the streamer queue only real work.
+    /// </summary>
+    public bool NeedsBuild(Vector2Int coord, int stride, bool wantCollider)
+    {
+        if (!chunks.TryGetValue(coord, out TerrainChunk c) || c == null) return true;
+        return c.Stride != stride || c.HasCollider != wantCollider;
+    }
+
+    /// <summary>
+    /// Creates the chunk, or brings an existing one to the requested detail.
+    ///
+    /// Changing only the collider does NOT rebuild the mesh — walking toward a
+    /// hill you have already seen turns its collision on and nothing else, which
+    /// is the common case and would otherwise rebuild meshes constantly.
+    /// </summary>
+    public TerrainChunk EnsureChunk(Vector2Int coord, int stride, bool wantCollider)
+    {
+        if (!IsValidChunk(coord)) return null;
+
+        if (chunks.TryGetValue(coord, out TerrainChunk existing) && existing != null)
+        {
+            if (existing.Stride == stride)
+            {
+                if (existing.HasCollider != wantCollider) existing.SetCollider(wantCollider);
+                return existing;
+            }
+
+            // LOD changed — rebuild in place, keeping the GameObject and its foliage.
+            BuildInto(existing, coord, stride, wantCollider);
+            return existing;
+        }
+
+        return CreateChunk(coord, stride, wantCollider);
+    }
+
+    /// <summary>Destroys a chunk object and everything generated with it.</summary>
+    public void ReleaseChunk(Vector2Int coord)
+    {
+        if (!chunks.TryGetValue(coord, out TerrainChunk chunk)) return;
+
+        chunks.Remove(coord);
+        FoliageScatter.Instance?.ReleaseChunk(coord);
+
+        if (chunk == null) return;
+
+        // Explicit: the mesh is a runtime object and is not collected just
+        // because the GameObject went away.
+        chunk.DisposeMesh();
+        Destroy(chunk.gameObject);
+    }
+
+    /// <summary>Drops every chunk. Used when leaving a world.</summary>
+    public void ReleaseAllChunks()
+    {
+        var all = new List<Vector2Int>(chunks.Keys);
+        foreach (Vector2Int coord in all) ReleaseChunk(coord);
+        chunks.Clear();
+    }
+
+    private TerrainChunk CreateChunk(Vector2Int coord, int stride, bool wantCollider)
+    {
+        Vector3 origin = ChunkOrigin(coord);
+
+        GameObject obj = Instantiate(chunkPrefab, origin, Quaternion.identity, transform);
+        obj.name = $"Chunk_{coord.x}_{coord.y}";
+
+        TerrainChunk chunk = obj.GetComponent<TerrainChunk>();
+        chunk.chunkCoord = coord;
+        chunks[coord] = chunk;
+
+        BuildInto(chunk, coord, stride, wantCollider);
+        return chunk;
+    }
+
+    /// <summary>
+    /// Builds (or rebuilds) a chunk's mesh at the given detail, and brings its
+    /// ground detail into line with that detail.
+    ///
+    /// Foliage follows the LOD rather than the chunk's existence. Grass is the
+    /// densest thing in the world by object count and it is sub-pixel past a few
+    /// hundred metres, so carrying it out to the view distance would spend most of
+    /// the budget streaming just bought. Full-detail chunks get it; coarse chunks
+    /// drop it and get it back when the player walks close enough to sharpen them.
+    /// </summary>
+    private void BuildInto(TerrainChunk chunk, Vector2Int coord, int stride, bool wantCollider)
     {
         int res    = ChunkResolution;
-        int startX = cx * (res - 1);
-        int startZ = cz * (res - 1);
+        int startX = coord.x * (res - 1);
+        int startZ = coord.y * (res - 1);
 
         float[,] heightSlice = new float[res, res];
         float[,] tempSlice   = new float[res, res];
         float[,] humSlice    = new float[res, res];
         bool [,] oceanSlice  = new bool [res, res];
 
+        int w = HeightMap.GetLength(0), h = HeightMap.GetLength(1);
+
         for (int z = 0; z < res; z++)
         {
             for (int x = 0; x < res; x++)
             {
-                heightSlice[x, z] = HeightMap[startX + x, startZ + z];
-                tempSlice  [x, z] = TempMap  [startX + x, startZ + z];
-                humSlice   [x, z] = HumMap   [startX + x, startZ + z];
-                oceanSlice [x, z] = OceanMap [startX + x, startZ + z];
+                int sx = Mathf.Clamp(startX + x, 0, w - 1);
+                int sz = Mathf.Clamp(startZ + z, 0, h - 1);
+
+                heightSlice[x, z] = HeightMap[sx, sz];
+                tempSlice  [x, z] = TempMap  [sx, sz];
+                humSlice   [x, z] = HumMap   [sx, sz];
+                oceanSlice [x, z] = OceanMap [sx, sz];
             }
         }
 
-        // Centre world around (0,0)
+        chunk.Generate(heightSlice, tempSlice, humSlice, oceanSlice,
+                       terrainSettings, biomeTable, stride, wantCollider);
+        chunk.SetMaterial(terrainMaterial);
+
+        ApplyFoliageForDetail(chunk, coord, stride);
+    }
+
+    /// <summary>
+    /// Adds ground detail to full-detail chunks and strips it from coarse ones.
+    ///
+    /// Both directions matter: without the first, a chunk that sharpens as you
+    /// approach stays bald; without the second, foliage accumulates out to the
+    /// view distance and streaming has bought nothing.
+    /// </summary>
+    private void ApplyFoliageForDetail(TerrainChunk chunk, Vector2Int coord, int stride)
+    {
+        if (chunk == null) return;
+
+        if (stride > 1)
+        {
+            if (chunk.foliageBuilt)
+            {
+                chunk.ClearFoliage();
+                FoliageScatter.Instance?.ReleaseChunk(coord);
+            }
+            return;
+        }
+
+        if (chunk.foliageBuilt) return;
+
+        // Optional system — a scene without one simply has no ground detail.
+        FoliageScatter scatter = FoliageScatter.Instance;
+        if (scatter == null) return;
+
+        Vector3 origin = ChunkOrigin(coord);
+        scatter.ScatterChunk(chunk, origin.x, origin.z);
+        chunk.foliageBuilt = true;
+    }
+
+    /// <summary>World position of a chunk's (0,0) corner, with the world centred on the origin.</summary>
+    public Vector3 ChunkOrigin(Vector2Int coord)
+    {
+        int res = ChunkResolution;
         float offsetX = chunksX * (res - 1) * VertexSpacing * 0.5f;
         float offsetZ = chunksZ * (res - 1) * VertexSpacing * 0.5f;
-        float worldX  = cx * (res - 1) * VertexSpacing - offsetX;
-        float worldZ  = cz * (res - 1) * VertexSpacing - offsetZ;
 
-        GameObject obj = Instantiate(chunkPrefab,
-            new Vector3(worldX, 0f, worldZ), Quaternion.identity, transform);
-
-        TerrainChunk chunk = obj.GetComponent<TerrainChunk>();
-        chunk.chunkCoord = new Vector2Int(cx, cz);
-        chunk.Generate(heightSlice, tempSlice, humSlice, oceanSlice, terrainSettings, biomeTable);
-
-        obj.GetComponent<MeshRenderer>().material = terrainMaterial;
-        chunks[new Vector2Int(cx, cz)] = chunk;
-
-        // Ground-detail pass (grass/ferns/shoreline props) — optional, no-ops if no
-        // FoliageScatter is present in the scene.
-        FoliageScatter.Instance?.ScatterChunk(chunk, worldX, worldZ);
+        return new Vector3(
+            coord.x * (res - 1) * VertexSpacing - offsetX,
+            0f,
+            coord.y * (res - 1) * VertexSpacing - offsetZ);
     }
 
     // ── Utility queries ───────────────────────────────────────────────────────
@@ -428,8 +621,21 @@ public class TerrainManager : MonoBehaviour
         if (Physics.Raycast(ray, out RaycastHit hit, 1000f, LayerMask.GetMask("Terrain")))
             return hit.point.y;
 
-        // Fallback when the collider isn't on the Terrain layer / not ready yet:
-        // read the heightmap directly so callers never get a bogus 0.
+        // Fallback when the collider isn't on the Terrain layer / not ready yet —
+        // and, with streaming, whenever the chunk simply isn't loaded. Reading the
+        // heightmap means every caller gets a real answer anywhere in the world.
+        return HeightAt(worldX, worldZ);
+    }
+
+    /// <summary>
+    /// Ground height straight from the heightmap, with no physics involved.
+    ///
+    /// Distinct from SampleHeight on purpose: this one is correct for chunks that
+    /// are not loaded, which is exactly when a raycast silently returns nothing.
+    /// </summary>
+    public float HeightAt(float worldX, float worldZ)
+    {
+        if (HeightMap == null) return 0f;
         Vector2Int idx = WorldToHeightmapIndex(worldX, worldZ);
         return HeightMap[idx.x, idx.y] * terrainSettings.heightMultiplier;
     }

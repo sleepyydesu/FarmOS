@@ -41,6 +41,28 @@ public abstract class HarvestableResource : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Damage taken so far.
+    ///
+    /// Exposed for the save system: a half-chopped tree is worth two varints in
+    /// a world file, and losing that on every load would make chopping anything
+    /// big feel pointless across sessions.
+    /// </summary>
+    public int HitsTaken => hitsTaken;
+
+    /// <summary>
+    /// Reapplies saved damage without dropping anything or running the hit
+    /// animation. Goes through OnStageChanged so the visual damage state matches
+    /// the number — a tree restored to 4 of 6 hits should already be leaning.
+    /// </summary>
+    public void RestoreHits(int hits)
+    {
+        if (definition == null) return;
+
+        hitsTaken = Mathf.Clamp(hits, 0, definition.hitsToDestroy - 1);
+        if (hitsTaken > 0) OnStageChanged(hitsTaken, definition.hitsToDestroy);
+    }
+
     /// <summary>Normalized hit progress 0→1.</summary>
     public float HitProgress => definition != null
         ? Mathf.Clamp01((float)hitsTaken / definition.hitsToDestroy)
@@ -68,6 +90,12 @@ public abstract class HarvestableResource : MonoBehaviour
 
     protected void FinishDestroy()
     {
+        // Recorded BEFORE the object goes: the save's whole trick is storing
+        // "the 412th thing the generator spawned is gone", and once this
+        // GameObject is destroyed there is nothing left in the scene that knows
+        // which of the seed's 700 trees this was.
+        WorldDeltas.MarkHarvested(gameObject);
+
         SpawnDrops();
         Destroy(gameObject);
     }

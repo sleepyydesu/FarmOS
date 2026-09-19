@@ -150,6 +150,13 @@ public class PlayerInventory : NetworkBehaviour
         {
             LocalInstance = null;
             InventorySystem.RegisterLocalInventory(null);
+
+            // Symmetric with OnStartClient above, which created the UI. The
+            // hotbar and backpack window belong to THIS player and are
+            // DontDestroyOnLoad, so without this they outlive the world — which
+            // is exactly what happened once quitting to the menu became
+            // possible: the hotbar stayed on screen over the main menu.
+            InventoryUI.DestroyUI();
         }
     }
 

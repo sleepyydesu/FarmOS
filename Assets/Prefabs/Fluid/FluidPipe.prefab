@@ -156,22 +156,23 @@ MonoBehaviour:
   _spectatorInterpolation: 2
   _enableTeleport: 0
   _teleportThreshold: 1
-  <PrefabId>k__BackingField: 65535
+  <PrefabId>k__BackingField: 6
   <SpawnableCollectionId>k__BackingField: 0
   <AssetPathHash>k__BackingField: 4041182541655885087
   SceneId: 0
   SerializedTransformProperties:
     Position: {x: 0, y: 0, z: 0}
-    Rotation: {x: 0, y: 0, z: 0, w: 0}
-    Scale: {x: 0, y: 0, z: 0}
-    IsValid: 0
+    Rotation: {x: 0, y: 0, z: 0, w: 1}
+    Scale: {x: 1, y: 1, z: 1}
+    IsValid: 1
   <IsNested>k__BackingField: 0
   WasActiveDuringEdit: 0
   WasActiveDuringEdit_Set1: 1
   <ComponentIndex>k__BackingField: 0
   <PredictedSpawn>k__BackingField: {fileID: 0}
   <PredictedOwner>k__BackingField: {fileID: 0}
-  NetworkBehaviours: []
+  NetworkBehaviours:
+  - {fileID: 663855520985976790}
   InitializedParentNetworkBehaviour: {fileID: 0}
   InitializedNestedNetworkObjects: []
   RuntimeParentNetworkBehaviour: {fileID: 0}
@@ -182,7 +183,7 @@ MonoBehaviour:
   _initializeOrder: 0
   _preventDespawnOnDisconnect: 0
   _defaultDespawnType: 0
-  _initializedTimestamp: 0
+  _initializedTimestamp: -8584118967897457487
 --- !u!114 &663855520985976790
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -195,9 +196,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a2836e36774ca1c4bbbee976e17b649c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: FishNet.Runtime::FishNet.Component.Transforming.NetworkTransform
-  _componentIndexCache: 255
+  _componentIndexCache: 0
   _addedNetworkObject: {fileID: 6938105395238706590}
-  _networkObjectCache: {fileID: 0}
+  _networkObjectCache: {fileID: 6938105395238706590}
   _componentConfiguration: 0
   _synchronizeParent: 0
   _packing:
@@ -241,11 +242,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d0bca28607df4774cb36e7c85e7e57f0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FluidPipeBlock
-  definition: {fileID: 0}
+  definition: {fileID: 11400000, guid: 61caeba915f83154caef903887cc418e, type: 2}
   isStatic: 1
   throughput: 300
   pipeRadius: 0.22
   pipeColor: {r: 0.35, g: 0.62, b: 0.78, a: 1}
+  collarColor: {r: 0.72, g: 0.44, b: 0.24, a: 1}
+  hubColor: {r: 0.3, g: 0.32, b: 0.36, a: 1}
 --- !u!65 &2402024294104235037
 BoxCollider:
   m_ObjectHideFlags: 0
