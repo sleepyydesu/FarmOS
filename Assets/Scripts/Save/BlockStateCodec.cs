@@ -21,6 +21,12 @@ public static class BlockStateCodec
     private const int GlassCoveredBit = 1 << 0;
     private const int AccessModeShift = 1;      // 2 bits
     private const int AccessModeMask  = 0b11 << AccessModeShift;
+    // Engines: power level + 1 (so level 0 = OFF still writes a non-zero
+    // value). A file with no bits here predates this and keeps the default.
+    private const int EngineLevelShift = 3;      // 3 bits
+    private const int EngineLevelMask  = 0b111 << EngineLevelShift;
+    // Irrigation valves: bit set = CLOSED (open is the default, costs nothing).
+    private const int ValveClosedBit = 1 << 0;
 
     // ══════════════════════════════════════════════════════════════════════════
     //  Capture
@@ -46,6 +52,14 @@ public static class BlockStateCodec
 
             case StorageVaultBlock vault:
                 CaptureVaultSlots(vault, into);
+                break;
+
+            case EngineBlock engine:
+                into.flags |= ((engine.powerLevel + 1) << EngineLevelShift) & EngineLevelMask;
+                break;
+
+            case IrrigationValveBlock valve:
+                if (!valve.open) into.flags |= ValveClosedBit;
                 break;
 
             case FluidTankBlock tank:
@@ -127,6 +141,21 @@ public static class BlockStateCodec
                         vault.SetLocalSlot(i, FromSaved(from.stacks[i]));
                 break;
 
+            case IrrigationValveBlock valve:
+                bool open = (from.flags & ValveClosedBit) == 0;
+                valve.SetOpen(open);
+                FarmManager.Instance?.ServerNoteValve(valve);
+                break;
+
+            case EngineBlock engine:
+                int stored = (from.flags & EngineLevelMask) >> EngineLevelShift;
+                if (stored > 0)
+                {
+                    engine.SetPowerLevel(stored - 1);
+                    VehicleManager.Instance?.ServerSyncEnginePower(engine);
+                }
+                break;
+
             case FluidTankBlock tank:
                 FluidDefinition fluid = FluidRegistry.Resolve(from.fluidId);
                 if (fluid != null && from.fluidAmount > 0.0001f)
@@ -156,7 +185,8 @@ public static class BlockStateCodec
 
     /// <summary>True when this block type has anything worth a payload.</summary>
     public static bool IsStateful(BaseBlock block) =>
-        block is ChestBlock || block is StorageVaultBlock || block is FluidTankBlock;
+        block is ChestBlock || block is StorageVaultBlock || block is FluidTankBlock ||
+        block is EngineBlock || block is IrrigationValveBlock;
 
     private static List<SavedStack> NewSlotList(int count)
     {

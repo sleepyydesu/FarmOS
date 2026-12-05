@@ -524,6 +524,7 @@ MonoBehaviour:
     lacunarity: 2
     offset: {x: 0, y: 0}
   worldBorderRadius: 4000
+  streamChunks: 1
   startingIslandRadius: 900
   mediumIslandCount: 4
   smallIslandCount: 3
@@ -742,6 +743,7 @@ GameObject:
   - component: {fileID: 772164596}
   - component: {fileID: 772164597}
   - component: {fileID: 772164598}
+  - component: {fileID: 772164599}
   m_Layer: 0
   m_Name: BuildingSystem
   m_TagString: Untagged
@@ -914,6 +916,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5461d33e564ad42419c22031e2c794d6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ContainerUI
+--- !u!114 &772164599
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 772164591}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d1c62c7cc2eaf7949b8d7dc86e88018b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FarmToolController
+  reach: 7
 --- !u!1 &785564116
 GameObject:
   m_ObjectHideFlags: 0
@@ -1275,6 +1290,8 @@ GameObject:
   - component: {fileID: 1303904389}
   - component: {fileID: 1303904391}
   - component: {fileID: 1303904390}
+  - component: {fileID: 1303904393}
+  - component: {fileID: 1303904392}
   m_Layer: 0
   m_Name: BlockPlacer
   m_TagString: Untagged
@@ -1375,6 +1392,41 @@ MonoBehaviour:
   _componentIndexCache: 255
   _addedNetworkObject: {fileID: 772164594}
   _networkObjectCache: {fileID: 0}
+--- !u!114 &1303904392
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1303904385}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f1d710127822eb843b8a75e5aae8cd5b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FarmManager
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 772164594}
+  _networkObjectCache: {fileID: 0}
+  wetDurationSeconds: 120
+  playerReach: 8
+  droneUnloadRange: 3
+  droneHarvestHeight: 5
+--- !u!114 &1303904393
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1303904385}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 815306440b5bf58459c051fb358fdca6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FarmVisuals
+  drySoil: {r: 0.47, g: 0.33, b: 0.21, a: 1}
+  wetSoil: {r: 0.25, g: 0.17, b: 0.11, a: 1}
+  bedHeight: 0.08
+  bedInset: 0.06
 --- !u!1 &1375564778
 GameObject:
   m_ObjectHideFlags: 0

@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 81a33532b835d394f963212bcad4ce84, type: 3}
+  m_Name: Crop_Wheat
+  m_EditorClassIdentifier: Assembly-CSharp::CropDefinition
+  cropName: Wheat
+  stages: 4
+  secondsToGrow: 180
+  produce: {fileID: 11400000, guid: 0cb4c98d6883f2a4a9fb1278511eeecf, type: 2}
+  produceMin: 2
+  produceMax: 4
+  seedItem: {fileID: 11400000, guid: ff2b563990fd904469d703c053b5d3af, type: 2}
+  seedsMin: 1
+  seedsMax: 2
+  stagePrefabs: []
+  stemColor: {r: 0.36, g: 0.62, b: 0.22, a: 1}
+  ripeColor: {r: 0.9, g: 0.76, b: 0.32, a: 1}
+  ripeHeight: 0.8
+  plantsPerRow: 3

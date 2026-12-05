@@ -89,6 +89,7 @@ public class FluidTankBlock : MultiblockBlock
     public override void OnPlaced()
     {
         base.OnPlaced();
+        SwapNozzleArt();
         // A port appearing against a run of pipe changes what that run talks to,
         // and the pipes have no way to notice on their own.
         PipeResolver.MarkEndpointsDirty(construct);
@@ -106,7 +107,7 @@ public class FluidTankBlock : MultiblockBlock
         // at every size, so a lone tank and a merged one are the same object
         // visually and there is only one code path to keep right.
         foreach (var r in GroupVisuals())
-            if (r != null) r.enabled = false;
+            BlockVisuals.Hide(r, transform);   // not just .enabled — FishNet re-enables those
 
         if (IsController) RefreshShell();
         else ClearShell();
@@ -197,10 +198,27 @@ public class FluidTankBlock : MultiblockBlock
         // ── Plates ───────────────────────────────────────────────────────────
         // Top and bottom are the only fully solid parts, so a tank reads as a
         // container even with the glass wide open.
-        AddBox("PlateBottom", new Vector3(0f, -box.y * 0.5f + t * 0.5f, 0f),
-               new Vector3(box.x, t, box.z), frame);
-        AddBox("PlateTop", new Vector3(0f, box.y * 0.5f - t * 0.5f, 0f),
-               new Vector3(box.x, t, box.z), frame);
+        // With the Blender art present (Resources/FarmArt) the plates are riveted
+        // 1x1 tiles, one per cell, so they stay crisp at any tank size.
+        bool art = FarmArt.Get("TankLidTile") != null;
+        if (art)
+        {
+            float ts = t / ArtThickness;
+            for (int x = 0; x < g.size.x; x++)
+            for (int z = 0; z < g.size.z; z++)
+            {
+                Vector3 c = new(-box.x * 0.5f + (x + 0.5f) * cell, 0f, -box.z * 0.5f + (z + 0.5f) * cell);
+                ArtPiece("TankLidTile", c + Vector3.up * (-box.y * 0.5f + t * 0.5f), Quaternion.Euler(180f, 0f, 0f), new Vector3(cell, ts, cell));
+                ArtPiece("TankLidTile", c + Vector3.up * (box.y * 0.5f - t * 0.5f), Quaternion.identity, new Vector3(cell, ts, cell));
+            }
+        }
+        else
+        {
+            AddBox("PlateBottom", new Vector3(0f, -box.y * 0.5f + t * 0.5f, 0f),
+                   new Vector3(box.x, t, box.z), frame);
+            AddBox("PlateTop", new Vector3(0f, box.y * 0.5f - t * 0.5f, 0f),
+                   new Vector3(box.x, t, box.z), frame);
+        }
 
         // Rims: proud of the plates, in the warm metal. This is the single
         // strongest cue that separates "a tank" from "a grey box with windows".
@@ -213,12 +231,20 @@ public class FluidTankBlock : MultiblockBlock
         // ── Frame ────────────────────────────────────────────────────────────
         float postH = Mathf.Max(0.01f, box.y - t * 2f);
 
-        // Corner posts.
+        // Corner posts (+ bolted brackets at all eight corners with the art).
         for (int sx = -1; sx <= 1; sx += 2)
             for (int sz = -1; sz <= 1; sz += 2)
-                AddBox($"Post{sx}{sz}",
-                       new Vector3(sx * (box.x * 0.5f - t * 0.5f), 0f, sz * (box.z * 0.5f - t * 0.5f)),
-                       new Vector3(t, postH, t), frame);
+            {
+                Vector3 p = new(sx * (box.x * 0.5f - t * 0.5f), 0f, sz * (box.z * 0.5f - t * 0.5f));
+                Quaternion faceOut = Quaternion.Euler(0f, sx > 0 ? (sz > 0 ? 180f : 270f) : (sz > 0 ? 90f : 0f), 0f);
+                if (!art || ArtPiece("TankPost", p, faceOut, new Vector3(t / ArtThickness, postH, t / ArtThickness)) == null)
+                    AddBox($"Post{sx}{sz}", p, new Vector3(t, postH, t), frame);
+                if (art)
+                    for (int sy = -1; sy <= 1; sy += 2)
+                        ArtPiece("TankCorner",
+                                 new Vector3(sx * (box.x * 0.5f - 0.06f), sy * (box.y * 0.5f - t * 0.5f), sz * (box.z * 0.5f - 0.06f)),
+                                 faceOut, Vector3.one * (t / ArtThickness));
+            }
 
         // Vertical mullions on every internal cell boundary, on both faces of
         // each axis. A 3-wide tank then reads as three windows in a frame rather
@@ -291,6 +317,32 @@ public class FluidTankBlock : MultiblockBlock
         fluidMat = FluidMaterials.NewFluid();
         fluidBox = AddBox("Fluid", Vector3.zero,
                           new Vector3(box.x - t * 2f, 0.001f, box.z - t * 2f), fluidMat).transform;
+    }
+
+    /// <summary>Frame thickness the Blender pieces were modelled at (m).</summary>
+    private const float ArtThickness = 0.09f;
+
+    /// <summary>A Blender piece under the shell, in shell-local space. Null if the model is missing.</summary>
+    private GameObject ArtPiece(string model, Vector3 localPos, Quaternion localRot, Vector3 scale)
+    {
+        GameObject g = FarmArt.Spawn(model, shellRoot, shellRoot.TransformPoint(localPos),
+                                     shellRoot.rotation * localRot, Vector3.one, gameObject.layer);
+        if (g == null) return null;
+        g.transform.localScale = Vector3.Scale(g.transform.localScale, scale);
+        return g;
+    }
+
+    /// <summary>A port's nozzle becomes the Blender hatch (flange, spout, valve wheel) when it exists.</summary>
+    private void SwapNozzleArt()
+    {
+        if (alwaysVisible == null || alwaysVisible.Find("~Art") != null) return;
+        GameObject prefab = FarmArt.Get("FluidPortHatch");
+        if (prefab == null) return;
+
+        foreach (var r in alwaysVisible.GetComponentsInChildren<Renderer>(true)) BlockVisuals.Hide(r, transform);
+        GameObject g = FarmArt.Spawn("FluidPortHatch", alwaysVisible, transform.position, transform.rotation,
+                                     Vector3.one, gameObject.layer);
+        if (g != null) g.name = "~Art";
     }
 
     private GameObject AddBox(string name, Vector3 localPos, Vector3 scale, Material mat)

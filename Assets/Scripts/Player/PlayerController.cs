@@ -1,4 +1,4 @@
-﻿// Scripts/Player/PlayerController.cs
+// Scripts/Player/PlayerController.cs
 using System.Collections.Generic;
 using FishNet.Object;
 using UnityEngine;
@@ -172,8 +172,7 @@ public class PlayerController : NetworkBehaviour
 
         if (!offlineMode && !IsOwner) return;
         if (!spawnGrounded) return;
-        if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen) return;
-        if (PauseMenu.IsOpen) return;
+        if (UICursorState.WantsPointer) return;   // any open window (chest, drone, laptop, pause...)
 
         if (IsSeated)
         {

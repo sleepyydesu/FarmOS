@@ -18,6 +18,9 @@ public class PlayerInteraction : MonoBehaviour
     /// </summary>
     public RaycastHit? HoveredHit { get; private set; }
 
+    /// <summary>The drone under the crosshair, if any (right-click opens it).</summary>
+    public FarmOS.DroneController AimedDrone { get; private set; }
+
     void Awake()
     {
         Instance = this;
@@ -51,6 +54,14 @@ public class PlayerInteraction : MonoBehaviour
         if (PlayerController.Instance != null && PlayerController.Instance.IsSeated) return;
 
         UpdateHover();
+        UpdateAimedDrone();
+
+        // Right-click a drone → its window: status, battery, cargo hold.
+        if (AimedDrone != null && InputManager.Instance.RemovePressed)
+        {
+            ContainerUI.Instance?.Open(AimedDrone);
+            return;
+        }
 
         if (InputManager.Instance.InteractPressed)
             HandleInteract();
@@ -73,6 +84,25 @@ public class PlayerInteraction : MonoBehaviour
             HoveredObject = null;
             HoveredHit = null;
         }
+    }
+
+    void UpdateAimedDrone()
+    {
+        AimedDrone = null;
+        Transform cam = CamTransform;
+        if (cam == null) return;
+
+        // Nearest hit of anything except our own body (third-person camera sits
+        // behind it); a drone counts only if nothing else is in front of it.
+        float best = float.MaxValue;
+        Collider bestCol = null;
+        foreach (RaycastHit h in Physics.RaycastAll(cam.position, cam.forward, interactRange * 1.5f,
+                     ~LayerMask.GetMask("UI", "Ignore Raycast"), QueryTriggerInteraction.Ignore))
+        {
+            if (h.collider.GetComponentInParent<PlayerController>() != null) continue;
+            if (h.distance < best) { best = h.distance; bestCol = h.collider; }
+        }
+        if (bestCol != null) AimedDrone = bestCol.GetComponentInParent<FarmOS.DroneController>();
     }
 
     void HandleInteract()
@@ -126,6 +156,13 @@ public class PlayerInteraction : MonoBehaviour
             return false;
 
         BaseBlock block = GridSnap.FindBlock(hit);
+
+        // F on an irrigation valve → open / close it
+        if (block is IrrigationValveBlock valve)
+        {
+            FarmManager.Instance?.RequestToggleValve(valve);
+            return true;
+        }
 
         // F on a driver seat → sit down
         if (block is DriverSeatBlock seat)

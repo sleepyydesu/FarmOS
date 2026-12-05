@@ -82,6 +82,7 @@ public abstract class PipeNetwork
 
             foreach (Vector3Int dir in Construct.CellDirs)
             {
+                if (!pipe.ConnectsTo(dir)) continue;   // directional pipes only reach along their axis
                 BaseBlock n = construct.BlockAt(pipe.cell + dir);
                 if (n is not T match) continue;
                 if (n is PipeBlock) continue;

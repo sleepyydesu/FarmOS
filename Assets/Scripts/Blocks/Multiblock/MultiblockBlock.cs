@@ -57,7 +57,7 @@ public abstract class MultiblockBlock : VehiclePart
     {
         bool show = !IsMerged || IsController;
         foreach (var r in GroupVisuals())
-            if (r != null) r.enabled = show;
+            BlockVisuals.Set(r, transform, show);
     }
 
     // ── Structural hooks ──────────────────────────────────────────────────────

@@ -43,6 +43,7 @@ public static class PipeResolver
         if (construct == null) return;
         MarkDirty(construct, FluidPipeBlock.Key);
         MarkDirty(construct, ItemPipeBlock.Key);
+        MarkDirty(construct, FarmPipeBlock.Key);
     }
 
     public static void Detach(PipeBlock pipe)
@@ -182,6 +183,8 @@ public static class PipeResolver
                     Vector3Int nc = c + dir;
                     if (visited.Contains(nc)) continue;
                     if (!cellMap.ContainsKey(nc)) continue;
+                    // Directional pipes: touching isn't joining.
+                    if (!pipe.ConnectsTo(dir)) continue;
                     visited.Add(nc);
                     frontier.Enqueue(nc);
                 }
@@ -205,6 +208,7 @@ public static class PipeResolver
     {
         if (key == FluidPipeBlock.Key) return new FluidPipeNetwork();
         if (key == ItemPipeBlock.Key) return new ItemPipeNetwork();
+        if (key == FarmPipeBlock.Key) return new FluidPipeNetwork();   // irrigation: same flow rules, own network
 
         Debug.LogError($"[PipeResolver] No network type registered for pipe key '{key}'.");
         return null;

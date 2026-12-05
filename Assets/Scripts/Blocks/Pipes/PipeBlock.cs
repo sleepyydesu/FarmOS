@@ -28,6 +28,31 @@ public abstract class PipeBlock : BaseBlock
 
     [System.NonSerialized] public PipeNetwork network;
 
+    /// <summary>
+    /// Directional pipes run along their own local X axis (the rotation you placed
+    /// them with) and only join along it — or where a neighbour's axis points
+    /// straight into them, which is how corners and T-junctions are made. Placing
+    /// two runs side by side therefore no longer welds them into one network.
+    /// Item pipes keep the old join-everything behaviour.
+    /// </summary>
+    public virtual bool Directional => true;
+
+    /// <summary>This pipe's axis in construct cells (±X, ±Y or ±Z).</summary>
+    public Vector3Int Axis
+    {
+        get
+        {
+            Vector3 a = transform.localRotation * Vector3.right;
+            return new Vector3Int(Mathf.RoundToInt(a.x), Mathf.RoundToInt(a.y), Mathf.RoundToInt(a.z));
+        }
+    }
+
+    public bool AlongAxis(Vector3Int dir)
+    {
+        Vector3Int a = Axis;
+        return dir == a || dir == -a;
+    }
+
     /// <summary>Whether this pipe kind talks to <paramref name="neighbour"/> at all.</summary>
     public abstract bool IsEndpoint(BaseBlock neighbour);
 
@@ -35,15 +60,40 @@ public abstract class PipeBlock : BaseBlock
     /// True when this pipe should draw an arm toward, and network with, the block
     /// in the given construct-local direction.
     /// </summary>
+    /// <summary>
+    /// Lets a pipe veto (or force) connections — a closed valve says "no" to
+    /// every direction. Checked on BOTH sides of a joint so the answer is
+    /// symmetric, which the network flood fill relies on.
+    /// </summary>
+    public virtual bool ConnectsToOverride(Vector3Int dir, out bool result)
+    {
+        result = false;
+        return false;
+    }
+
+    /// <summary>Rebuild the visual even if the connections didn't change (a valve's knob turned).</summary>
+    public void ForceRefreshVisual()
+    {
+        ClearVisual();
+        RefreshVisual();
+    }
+
     public bool ConnectsTo(Vector3Int dir)
     {
         if (construct == null) return false;
+        if (ConnectsToOverride(dir, out bool forced)) return forced;
 
         BaseBlock n = construct.BlockAt(cell + dir);
         if (n == null) return false;
 
-        if (n is PipeBlock p) return p.PipeKey == PipeKey;
-        return IsEndpoint(n);
+        if (n is PipeBlock p)
+        {
+            if (p.PipeKey != PipeKey) return false;
+            if (p.ConnectsToOverride(-dir, out bool theirs)) return theirs;
+            if (!Directional && !p.Directional) return true;
+            return (Directional ? AlongAxis(dir) : true) || (p.Directional && p.AlongAxis(dir));
+        }
+        return IsEndpoint(n) && (!Directional || AlongAxis(dir));
     }
 
     // ── Structural hooks ──────────────────────────────────────────────────────
@@ -95,7 +145,9 @@ public abstract class PipeBlock : BaseBlock
 
         scratchDirs.Clear();
         foreach (Vector3Int dir in Construct.CellDirs)
-            if (ConnectsTo(dir)) scratchDirs.Add(dir);
+            if (ConnectsTo(dir) || (Directional && AlongAxis(dir))) scratchDirs.Add(dir);
+        // ^ a directional pipe always shows both ends of its own axis, so a lone
+        //   piece still tells you which way it runs.
 
         if (SameAsBuilt(scratchDirs)) return;
 
@@ -133,6 +185,40 @@ public abstract class PipeBlock : BaseBlock
     /// </summary>
     protected virtual void OnVisualBuilt(List<Vector3Int> dirs, float cellSize, float radius) { }
 
+    /// <summary>
+    /// Draw a completely different shape under <see cref="VisualRoot"/>. Return
+    /// true to skip the standard hub-and-arms (and <see cref="OnVisualBuilt"/>).
+    /// </summary>
+    protected virtual bool BuildCustomVisual(List<Vector3Int> dirs, float cellSize, float radius, Material body) => false;
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Placement ghost — called on the PREFAB, so it may only use its arguments
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Draws what this pipe will look like in a cell, under <paramref name="parent"/>,
+    /// all in world space: a straight run along <paramref name="axis"/>.
+    /// </summary>
+    public virtual void BuildGhost(Transform parent, Vector3 cellCenter, Vector3 axis, Material mat)
+    {
+        float r = Mathf.Clamp(pipeRadius, 0.08f, 0.6f) * GridSnap.GridSize;
+        GhostBox(parent, cellCenter, Quaternion.LookRotation(axis, Mathf.Abs(axis.y) > 0.9f ? Vector3.forward : Vector3.up),
+                 new Vector3(r, r, GridSnap.GridSize), mat);
+        GhostBox(parent, cellCenter, Quaternion.LookRotation(axis, Mathf.Abs(axis.y) > 0.9f ? Vector3.forward : Vector3.up),
+                 Vector3.one * (r * 1.4f), mat);
+    }
+
+    public static GameObject GhostBox(Transform parent, Vector3 pos, Quaternion rot, Vector3 size, Material mat)
+    {
+        var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Object.Destroy(g.GetComponent<Collider>());
+        g.transform.SetParent(parent, false);
+        g.transform.SetPositionAndRotation(pos, rot);
+        g.transform.localScale = size;
+        g.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        return g;
+    }
+
     private void BuildVisual(List<Vector3Int> dirs)
     {
         ClearVisual();
@@ -152,6 +238,10 @@ public abstract class PipeBlock : BaseBlock
         visualRoot.localRotation = inv;
 
         Material mat = BodyMaterial();
+
+        // A subclass with its own shape (the ground-hugging farm pipe) draws it
+        // here and skips the standard hub-and-arms.
+        if (BuildCustomVisual(dirs, cellSize, r, mat)) return;
 
         // Hub: always drawn, so a lone pipe is still a visible object.
         AddPart("Hub", Vector3.zero, Vector3.one * (r * 1.35f), mat);
@@ -199,7 +289,7 @@ public abstract class PipeBlock : BaseBlock
         {
             if (r == null) continue;
             if (visualRoot != null && r.transform.IsChildOf(visualRoot)) continue;
-            r.enabled = false;
+            BlockVisuals.Hide(r, transform);   // deactivates too: FishNet re-enables renderers on spawn
         }
     }
 

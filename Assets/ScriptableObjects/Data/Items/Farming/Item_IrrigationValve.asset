@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
+  m_Name: Item_IrrigationValve
+  m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
+  itemName: Irrigation Valve
+  description: "A piece of irrigation pipe with an outlet on top \u2014 put a Sprinkler
+    on it. Water always flows along the line; press F to open or close the outlet
+    and switch that sprinkler on or off. Red knob along the pipe = open, across =
+    closed."
+  icon: {fileID: 21300000, guid: 4a76030d1f92956488f56af18f5b040b, type: 3}
+  category: 1
+  maxStack: 50
+  weight: 3
+  heldPrefab: {fileID: 0}
+  blockPrefab: {fileID: 5337204658125377552, guid: 0655a86f817a5da419c81911b83fabc2, type: 3}
+  blockWeight: 3
+  buoyancy: 0
+  blockDurability: 60
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 0
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
+  toolDurability: 0
+  axeTier: 0

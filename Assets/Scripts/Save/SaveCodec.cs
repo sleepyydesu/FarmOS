@@ -66,6 +66,8 @@ public static class SaveCodec
         WriteConstructs(body, save, palette);
         WriteConnections(body, save);
         WriteFarmOS(body, save);
+        WriteFarm(body, save);
+        WriteDeployables(body, save);
 
         byte[] compressed = body.ToCompressed();
 
@@ -126,6 +128,9 @@ public static class SaveCodec
         // one encoding. Capture order is stable, but sorting means a future
         // change to how parts are walked cannot silently alter the bytes.
         save.connections.Sort(CompareConnections);
+
+        // Row by row, so neighbouring tiles are neighbouring bytes.
+        save.farmTiles.Sort((a, b) => a.z != b.z ? a.z.CompareTo(b.z) : a.x.CompareTo(b.x));
     }
 
     private static int CompareConnections(SavedConnection x, SavedConnection y)
@@ -309,6 +314,110 @@ public static class SaveCodec
         return result;
     }
 
+    // ── Farmland (v3) ─────────────────────────────────────────────────────────
+    // A small crop-name table, then per tile: x and z as zigzag deltas from the
+    // previous tile (a field of adjacent tiles is mostly 1-byte "+1"s), the crop
+    // index (0 = bare soil), and growth/wetness as half floats.
+    private static void WriteFarm(SaveWriter w, WorldSave s)
+    {
+        var names = new List<string>();
+        var index = new Dictionary<string, int>();
+        foreach (SavedFarmTile t in s.farmTiles)
+            if (!string.IsNullOrEmpty(t.cropId) && !index.ContainsKey(t.cropId))
+            {
+                index[t.cropId] = names.Count + 1;
+                names.Add(t.cropId);
+            }
+
+        w.UVar((uint)names.Count);
+        foreach (string n in names) w.String(n);
+
+        w.UVar((uint)s.farmTiles.Count);
+        int px = 0, pz = 0;
+        foreach (SavedFarmTile t in s.farmTiles)
+        {
+            w.SVar(t.x - px);
+            w.SVar(t.z - pz);
+            px = t.x; pz = t.z;
+
+            int ci = string.IsNullOrEmpty(t.cropId) ? 0 : index[t.cropId];
+            w.UVar((uint)ci);
+            if (ci != 0) w.Half(Mathf.Clamp01(t.growth));
+            w.Half(Mathf.Max(0f, t.wetSeconds));
+        }
+    }
+
+    private static void ReadFarm(SaveReader r, WorldSave s)
+    {
+        int nameCount = (int)r.UVar();
+        var names = new List<string>(nameCount);
+        for (int i = 0; i < nameCount; i++) names.Add(r.String());
+
+        int count = (int)r.UVar();
+        s.farmTiles = new List<SavedFarmTile>(count);
+        int px = 0, pz = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var t = new SavedFarmTile();
+            t.x = px + r.SVar();
+            t.z = pz + r.SVar();
+            px = t.x; pz = t.z;
+
+            int ci = (int)r.UVar();
+            t.cropId = ci > 0 && ci <= names.Count ? names[ci - 1] : "";
+            t.growth = ci != 0 ? r.Half() : 0f;
+            t.wetSeconds = r.Half();
+            s.farmTiles.Add(t);
+        }
+    }
+
+    // ── Deployables (v4) ──────────────────────────────────────────────────────
+    private static void WriteDeployables(SaveWriter w, WorldSave s)
+    {
+        w.UVar((uint)s.deployables.Count);
+        foreach (SavedDeployable d in s.deployables)
+        {
+            w.String(d.itemId ?? "");
+            w.Vec3(d.position);
+            w.Half(d.yaw);
+            w.Half(d.energy);
+
+            int n = d.cargo?.Count ?? 0;
+            w.UVar((uint)n);
+            for (int i = 0; i < n; i++)
+            {
+                SavedStack st = d.cargo[i];
+                if (st == null || st.IsEmpty) { w.String(""); continue; }
+                w.String(st.itemId);
+                w.UVar((uint)st.amount);
+            }
+        }
+    }
+
+    private static void ReadDeployables(SaveReader r, WorldSave s)
+    {
+        int count = (int)r.UVar();
+        s.deployables = new List<SavedDeployable>(count);
+        for (int i = 0; i < count; i++)
+        {
+            var d = new SavedDeployable
+            {
+                itemId = r.String(),
+                position = r.Vec3(),
+                yaw = r.Half(),
+                energy = r.Half(),
+            };
+            int n = (int)r.UVar();
+            if (n > 0) d.cargo = new List<SavedStack>(n);
+            for (int k = 0; k < n; k++)
+            {
+                string id = r.String();
+                d.cargo.Add(string.IsNullOrEmpty(id) ? null : new SavedStack(id, (int)r.UVar()));
+            }
+            s.deployables.Add(d);
+        }
+    }
+
     private static void WriteFarmOS(SaveWriter w, WorldSave s)
     {
         w.UVar((uint)s.unlockIds.Count);
@@ -402,6 +511,10 @@ public static class SaveCodec
         if (version >= 2) ReadConnections(body, save);
 
         ReadFarmOS(body, save);
+
+        // v3: farmland. Appended last so every older section reads unchanged.
+        if (version >= 3) ReadFarm(body, save);
+        if (version >= 4) ReadDeployables(body, save);
 
         return save;
     }

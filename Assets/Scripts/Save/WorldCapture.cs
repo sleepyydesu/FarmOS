@@ -62,6 +62,9 @@ public static class WorldCapture
         CaptureConnections(save);
         CaptureFarmOS(save);
 
+        if (FarmManager.Instance != null) save.farmTiles = FarmManager.Instance.ServerCapture();
+        CaptureDeployables(save);
+
         if (LastSkippedBlocks > 0)
             Debug.LogError($"[Save] {LastSkippedBlocks} block(s) could NOT be saved and will be " +
                            $"MISSING when this world is loaded:\n  " +
@@ -341,6 +344,62 @@ public static class WorldCapture
     // ══════════════════════════════════════════════════════════════════════════
     //  FarmOS laptop
     // ══════════════════════════════════════════════════════════════════════════
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Drones and docks
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>The item that deploys a prefab carrying component T (Drone, Dock).</summary>
+    public static string DeployItemFor<T>() where T : Component
+    {
+        ItemRegistry reg = ItemRegistry.Instance;
+        if (reg == null) return null;
+        foreach (ItemDefinition item in reg.items)
+            if (item != null && item.deployablePrefab != null && item.deployablePrefab.GetComponent<T>() != null)
+                return reg.GetId(item);
+        return null;
+    }
+
+    private static void CaptureDeployables(WorldSave save)
+    {
+        save.deployables = new List<SavedDeployable>();
+
+        string droneId = DeployItemFor<FarmOS.DroneController>();
+        if (droneId != null)
+            foreach (FarmOS.DroneController d in FarmOS.DroneController.All)
+            {
+                if (d == null) continue;
+                var saved = new SavedDeployable
+                {
+                    itemId = droneId,
+                    position = d.transform.position,
+                    yaw = d.transform.eulerAngles.y,
+                    energy = d.Energy,
+                };
+                DroneCargo cargo = d.GetComponent<DroneCargo>();
+                if (cargo != null && cargo.TotalItems > 0)
+                {
+                    saved.cargo = new List<SavedStack>();
+                    foreach (ItemStack s in cargo.Snapshot())
+                    {
+                        string id = s?.item != null ? ItemRegistry.Instance.GetId(s.item) : null;
+                        saved.cargo.Add(string.IsNullOrEmpty(id) ? null : new SavedStack(id, s.amount));
+                    }
+                }
+                save.deployables.Add(saved);
+            }
+
+        string dockId = DeployItemFor<FarmOS.ChargingDock>();
+        if (dockId != null)
+            foreach (FarmOS.ChargingDock dock in FarmOS.ChargingDock.All)
+                if (dock != null)
+                    save.deployables.Add(new SavedDeployable
+                    {
+                        itemId = dockId,
+                        position = dock.transform.position,
+                        yaw = dock.transform.eulerAngles.y,
+                    });
+    }
 
     private static void CaptureFarmOS(WorldSave save)
     {

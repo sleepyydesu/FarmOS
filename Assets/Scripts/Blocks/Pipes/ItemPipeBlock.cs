@@ -42,6 +42,9 @@ public class ItemPipeBlock : PipeBlock
 
     public override string PipeKey => Key;
 
+    /// <summary>Item pipes keep joining everything they touch.</summary>
+    public override bool Directional => false;
+
     public override bool IsEndpoint(BaseBlock neighbour) => neighbour is IItemPipeEndpoint;
 
     private void Reset()

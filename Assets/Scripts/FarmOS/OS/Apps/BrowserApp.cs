@@ -251,6 +251,8 @@ namespace FarmOS.OS.Apps
                 case "python-basics": return PagePythonBasics();
                 case "drone-api": return PageDroneApi();
                 case "energy": return PageEnergy();
+                case "farming": return PageFarming();
+                case "drone-window": return PageDroneWindow();
                 default: return PageHome();
             }
         }
@@ -261,8 +263,10 @@ namespace FarmOS.OS.Apps
             new P { Text = "Welcome, farmer. Your laptop can program every smart tool on the farm. Start with the guides below." },
             new LinkRow { Label = "Getting started — your first drone flight", Target = "getting-started" },
             new LinkRow { Label = "Python basics — variables, loops and functions", Target = "python-basics" },
-            new LinkRow { Label = "Drone API reference", Target = "drone-api" },
+            new LinkRow { Label = "Drone API reference — every function", Target = "drone-api" },
+            new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
             new LinkRow { Label = "Energy & batteries", Target = "energy" },
+            new LinkRow { Label = "Farming, sprinklers and harvester drones", Target = "farming" },
             new Note { Text = "Press Tab any time to put the laptop away and watch your drone fly." },
         };
 
@@ -304,61 +308,169 @@ namespace FarmOS.OS.Apps
             new LinkRow { Label = "Next: Drone API reference", Target = "drone-api" },
         };
 
+        // ── Drone reference ──────────────────────────────────────────────────
+        // EVERY function is documented, locked or not: knowing what an upgrade
+        // will give you is how you decide to unlock it. Locked ones say so.
+
+        /// <summary>One function entry. lockId null = always available.</summary>
+        private static void Fn(List<Block> b, string signature, string what, string example = null,
+                               string lockId = null, string lockTitle = null)
+        {
+            bool locked = lockId != null && !UnlockManager.IsUnlocked(lockId);
+            b.Add(new H2 { Text = locked ? signature + "   [locked]" : signature });
+            b.Add(new P { Text = what });
+            if (example != null) b.Add(new CodeBlock { Text = example });
+            if (locked) b.Add(new Note { Text = $"Unlock \"{lockTitle}\" in FarmOS > Upgrades to use this." });
+        }
+
         private List<Block> PageDroneApi()
         {
             var b = new List<Block>
             {
-                new H1 { Text = "Drone API" },
-                new P { Text = "These functions control your drones. This manual only documents modules your drones actually have — locked modules appear here once you unlock them in the Upgrades app." },
+                new H1 { Text = "Drone API — every function" },
+                new P { Text = "Everything a drone can do from a script. Functions marked [locked] are part of an upgrade you haven't unlocked yet — calling one stops the script with an error that tells you which upgrade it needs." },
+                new H2 { Text = "Quick reference" },
+                new CodeBlock { Text =
+                    "MOVEMENT   move(dir, steps)   move(x, y, z)   home()\n" +
+                    "SENSING    position()  scan()  block()  docked()\n" +
+                    "FARMING    crop()  ripe()  harvest()  plant(crop)\n" +
+                    "CARGO      cargo()  unload()\n" +
+                    "STATUS     energy()  say(text)  print(...)  sleep(s)" },
+                new LinkRow { Label = "The drone window & cargo hold (right-click a drone)", Target = "drone-window" },
             };
 
-            if (UnlockManager.IsUnlocked("move_basic"))
-            {
-                b.Add(new H2 { Text = "move(direction, steps=1)" });
-                b.Add(new P { Text = "Fly in one direction: \"forward\", \"back\", \"left\", \"right\", \"up\", \"down\". Steps default to 1 meter. Costs energy per meter." });
-                b.Add(new CodeBlock { Text = "move(\"forward\")      # one meter\nmove(\"up\", 3)        # three meters" });
-            }
-            else b.Add(new LockedRow { Title = "Basic Movement" });
+            b.Add(new H1 { Text = "Movement" });
+            Fn(b, "move(direction, steps=1)",
+               "Fly along one axis: \"forward\", \"back\", \"left\", \"right\", \"up\", \"down\" (or f/b/l/r/u/d). Steps are metres and may be decimals. Costs 1 energy per metre. A single move can't be longer than 50 m, and stops with an error if something is in the way.",
+               "move(\"forward\")       # 1 m\nmove(\"up\", 3)         # 3 m\nmove(\"left\", 0.5)", "move_basic", "Basic Movement");
+            Fn(b, "move(x, y, z)",
+               "Fly along all three axes in one straight line: x = right, y = up, z = forward. A diagonal is shorter than three separate moves, so it costs less energy.",
+               "move(2, 1, 4)    # right 2, up 1, forward 4", "move_vector", "Vector Movement");
+            Fn(b, "home()",
+               "Fly straight back to where the drone was deployed. Costs energy like any other move. Put a charging dock there and home() is also \"go and charge\".");
 
-            if (UnlockManager.IsUnlocked("move_vector"))
-            {
-                b.Add(new H2 { Text = "move(x, y, z)" });
-                b.Add(new P { Text = "Fly along all three axes at once. x = right, y = up, z = forward. Diagonal flight is shorter than three separate moves, so it saves energy." });
-                b.Add(new CodeBlock { Text = "move(2, 1, 4)   # right 2, up 1, forward 4 in one line" });
-            }
-            else b.Add(new LockedRow { Title = "Vector Movement" });
+            b.Add(new H1 { Text = "Sensing" });
+            Fn(b, "position()",
+               "Your offset from the deploy point as a list [x, y, z], in metres.",
+               "pos = position()\nprint(\"height:\", pos[1])");
+            Fn(b, "block()",
+               "What is directly below the drone, as a short name: \"soil\" (tilled), \"wheat\"/\"carrot\" (a crop), \"ground\" (can be tilled), \"water\", \"tree\", \"rock\", \"ore\", \"dock\", \"drone\", the name of a placed block in lower case (e.g. \"chest\", \"sprinkler\"), or \"none\" if there's nothing within 100 m. Free — costs no energy.",
+               "below = block()\nif below == \"ground\":\n    say(\"needs tilling\")\nelif below == \"soil\":\n    plant(\"wheat\")");
+            Fn(b, "scan()",
+               "Distance in metres to whatever is straight below, or -1 if nothing within 100 m. Costs 0.5 energy. Use it for safe landings.",
+               "while scan() > 1.5:\n    move(\"down\", 0.5)", "scan", "Ground Scanner");
+            Fn(b, "docked()",
+               "True while the drone is on (or hovering just above) a charging dock.");
 
-            b.Add(new H2 { Text = "position()" });
-            b.Add(new P { Text = "Returns your [x, y, z] offset from the take-off point, as a list." });
-            b.Add(new CodeBlock { Text = "pos = position()\nprint(\"height:\", pos[1])" });
-            b.Add(new H2 { Text = "energy()" });
-            b.Add(new P { Text = "Returns the battery charge left (0–100). The drone slowly recharges while idle." });
-            b.Add(new H2 { Text = "sleep(seconds)" });
-            b.Add(new P { Text = "Pause the script. Handy for waiting on a recharge." });
+            b.Add(new H1 { Text = "Farming" });
+            b.Add(new Note { Text = "Farm tiles are 2 m x 2 m and line up with the world grid, so move 2 to go to the next tile. The drone works on the tile directly beneath it and must be within 5 m of the ground." });
+            Fn(b, "crop()",
+               "Name of what grows on the tile below: \"wheat\", \"carrot\", ... — \"soil\" for an empty tilled tile, \"none\" if it isn't farmland.",
+               null, "harvest", "Harvester Arm");
+            Fn(b, "ripe()",
+               "True if the crop below is ready to harvest.",
+               "if ripe():\n    harvest()", "harvest", "Harvester Arm");
+            Fn(b, "harvest()",
+               "Picks the ripe crop below into the cargo hold and returns how many items it got (the crop plus a seed or two). Returns 0 if nothing was ripe — not an error, so you can sweep a whole field. Stops with an error if the hold is full. Costs 1 energy.",
+               "got = harvest()\nprint(\"picked\", got)", "harvest", "Harvester Arm");
+            Fn(b, "plant(crop)",
+               "Plants seeds from the cargo hold on the empty tilled tile below. plant() uses whatever seeds come first; plant(\"wheat\") picks wheat seeds. Returns True if it planted, False if the tile isn't empty soil. Stops with an error if the hold has no (matching) seeds. Costs 0.5 energy.",
+               "if crop() == \"soil\":\n    plant(\"wheat\")", "harvest", "Harvester Arm");
 
-            if (UnlockManager.IsUnlocked("scan"))
-            {
-                b.Add(new H2 { Text = "scan()" });
-                b.Add(new P { Text = "Distance to whatever is straight below the drone, or -1 if nothing is found. Costs a little energy." });
-            }
-            else b.Add(new LockedRow { Title = "Ground Scanner" });
+            b.Add(new H1 { Text = "Cargo" });
+            Fn(b, "cargo()",
+               "How many items are in the cargo hold right now (it asks the server, so items you put in by hand count too). The hold has 10 slots.",
+               "if cargo() > 50:\n    home()\n    unload()", "harvest", "Harvester Arm");
+            Fn(b, "unload()",
+               "Moves everything in the hold into the nearest chest or storage vault within 3 m of the drone. Returns how many items moved. Stops with an error if no chest is close enough.",
+               null, "harvest", "Harvester Arm");
 
-            if (UnlockManager.IsUnlocked("say"))
-            {
-                b.Add(new H2 { Text = "say(text)" });
-                b.Add(new P { Text = "Shows a message above the drone in the world — every player can see it." });
-            }
-            else b.Add(new LockedRow { Title = "Speaker Module" });
+            b.Add(new H1 { Text = "Status & output" });
+            Fn(b, "energy()",
+               "Battery left (0–100). Drones only recharge on a charging dock.");
+            Fn(b, "sleep(seconds)",
+               "Pause the script (0–60 s per call). Handy while charging or waiting for crops.",
+               "while not ripe():\n    sleep(5)");
+            Fn(b, "say(text)",
+               "Shows a speech bubble above the drone for a few seconds — every player can see it.",
+               "say(\"field done!\")", "say", "Speaker Module");
+            Fn(b, "print(...)",
+               "Writes to the FarmIDE console. Print early, print often — it's how you see what your code is doing.");
 
-            b.Add(new H2 { Text = "home()" });
-            b.Add(new P { Text = "Fly straight back to the take-off point (energy cost applies)." });
-            b.Add(new H2 { Text = "docked()" });
-            b.Add(new P { Text = "True while the drone is on (or hovering just above) a charging dock." });
-            b.Add(new H2 { Text = "print(...)" });
-            b.Add(new P { Text = "Writes to the IDE console. Print early, print often — it's how you see what your code is doing." });
+            b.Add(new H1 { Text = "Energy costs" });
+            b.Add(new CodeBlock { Text =
+                "flying     1 per metre\n" +
+                "scan()     0.5\n" +
+                "harvest()  1\n" +
+                "plant()    0.5\n" +
+                "everything else is free" });
+
+            b.Add(new H1 { Text = "Python on the drone" });
+            b.Add(new P { Text = "Supported: if/elif/else, while, for ... in range(...) or a list, def/return, break/continue/pass, lists and their methods (append, pop, ...), string methods, and print range len str int float abs round min max type. Not supported yet: dictionaries, tuples, classes, import, try/except, lambda, slicing, f-strings, keyword arguments, global." });
+
+            b.Add(new H1 { Text = "Example: tend a 4 x 3 field" });
+            b.Add(new CodeBlock { Text =
+                "# start above the corner tile, facing along the rows\n" +
+                "def tend():\n" +
+                "    if ripe():\n" +
+                "        harvest()\n" +
+                "    if crop() == \"soil\":\n" +
+                "        plant(\"wheat\")\n\n" +
+                "for row in range(3):\n" +
+                "    for i in range(4):\n" +
+                "        tend()\n" +
+                "        if i < 3:\n" +
+                "            move(\"forward\", 2)\n" +
+                "    move(\"right\", 2)\n" +
+                "    move(\"back\", 6)\n" +
+                "home()\n" +
+                "unload()" });
+
+            b.Add(new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" });
+            b.Add(new LinkRow { Label = "Farming & irrigation", Target = "farming" });
             b.Add(new LinkRow { Label = "Energy & batteries", Target = "energy" });
             return b;
         }
+
+        private List<Block> PageDroneWindow() => new List<Block>
+        {
+            new H1 { Text = "The drone window" },
+            new P { Text = "Right-click a drone (from up to about 6 m away) to open its window. It shows:" },
+            new CodeBlock { Text =
+                "BATTERY    charge, and whether it's on a dock / charging\n" +
+                "STATUS     idle, running <file>, finished, or stopped with an error\n" +
+                "BELOW      what's under it — the same thing block() sees,\n" +
+                "           with crop stage and wet/dry for farmland\n" +
+                "POSITION   offset from the deploy point (what position() returns)\n" +
+                "FARM TILE  the 2x2 tile it's over\n" +
+                "CARGO      items and slots used" },
+            new P { Text = "Battery and status are only shown for your own drones." },
+            new H2 { Text = "The cargo hold" },
+            new P { Text = "Under the read-out is the drone's cargo hold: 10 slots, and your backpack below it. It works exactly like a chest — click to pick up and place, right-click to split, Shift+click to move a whole stack across. Load seeds in here before running a script that calls plant(); harvest() fills it, and unload() empties it into a chest." },
+            new P { Text = "Press F, I or Esc to close. Drones and everything in their hold are saved with the world." },
+            new LinkRow { Label = "Drone API reference", Target = "drone-api" },
+        };
+
+        private List<Block> PageFarming() => new List<Block>
+        {
+            new H1 { Text = "Farming" },
+            new H2 { Text = "By hand" },
+            new P { Text = "Hold a Hoe and aim at grass: a soil outline shows where the 2x2 m bed will go (green = OK, red = blocked, too steep or underwater). Click to till — hold the button and sweep to till a whole row. Neighbouring beds join into one field. Right-click soil with the hoe to turn it back into grass." },
+            new P { Text = "Hold seeds and click a bare bed to plant. Then water it: click the bed with a Watering Can. Wet soil is dark, and crops ONLY grow while the soil is wet. One watering lasts about two minutes. When the can runs dry, aim it at a pond or the sea and click to refill." },
+            new P { Text = "When a crop is ripe its heads turn golden. Press F on it to harvest — you get the crop and some seeds back." },
+            new H2 { Text = "Irrigation" },
+            new P { Text = "Three items. Irrigation Pipe: a glass water pipe that lies on the ground. Irrigation Valve: a pipe piece with an outlet on top. Sprinkler: place it ON TOP of a valve. Water always flows along the line; the valve feeds the sprinkler sitting on it. Press F on a valve to switch that sprinkler on or off (red knob along the pipe = on, across = off). Feed the line from a water tank: run Fluid Vacuum Pipe from the tank's Fluid Port (or a pump) and join irrigation pipe onto the end of it, or point irrigation pipe straight into the port. Where it meets vacuum pipe or a port it bends up to meet it." },
+            new CodeBlock { Text = "                       [S]            [S]        <- sprinklers on top\n[Tank][Port]-----= = [Valve] = = = = [Valve] = =\n         vacuum   irrigation pipe along the seams between beds" },
+            new P { Text = "How often: a sprinkler with water sprays every 3 seconds and keeps the tilled tiles within about 3 m (up to 12 tiles where four beds meet) fully wet. Each spray uses 0.5 L, plus 1 L for each tile it tops up, so a running sprinkler keeps drawing from the line and you can see the water moving in the pipe. Close its valve (F) to stop it." },
+            new P { Text = "Irrigation pipe and Fluid Vacuum Pipe join into one line, but sprinklers only work on an Irrigation Valve. You can walk over irrigation pipe and till right up to it." },
+            new H2 { Text = "Laying pipe" },
+            new P { Text = "Every fluid pipe (vacuum and irrigation) runs along ONE axis. Press R to switch between X, Z and vertical — the ghost shows the pipe exactly where and how it will sit. Click once for one piece — placed next to an existing pipe, it turns itself to join it. Click and drag to lay a straight line — the pieces turn to run along it. Pipes only join end-to-end, or where one pipe's end points into another's side (corners and T-junctions), so two runs laid side by side stay separate." },
+            new H2 { Text = "With a drone" },
+            new P { Text = "Unlock the Harvester Arm in Upgrades. Farm tiles are 2 m wide, so a drone moves 2 to reach the next tile. Right-click the drone to load seeds into its cargo hold." },
+            new CodeBlock { Text = "# harvest and replant a row of 5 tiles, then come back and unload\nfor i in range(5):\n    if ripe():\n        harvest()\n    if crop() == \"soil\":\n        plant(\"wheat\")\n    move(\"forward\", 2)\nmove(\"back\", 10)\nunload()" },
+            new LinkRow { Label = "Drone API reference — every function", Target = "drone-api" },
+            new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
+        };
 
         private List<Block> PageEnergy()
         {
@@ -370,7 +482,7 @@ namespace FarmOS.OS.Apps
             {
                 new H1 { Text = "Energy & batteries" },
                 new P { Text = "Every drone action draws from its battery: flying costs energy per meter, scanning costs a little per scan. If a command needs more energy than you have, the script stops with an error." },
-                new P { Text = "Drones do NOT recharge on their own. Place a Charging Dock from your hotbar and land the drone on it (or hover just above) — the pad glows green while charging. docked() tells your script whether it's on a pad." },
+                new P { Text = "Drones do NOT recharge on their own — not even while idle. Place a Charging Dock from your hotbar and land the drone on it (or hover just above) — the pad glows green while charging. docked() tells your script whether it's on a pad." },
                 new H2 { Text = "A safe work loop" },
                 new CodeBlock { Text = "# work until low, then go home to the dock and refill\nwhile energy() > 30:\n    move(\"forward\", 2)\n    move(\"back\", 2)\n\nhome()                    # fly back over the dock\nwhile energy() < 95:\n    sleep(2)\nprint(\"fully charged!\", docked())" },
                 new Note { Text = tip },

@@ -326,6 +326,7 @@ public class StorageManager : NetworkBehaviour
         if (nob == null) return null;
         if (nob.TryGetComponent(out ChestBlock chest)) return chest.Container;
         if (nob.TryGetComponent(out StorageVaultBlock vault)) return vault.Vault;
+        if (nob.TryGetComponent(out DroneCargo cargo)) return cargo;   // drone cargo hold
         return null;
     }
 
@@ -335,6 +336,7 @@ public class StorageManager : NetworkBehaviour
         if (nob.TryGetComponent(out ChestBlock chest)) return chest.DisplayName;
         if (nob.TryGetComponent(out VaultPortBlock _)) return "Storage Vault  ·  Hatch";
         if (nob.TryGetComponent(out StorageVaultBlock _)) return "Storage Vault";
+        if (nob.TryGetComponent(out FarmOS.DroneController drone)) return drone.droneName;
         return "Container";
     }
 

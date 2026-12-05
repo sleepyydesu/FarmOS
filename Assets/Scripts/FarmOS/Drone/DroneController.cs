@@ -42,6 +42,13 @@ namespace FarmOS
         public float energyPerMeter = 1f;
         [Tooltip("Flat energy cost for a scan() call")]
         public float scanCost = 0.5f;
+        [Tooltip("Flat energy cost for a harvest() call")]
+        public float harvestCost = 1f;
+        [Tooltip("Flat energy cost for a plant() call")]
+        public float plantCost = 0.5f;
+
+        /// <summary>Items in the cargo hold, as last reported by the server.</summary>
+        private int cargoCount;
 
         /// <summary>True while sitting on / hovering over a charging dock.</summary>
         public bool IsCharging { get; private set; }
@@ -83,6 +90,7 @@ namespace FarmOS
         // ─────────────────────────────────────────────────────────────────
         private void Awake()
         {
+            if (GetComponent<DroneCargo>() == null) gameObject.AddComponent<DroneCargo>();
             homePos = transform.position;
             restPos = transform.position;
             energy = maxEnergy;
@@ -189,6 +197,14 @@ namespace FarmOS
             runtime.BindDeviceCall("say", "say");
             runtime.BindDeviceCall("home", null);
             runtime.BindDeviceCall("docked", null);
+            // Farming (one unlock: the Harvester Arm)
+            runtime.BindDeviceCall("harvest", "harvest");
+            runtime.BindDeviceCall("crop", "harvest");
+            runtime.BindDeviceCall("ripe", "harvest");
+            runtime.BindDeviceCall("cargo", "harvest");
+            runtime.BindDeviceCall("unload", "harvest");
+            runtime.BindDeviceCall("plant", "harvest");
+            runtime.BindDeviceCall("block", null);        // free: knowing what's below is basic
 
             Emit($"► Running {fileName} on {droneName}", ConsoleLineKind.Info);
             runtime.Start(source);
@@ -308,6 +324,107 @@ namespace FarmOS
                     case "docked":
                         Complete(call, ChargingDock.DockAt(restPos) != null);
                         break;
+
+                    // ── Farming ───────────────────────────────────────────
+                    case "crop":
+                        {
+                            // Read from this client's mirror of the farm — instant, free.
+                            FarmManager fm = FarmManager.Instance;
+                            string name = "none";
+                            if (fm != null && fm.TryGetTile(FarmGrid.WorldToTile(restPos), out FarmTileNet t))
+                            {
+                                CropDefinition c = FarmManager.CropById(t.crop);
+                                name = c != null ? c.cropName.ToLowerInvariant() : (t.HasCrop ? t.crop : "soil");
+                            }
+                            Complete(call, name);
+                            break;
+                        }
+
+                    case "ripe":
+                        {
+                            FarmManager fm = FarmManager.Instance;
+                            Complete(call, fm != null && fm.IsRipe(FarmGrid.WorldToTile(restPos)));
+                            break;
+                        }
+
+                    case "cargo":
+                        {
+                            FarmManager fm = FarmManager.Instance;
+                            if (fm == null || offlineMode || NetworkObject == null) { Complete(call, 0.0); break; }
+                            // Ask the server: you can move items in by hand at any time,
+                            // so the drone can't know its own hold from memory.
+                            fm.RequestDroneCargo(NetworkObject, (n, err, _) =>
+                            {
+                                cargoCount = n;
+                                if (err != null) FailCall(call, err); else Complete(call, (double)n);
+                            });
+                            break;
+                        }
+
+                    case "block":
+                        Complete(call, DescribeBelow(false));
+                        break;
+
+                    case "plant":
+                        {
+                            FarmManager fm = FarmManager.Instance;
+                            NetworkObject nob = NetworkObject;
+                            if (fm == null || offlineMode || nob == null)
+                            { FailCall(call, "plant() needs the game world — there is no farm here."); break; }
+                            if (call.Args.Length > 1)
+                            { FailCall(call, "plant() takes at most 1 argument: the crop name, e.g. plant(\"wheat\")"); break; }
+                            string filter = call.Args.Length == 1 ? PyInterpreter.Str(call.Args[0]) : null;
+                            if (!TrySpend(plantCost, call)) break;
+
+                            fm.RequestDronePlant(nob, FarmGrid.WorldToTile(restPos), filter, (ok, err, cargo) =>
+                            {
+                                cargoCount = cargo;
+                                if (err != null) FailCall(call, err);
+                                else
+                                {
+                                    if (ok > 0) StartCoroutine(CoDip());
+                                    Complete(call, ok > 0);
+                                }
+                            });
+                            break;
+                        }
+
+                    case "harvest":
+                        {
+                            FarmManager fm = FarmManager.Instance;
+                            NetworkObject nob = NetworkObject;
+                            if (fm == null || offlineMode || nob == null)
+                            { FailCall(call, "harvest() needs the game world — there is no farm here."); break; }
+                            if (!TrySpend(harvestCost, call)) break;
+
+                            fm.RequestDroneHarvest(nob, FarmGrid.WorldToTile(restPos), (got, err, cargo) =>
+                            {
+                                cargoCount = cargo;
+                                if (err != null) FailCall(call, err);
+                                else
+                                {
+                                    if (got > 0) StartCoroutine(CoDip());
+                                    Complete(call, (double)got);
+                                }
+                            });
+                            break;
+                        }
+
+                    case "unload":
+                        {
+                            FarmManager fm = FarmManager.Instance;
+                            NetworkObject nob = NetworkObject;
+                            if (fm == null || offlineMode || nob == null)
+                            { FailCall(call, "unload() needs the game world."); break; }
+
+                            fm.RequestDroneUnload(nob, (moved, err, cargo) =>
+                            {
+                                cargoCount = cargo;
+                                if (err != null) FailCall(call, err);
+                                else Complete(call, (double)moved);
+                            });
+                            break;
+                        }
 
                     default:
                         FailCall(call, $"Unknown device call '{call.Name}'");
@@ -437,6 +554,85 @@ namespace FarmOS
         {
             yield return new WaitForSeconds(secs);
             Complete(call, null);
+        }
+
+        /// <summary>Little dip-and-rise so you can see the drone pick a crop.</summary>
+        private IEnumerator CoDip()
+        {
+            Quaternion from = targetTilt;
+            targetTilt = Quaternion.Euler(18f, 0f, 0f);
+            yield return new WaitForSeconds(0.25f);
+            targetTilt = from;
+        }
+
+        // ── Read-outs for the drone window ────────────────────────────────
+        public float Energy => energy;
+        public float MaxEnergy => maxEnergy;
+        /// <summary>Position relative to where it was deployed — what position() returns.</summary>
+        public Vector3 RelativePosition => restPos - homePos;
+        public bool IsDocked => ChargingDock.DockAt(restPos) != null;
+        public string LastError => runtime != null && runtime.State == ScriptState.Failed ? runtime.ErrorText : null;
+
+        /// <summary>
+        /// What is directly below the drone. Short lowercase names for scripts
+        /// ("soil", "wheat", "ground", "water", "chest", ...); with
+        /// <paramref name="pretty"/> a readable line for the info window.
+        /// </summary>
+        public string DescribeBelow(bool pretty)
+        {
+            Vector3 origin = (IsOwnedByLocal ? restPos : transform.position);
+            RaycastHit best = default;
+            bool found = false;
+            foreach (RaycastHit h in Physics.RaycastAll(origin + Vector3.up * 0.2f, Vector3.down, 100f,
+                                                       ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (h.collider.transform == transform || h.collider.transform.IsChildOf(transform)) continue;
+                if (!found || h.distance < best.distance) { best = h; found = true; }
+            }
+
+            // Farmland is drawn without colliders, so check the farm grid first
+            // whenever the ray reached the ground (or found nothing loaded yet).
+            int terrain = LayerMask.NameToLayer("Terrain");
+            bool groundish = !found || best.collider.gameObject.layer == terrain;
+            Vector2Int tile = FarmGrid.WorldToTile(origin);
+            FarmManager fm = FarmManager.Instance;
+            if (groundish && fm != null && fm.TryGetTile(tile, out FarmTileNet t))
+            {
+                CropDefinition c = FarmManager.CropById(t.crop);
+                if (c == null) return pretty ? $"Tilled soil ({(t.wet ? "wet" : "dry")})" : "soil";
+                bool ripe = t.stage >= c.RipeStage;
+                return pretty ? $"{c.cropName} — {(ripe ? "ripe" : $"stage {t.stage + 1}/{c.stages}")}, {(t.wet ? "wet" : "dry")}"
+                              : c.cropName.ToLowerInvariant();
+            }
+
+            if (!found)
+            {
+                if (TerrainManager.Instance != null && TerrainManager.Instance.IsUnderwater(origin.x, origin.z))
+                    return pretty ? "Water" : "water";
+                return pretty ? "Nothing within 100 m" : "none";
+            }
+
+            GameObject go = best.collider.gameObject;
+            if (go.layer == terrain || go.GetComponentInParent<TerrainChunk>() != null)
+            {
+                bool wet = TerrainManager.Instance != null && TerrainManager.Instance.IsUnderwater(best.point.x, best.point.z);
+                return wet ? (pretty ? "Water" : "water") : (pretty ? "Ground (can be tilled)" : "ground");
+            }
+            if (go.layer == LayerMask.NameToLayer("Water")) return pretty ? "Water" : "water";
+
+            BaseBlock block = GridSnap.FindBlock(best);
+            if (block != null)
+            {
+                string name = block.definition != null ? block.definition.itemName : block.name.Replace("(Clone)", "");
+                return pretty ? name : name.Trim().ToLowerInvariant();
+            }
+            if (go.GetComponentInParent<TreeNode>() != null || go.GetComponentInParent<StumpNode>() != null)
+                return pretty ? "Tree" : "tree";
+            if (go.GetComponentInParent<OreNode>() != null) return pretty ? "Ore" : "ore";
+            if (go.GetComponentInParent<RockNode>() != null) return pretty ? "Rock" : "rock";
+            if (go.GetComponentInParent<DroneController>() != null) return pretty ? "Another drone" : "drone";
+            if (go.GetComponentInParent<ChargingDock>() != null) return pretty ? "Charging dock" : "dock";
+            return pretty ? go.name : "object";
         }
 
         private bool TrySpend(float cost, HostCall call)

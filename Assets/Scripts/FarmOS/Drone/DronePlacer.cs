@@ -39,7 +39,7 @@ namespace FarmOS
         {
             if (!IsOwner) return;
 
-            if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen)
+            if (UICursorState.WantsPointer)
             {
                 ClearGhost();
                 return;

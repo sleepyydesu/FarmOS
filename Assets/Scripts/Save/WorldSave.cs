@@ -29,8 +29,10 @@ public sealed class WorldSave
     /// at their defaults.
     ///
     /// v2 added <see cref="connections"/> — the Connector-tool wiring graph.
+    /// v3 added <see cref="farmTiles"/> — tilled soil and the crops on it.
+    /// v4 added <see cref="deployables"/> — drones (with their cargo) and charging docks.
     /// </summary>
-    public const int Version = 2;
+    public const int Version = 4;
 
     // ── Identity / meta (written UNCOMPRESSED so the menu can list worlds) ────
     public string     worldName  = "New World";
@@ -70,6 +72,12 @@ public sealed class WorldSave
     /// wiring — which is exactly what the first play-test showed.
     /// </summary>
     public List<SavedConnection> connections = new();
+
+    /// <summary>Every tilled 2x2 farm tile, with its crop, growth and wetness.</summary>
+    public List<SavedFarmTile> farmTiles = new();
+
+    /// <summary>Drones and charging docks placed from the hotbar.</summary>
+    public List<SavedDeployable> deployables = new();
 
     // ── FarmOS laptop ─────────────────────────────────────────────────────────
     public List<string>   unlockIds = new();
@@ -120,6 +128,30 @@ public struct SavedConnection
 {
     public SavedPartRef a;
     public SavedPartRef b;
+}
+
+/// <summary>A deployed drone or dock. Restored owned by the host.</summary>
+public sealed class SavedDeployable
+{
+    /// <summary>The ItemDefinition whose deployablePrefab this is.</summary>
+    public string  itemId;
+    public Vector3 position;
+    public float   yaw;
+    /// <summary>Drones: battery. Ignored for docks.</summary>
+    public float   energy = -1f;
+    /// <summary>Drones: cargo hold, one entry per slot (null = empty).</summary>
+    public List<SavedStack> cargo;
+}
+
+/// <summary>One tilled farm tile (FarmGrid coordinates).</summary>
+public struct SavedFarmTile
+{
+    public int    x, z;
+    /// <summary>CropDefinition asset name, or empty for bare soil.</summary>
+    public string cropId;
+    /// <summary>0..1, 1 = ripe.</summary>
+    public float  growth;
+    public float  wetSeconds;
 }
 
 public struct SavedHits

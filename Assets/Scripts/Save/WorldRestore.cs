@@ -59,6 +59,12 @@ public static class WorldRestore
         yield return ApplyPlayer(save);
         ApplyFarmOS(save);
 
+        // Farmland is independent of blocks; applied with the rest of the deltas.
+        if (FarmManager.Instance != null) FarmManager.Instance.ServerRestore(save.farmTiles);
+
+        // After the player: deployables are handed to the host's connection.
+        ApplyDeployables(save);
+
         // The delta set becomes the live one: the next save must still know
         // about trees cleared in an earlier session.
         WorldDeltas.Harvested.Clear();
@@ -384,6 +390,52 @@ public static class WorldRestore
     // ══════════════════════════════════════════════════════════════════════════
     //  FarmOS laptop
     // ══════════════════════════════════════════════════════════════════════════
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Drones and docks
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private static void ApplyDeployables(WorldSave save)
+    {
+        if (save.deployables == null || save.deployables.Count == 0) return;
+
+        var server = FishNet.InstanceFinder.ServerManager;
+        var owner = PlayerInventory.LocalInstance != null ? PlayerInventory.LocalInstance.Owner : null;
+        if (server == null || !server.Started) return;
+
+        foreach (SavedDeployable d in save.deployables)
+        {
+            ItemDefinition item = ItemRegistry.Instance?.Get(d.itemId);
+            if (item == null || item.deployablePrefab == null)
+            {
+                Debug.LogWarning($"[Save] Deployable '{d.itemId}' is not in the ItemRegistry — skipped.");
+                continue;
+            }
+
+            GameObject go = Object.Instantiate(item.deployablePrefab, d.position,
+                                               Quaternion.Euler(0f, d.yaw, 0f));
+
+            var drone = go.GetComponent<FarmOS.DroneController>();
+            if (drone != null && d.energy >= 0f) drone.energy = Mathf.Clamp(d.energy, 0f, drone.maxEnergy);
+
+            var cargo = go.GetComponent<DroneCargo>();
+            if (cargo != null && d.cargo != null)
+            {
+                var stacks = new ItemStack[DroneCargo.Slots];
+                for (int i = 0; i < stacks.Length && i < d.cargo.Count; i++)
+                {
+                    SavedStack s = d.cargo[i];
+                    ItemDefinition def = s != null && !s.IsEmpty ? ItemRegistry.Instance.Get(s.itemId) : null;
+                    stacks[i] = def != null ? new ItemStack(def, s.amount) : null;
+                }
+                cargo.Restore(stacks);
+            }
+
+            var nob = go.GetComponent<FishNet.Object.NetworkObject>();
+            if (nob == null) { Object.Destroy(go); continue; }
+            server.Spawn(nob, owner);
+        }
+    }
 
     private static void ApplyFarmOS(WorldSave save)
     {

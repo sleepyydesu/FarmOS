@@ -8,7 +8,7 @@ using UnityEngine;
 public enum ItemCategory { Tool, Block, Interactive, Part, Consumable, Resource }
 
 /// <summary>Special behaviour a held Tool item activates (see VehicleToolController).</summary>
-public enum ToolBehaviour { None, Connector, Lift }
+public enum ToolBehaviour { None, Connector, Lift, Hoe, WateringCan }
 
 [CreateAssetMenu(fileName = "NewItem", menuName = "Game/Item")]
 public class ItemDefinition : ScriptableObject
@@ -48,8 +48,17 @@ public class ItemDefinition : ScriptableObject
 
     [Header("Tool Behaviour")]
     [Tooltip("Special behaviour while this Tool is the selected hotbar item.\n" +
-             "Connector = wire vehicle parts together. Lift = place/adjust a vehicle lift.")]
+             "Connector = wire vehicle parts together. Lift = place/adjust a vehicle lift.\n" +
+             "Hoe = till a 2x2 soil tile. WateringCan = water tilled tiles / refill at water.")]
     public ToolBehaviour toolBehaviour = ToolBehaviour.None;
+
+    [Header("Farming")]
+    [Tooltip("Seed items only: the crop this item plants on tilled soil. " +
+             "Planting consumes one of these.")]
+    public CropDefinition plantsCrop;
+    [Tooltip("Watering cans only: how many 2x2 tiles one full can waters before " +
+             "it has to be refilled at water.")]
+    [Min(1)] public int wateringCanCapacity = 8;
 
     [Header("Tool / Weapon Properties")]
     [Tooltip("Durability for tools/weapons. 0 = unbreakable.")]
@@ -62,6 +71,7 @@ public class ItemDefinition : ScriptableObject
     // ── Helpers ───────────────────────────────────────────────────────────────
     public bool  IsBlock            => category == ItemCategory.Block && blockPrefab != null;
     public bool  IsDeployable       => deployablePrefab != null;
+    public bool  IsSeed             => plantsCrop != null;
     public bool  HasHeldModel       => heldPrefab != null;
     public int   MaxStack           => Mathf.Max(1, maxStack);
     public float EffectiveWeight    => IsBlock ? blockWeight : weight;

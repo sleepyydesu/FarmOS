@@ -12,6 +12,10 @@
 // pump on the side of your tank", "run a pipe to the tank across the base" and
 // "wire it up" all work, and none of them is the one true way.
 //
+// LOOK: a stretch of glass vacuum pipe with a suction head on the front (see
+// BuildLook). The suction funnel faces local +Z, the pipe end faces -Z — only
+// visually; the behaviour below does not depend on it.
+//
 // ORIENTATION IS IRRELEVANT to a pump. It looks for sources in a sphere and
 // pushes into whatever it is connected to, so it can be placed on a wall, a
 // ceiling or upside down under a raft and behave identically. Nothing here reads
@@ -188,7 +192,149 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
     public override void OnPlaced()
     {
         base.OnPlaced();
+        BuildLook();
         PipeResolver.MarkEndpointsDirty(construct);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Look — a stretch of vacuum pipe with a suction head on the front
+    // ══════════════════════════════════════════════════════════════════════════
+    //
+    // Resources/FarmArt/VacuumPump (Blender): orange pipe flange at the back,
+    // pump drum with a cyan band, motor on top, square suction funnel at the
+    // front (local +Z) with a grille and a spinning "Impeller" child.
+    // The glass tube from the drum to the back flange is drawn here, the same
+    // procedural glass as the vacuum pipe (FBX alpha import is unreliable), with
+    // a fluid core and bubbles running toward the back while it pumps.
+    //
+    // Purely visual and computed on every peer: "pumping" = running and a
+    // source in reach (or standing in open water) — Status is server-only.
+
+    private Transform impeller;
+    private GameObject core;
+    private Material coreMat;
+    private readonly System.Collections.Generic.List<Transform> pumpBubbles = new();
+    private readonly System.Collections.Generic.List<Material> glowMats = new();
+    private bool shownPumping;
+    private FluidDefinition shownFluid;
+    private float nextLookCheck;
+
+    const float TubeFront = -0.03f, TubeBack = -0.5f, TubeWidth = 0.28f;
+
+    private void BuildLook()
+    {
+        if (transform.Find("~PumpArt") != null) return;
+
+        GameObject art = FarmArt.Spawn("VacuumPump", transform, transform.position, transform.rotation,
+                                       Vector3.one, gameObject.layer);
+        if (art == null) return;   // no Blender art: keep the prefab placeholder
+
+        // Hide the prefab's own visuals (placeholder boxes and the baked ~Art).
+        foreach (var r in GetComponentsInChildren<Renderer>(true))
+            if (!r.transform.IsChildOf(art.transform)) BlockVisuals.Hide(r, transform);
+        art.name = "~PumpArt";
+
+        foreach (Transform t in art.GetComponentsInChildren<Transform>(true))
+            if (t.name == "Impeller") { impeller = t; break; }
+
+        // Glow material instances (cyan band, motor strip).
+        foreach (var r in art.GetComponentsInChildren<Renderer>(true))
+        {
+            Material[] ms = r.materials;
+            foreach (Material m in ms)
+                if (m != null && m.name.StartsWith("PumpGlow")) glowMats.Add(m);
+        }
+
+        float len = TubeFront - TubeBack;
+        Vector3 mid = new(0f, 0f, (TubeFront + TubeBack) * 0.5f);
+
+        GameObject glass = LocalBox("~Glass", transform, mid, new Vector3(TubeWidth, TubeWidth, len),
+                                    FluidMaterials.Glass(new Color(0.70f, 0.84f, 0.92f, 0.28f)));
+        glass.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+        coreMat = FluidMaterials.NewFluid();
+        core = LocalBox("~Core", transform, mid, new Vector3(TubeWidth * 0.55f, TubeWidth * 0.55f, len), coreMat);
+        core.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        core.SetActive(false);
+
+        Material bubbleMat = FluidMaterials.Opaque(new Color(0.9f, 0.97f, 1f));
+        for (int i = 0; i < 3; i++)
+        {
+            GameObject b = LocalBox("~Bubble", transform, mid, Vector3.one * TubeWidth * 0.45f, bubbleMat);
+            b.SetActive(false);
+            pumpBubbles.Add(b.transform);
+        }
+        SetGlow(false);
+    }
+
+    private static GameObject LocalBox(string name, Transform parent, Vector3 localPos, Vector3 size, Material mat)
+    {
+        GameObject g = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        g.name = name;
+        Object.Destroy(g.GetComponent<Collider>());
+        g.transform.SetParent(parent, false);
+        g.transform.localPosition = localPos;
+        g.transform.localRotation = Quaternion.identity;
+        g.transform.localScale = size;
+        g.layer = parent.gameObject.layer;
+        g.GetComponent<Renderer>().sharedMaterial = mat;
+        return g;
+    }
+
+    private void SetGlow(bool on)
+    {
+        Color c = new Color(0.25f, 0.9f, 1f);
+        foreach (Material m in glowMats)
+        {
+            if (m == null) continue;
+            m.EnableKeyword("_EMISSION");
+            m.SetColor("_EmissionColor", on ? c * 2.2f : c * 0.25f);
+        }
+    }
+
+    private FluidDefinition VisualFluid()
+    {
+        if (!running) return null;
+        if (pipeBuffer.Fluid != null) return pipeBuffer.Fluid;
+        IFluidSource src = FluidSourceRegistry.Nearest(transform.position, reach, onlyFluid);
+        if (src != null) return src.SourceFluid;
+        return ambientWaterFluid != null && IsInOpenWater() ? ambientWaterFluid : null;
+    }
+
+    private void LateUpdate()
+    {
+        if (core == null) return;
+
+        if (Time.time >= nextLookCheck)
+        {
+            nextLookCheck = Time.time + 0.5f;
+            FluidDefinition fluid = VisualFluid();
+            bool pumping = fluid != null;
+            if (pumping != shownPumping || fluid != shownFluid)
+            {
+                shownPumping = pumping;
+                shownFluid = fluid;
+                // SetActive, not .enabled: FishNet switches renderers back on for the host.
+                core.SetActive(pumping);
+                foreach (Transform b in pumpBubbles) if (b != null) b.gameObject.SetActive(pumping);
+                if (pumping) FluidMaterials.TintFluid(coreMat, fluid);
+                SetGlow(pumping);
+            }
+        }
+
+        if (!shownPumping) return;
+
+        if (impeller != null) impeller.Rotate(0f, 0f, 900f * Time.deltaTime, Space.Self);
+
+        // Bubbles run from the drum out the back toward the pipe.
+        float len = TubeFront - TubeBack;
+        for (int i = 0; i < pumpBubbles.Count; i++)
+        {
+            Transform b = pumpBubbles[i];
+            if (b == null) continue;
+            float t = Mathf.Repeat(Time.time * 1.8f / len + i / (float)pumpBubbles.Count, 1f);
+            b.localPosition = new Vector3(0f, 0f, Mathf.Lerp(TubeFront, TubeBack, t));
+        }
     }
 
     public override void OnRemoved()

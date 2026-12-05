@@ -78,6 +78,13 @@ public class ContainerUI : MonoBehaviour
     private readonly List<InventorySlotUI> containerSlots = new();
     private readonly List<InventorySlotUI> playerSlots = new();
 
+    // Drone info (only shown when the window is a drone's cargo hold)
+    private const float DroneInfoH = 96f;
+    private RectTransform droneInfo;
+    private Text droneInfoLeft, droneInfoRight;
+    private FarmOS.DroneController drone;
+    private float containerHeaderH = HeaderH;
+
     private int builtSlotCount = -1;
     private int builtPlayerSlots = -1;
 
@@ -128,6 +135,11 @@ public class ContainerUI : MonoBehaviour
         root.gameObject.SetActive(true);
         titleText.text = title.ToUpperInvariant();
 
+        drone = nob.GetComponent<FarmOS.DroneController>();
+        droneInfo.gameObject.SetActive(drone != null);
+        containerHeaderH = HeaderH + (drone != null ? DroneInfoH : 0f);
+        RefreshDroneInfo();
+
         BuildAccessRow();
         RebuildSlots();
 
@@ -140,6 +152,7 @@ public class ContainerUI : MonoBehaviour
         if (target == null) return;
 
         target = null;
+        drone = null;
         contents.Clear();
         InventorySlotUI.SetHoveredSlot(null);
 
@@ -194,6 +207,41 @@ public class ContainerUI : MonoBehaviour
 
         RefreshHoveredSlot();
         HandlePointerActions();
+        if (drone != null && Time.frameCount % 10 == 0) RefreshDroneInfo();
+    }
+
+    /// <summary>The drone read-out above its cargo grid. Battery and script are only known to the owner.</summary>
+    private void RefreshDroneInfo()
+    {
+        if (drone == null || droneInfoLeft == null) return;
+
+        bool mine = drone.IsOwnedByLocal;
+        string battery = mine
+            ? $"{drone.Energy:0.#} / {drone.MaxEnergy:0}" + (drone.IsCharging ? "  (charging)" : drone.IsDocked ? "  (on dock)" : "")
+            : "—";
+
+        string status;
+        if (!mine) status = "Belongs to another player";
+        else if (drone.IsRunning) status = $"Running {drone.RunningFileName}";
+        else if (drone.State == FarmOS.Scripting.ScriptState.Failed) status = "Stopped with an error";
+        else if (drone.State == FarmOS.Scripting.ScriptState.Finished) status = $"Finished {drone.RunningFileName}";
+        else status = "Idle — program it from FarmIDE on your laptop";
+
+        Vector3 p = drone.RelativePosition;
+        Vector2Int tile = FarmGrid.WorldToTile(drone.transform.position);
+
+        int items = 0, used = 0;
+        foreach (var s in contents.Values) if (s?.item != null) { items += s.amount; used++; }
+
+        droneInfoLeft.text =
+            $"<color=#9aa0a6>BATTERY</color>   {battery}\n" +
+            $"<color=#9aa0a6>STATUS</color>    {status}\n" +
+            $"<color=#9aa0a6>BELOW</color>     {drone.DescribeBelow(true)}";
+
+        droneInfoRight.text =
+            $"<color=#9aa0a6>POSITION</color>  {p.x:0.#}, {p.y:0.#}, {p.z:0.#}  (from deploy point)\n" +
+            $"<color=#9aa0a6>FARM TILE</color> {tile.x}, {tile.y}\n" +
+            $"<color=#9aa0a6>CARGO</color>     {items} items · {used}/{DroneCargo.Slots} slots";
     }
 
     private float DistanceToTarget()
@@ -256,6 +304,17 @@ public class ContainerUI : MonoBehaviour
             new Vector2(GridW, CellH), Vector2.zero,
             new Vector2(CellW, CellH), new Vector2(GapX, GapY), Columns);
 
+        // Drone read-out: two columns under the title, hidden for chests.
+        droneInfo = UIKit.Rect("Drone Info", containerPanel, UIKit.TL, UIKit.TL,
+            new Vector2(GridW, DroneInfoH - 12f), new Vector2(PadX + GridW * 0.5f, -HeaderH - (DroneInfoH - 12f) * 0.5f + 8f));
+        droneInfoLeft = UIKit.Txt("Left", droneInfo, "", 13, FontStyle.Normal, TextAnchor.UpperLeft,
+            new Vector2(0f, 0f), new Vector2(0.5f, 1f), Vector2.zero, Vector2.zero);
+        droneInfoRight = UIKit.Txt("Right", droneInfo, "", 13, FontStyle.Normal, TextAnchor.UpperLeft,
+            new Vector2(0.5f, 0f), new Vector2(1f, 1f), Vector2.zero, Vector2.zero);
+        droneInfoLeft.supportRichText = droneInfoRight.supportRichText = true;
+        droneInfoLeft.lineSpacing = droneInfoRight.lineSpacing = 1.25f;
+        droneInfo.gameObject.SetActive(false);
+
         accessRow = UIKit.Rect("Access", containerPanel, UIKit.TR, UIKit.TR,
             new Vector2(420f, 26f), new Vector2(-(PadX + 210f), -30f));
 
@@ -309,7 +368,7 @@ public class ContainerUI : MonoBehaviour
         float cH = UIKit.GridHeight(containerRows * Columns, Columns, CellH, GapY);
         float pH = UIKit.GridHeight(playerRows * Columns, Columns, CellH, GapY);
 
-        float containerH = HeaderH + cH + FooterH;
+        float containerH = containerHeaderH + cH + FooterH;
         float playerH    = HeaderH + pH + FooterH;
         float totalH     = containerH + PanelGap + playerH;
 
@@ -325,7 +384,7 @@ public class ContainerUI : MonoBehaviour
         float gx = PadX + (GridW + UIKit.BarSpace) * 0.5f;
 
         containerGrid.SetGridSize(new Vector2(GridW, cH));
-        containerGrid.SetPosition(new Vector2(gx, -HeaderH - cH * 0.5f));
+        containerGrid.SetPosition(new Vector2(gx, -containerHeaderH - cH * 0.5f));
 
         playerGrid.SetGridSize(new Vector2(GridW, pH));
         playerGrid.SetPosition(new Vector2(gx, -HeaderH - pH * 0.5f));
@@ -427,6 +486,7 @@ public class ContainerUI : MonoBehaviour
 
         LayoutPanels();
         RefreshAll();
+        RefreshDroneInfo();
     }
 
     /// <summary>

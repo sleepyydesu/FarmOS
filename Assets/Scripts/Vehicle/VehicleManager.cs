@@ -241,6 +241,13 @@ public class VehicleManager : NetworkBehaviour
         ObserversApplyEnginePower(engineNob, engine.powerLevel);
     }
 
+    /// <summary>Server: tell every client an engine's level (used after loading a save).</summary>
+    public void ServerSyncEnginePower(EngineBlock engine)
+    {
+        if (!IsServerInitialized || engine == null) return;
+        if (TryGetNob(engine, out var nob)) ObserversApplyEnginePower(nob, engine.powerLevel);
+    }
+
     [ObserversRpc(ExcludeServer = true)]
     private void ObserversApplyEnginePower(NetworkObject engineNob, int level)
     {

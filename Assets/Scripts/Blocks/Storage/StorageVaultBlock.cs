@@ -89,7 +89,7 @@ public class StorageVaultBlock : MultiblockBlock
         // one code path for every size, so a lone block and a merged vault are
         // the same object visually.
         foreach (var r in GroupVisuals())
-            if (r != null) r.enabled = false;
+            BlockVisuals.Hide(r, transform);
 
         if (IsController) RefreshShell();
         else ClearShell();

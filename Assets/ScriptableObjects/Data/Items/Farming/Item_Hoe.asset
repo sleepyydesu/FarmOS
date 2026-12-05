@@ -1,0 +1,34 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
+  m_Name: Item_Hoe
+  m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
+  itemName: Hoe
+  description: Tills grass into a 2x2 bed of soil. Aim at the ground to see where
+    it will go (green = OK), click to till, hold and sweep for a row. Right-click
+    soil to turn it back into grass.
+  icon: {fileID: 21300000, guid: cdb1670efd8d13248b496ce80d359ece, type: 3}
+  category: 0
+  maxStack: 1
+  weight: 1.5
+  heldPrefab: {fileID: 874045289843351738, guid: 391f7098ba09329468f77ff9ad829096, type: 3}
+  blockPrefab: {fileID: 0}
+  blockWeight: 10
+  buoyancy: 0
+  blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 3
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
+  toolDurability: 0
+  axeTier: 0

@@ -27,5 +27,7 @@ MonoBehaviour:
   deployablePrefab: {fileID: 0}
   deployHoverHeight: 0.8
   toolBehaviour: 0
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
   toolDurability: 0
   axeTier: 0

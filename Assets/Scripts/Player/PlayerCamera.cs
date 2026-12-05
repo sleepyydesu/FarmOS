@@ -73,7 +73,7 @@ public class PlayerCamera : MonoBehaviour
         cam.enabled = true;
         cam.tag     = "MainCamera";
         yRotation   = transform.eulerAngles.y; // start from current facing
-        LockCursor(true);
+        UICursorState.Refresh();
         SetFirstPerson(true);
     }
 
@@ -83,9 +83,11 @@ public class PlayerCamera : MonoBehaviour
     {
         if (!active) return;
 
-        bool uiOpen = LaptopUI.IsOpen || InventorySystem.IsInventoryOpen || PartMenuUI.IsOpen;
-        LockCursor(!uiOpen);
-        if (uiOpen) return;
+        // Every window that frees the pointer (chest, drone, laptop, pause, ...)
+        // also stops mouse-look. UICursorState owns the cursor lock itself — this
+        // used to re-lock it every frame and only knew about three windows, so a
+        // chest freed the cursor while the head kept turning.
+        if (UICursorState.WantsPointer) return;
 
         if (InputManager.Instance.ToggleCameraPressed)
             SetFirstPerson(!IsFirstPerson);
@@ -243,9 +245,5 @@ public class PlayerCamera : MonoBehaviour
 
     // ── Cursor ────────────────────────────────────────────────────────────────
 
-    void LockCursor(bool locked)
-    {
-        Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
-        Cursor.visible   = !locked;
-    }
+    // Cursor lock/visibility is owned by UICursorState (one place, every window).
 }
