@@ -140,7 +140,7 @@ public class MainMenuManager : MonoBehaviour
         }
 
         EnterLoading(WallpaperWorld.WorldName);
-        StartHost();
+        StartAfterWindowOpens(StartHost);
     }
 
     private void StartNewWorld(string worldName, string seedText, Difficulty difficulty)
@@ -154,7 +154,7 @@ public class MainMenuManager : MonoBehaviour
         SaveManager.Ensure().BeginNewWorld(worldName, seed, difficulty);
 
         EnterLoading(SaveManager.Instance != null ? SaveManager.Instance.ActiveWorldName : "World");
-        StartHost();
+        StartAfterWindowOpens(StartHost);
     }
 
     /// <summary>Decodes the save, then hosts — in that order (see top of file).</summary>
@@ -169,7 +169,7 @@ public class MainMenuManager : MonoBehaviour
         }
 
         EnterLoading(SaveManager.Instance != null ? SaveManager.Instance.ActiveWorldName : "World");
-        StartHost();
+        StartAfterWindowOpens(StartHost);
     }
 
     private void Join(string ip)
@@ -178,7 +178,7 @@ public class MainMenuManager : MonoBehaviour
         joining = true;
         desktop.multiplayerWindow.SetStatus($"Connecting to {ip}…");
         EnterLoading($"Joining {ip}");
-        InstanceFinder.NetworkManager.ClientManager.StartConnection(ip, port);
+        StartAfterWindowOpens(() => InstanceFinder.NetworkManager.ClientManager.StartConnection(ip, port));
     }
 
     /// <summary>
@@ -192,6 +192,23 @@ public class MainMenuManager : MonoBehaviour
             ? $"{sm.PendingRestore.BlockCount:N0} blocks to rebuild"
             : "";
         desktop.BeginWorldLoad(title, subtitle);
+    }
+
+    /// <summary>
+    /// Starting the host and loading the scene stalls the main thread for a
+    /// moment. Doing it after the loading window has finished its open
+    /// animation means the stall lands on a fully drawn window (bar paused)
+    /// instead of freezing it half-faded over the desktop.
+    /// </summary>
+    private void StartAfterWindowOpens(System.Action start)
+    {
+        StartCoroutine(Co());
+        System.Collections.IEnumerator Co()
+        {
+            yield return ShellAnim.Wait(0.3f);
+            yield return null;   // one more frame so the finished window is actually on screen
+            start();
+        }
     }
 
     /// <summary>Blank → 0 (WorldGenerator picks a random seed). A plain integer is used

@@ -154,6 +154,7 @@ public class CreativeMode : NetworkBehaviour
     private void OnGUI()
     {
         if (!showBadge || !IsActiveLocally) return;
+        if (WallpaperWorld.IsActive) return;   // always creative there; the badge would only get in the way
 
         var style = new GUIStyle(GUI.skin.label)
         {

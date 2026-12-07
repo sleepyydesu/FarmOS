@@ -12,6 +12,18 @@ namespace FarmOS.Shell
         public Text autosaveLabel;
         public ShellCycler sensitivityCycler;
 
+        [Header("Wallpaper world only")]
+        public GameObject wallpaperGroup;
+        public ShellCycler timeOfDayCycler;
+        public ShellCycler sunDirectionCycler;
+        public float heightNormal = 300f;
+        public float heightWallpaper = 452f;
+
+        private static readonly string[] TimeNames  = { "Sunrise", "Morning", "Noon", "Afternoon", "Sunset", "Night" };
+        private static readonly float[]  TimeValues = { 0.27f, 0.36f, 0.5f, 0.62f, 0.73f, 0.95f };
+        private static readonly string[] DirectionNames  = { "North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west" };
+        private static readonly float[]  DirectionValues = { 0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f };
+
         // Same steps as PauseMenu.
         private static readonly float[]  SensitivityValues = { 0.04f, 0.07f, 0.10f, 0.15f, 0.22f, 0.32f };
         private static readonly string[] SensitivityNames  =
@@ -32,7 +44,34 @@ namespace FarmOS.Shell
             sensitivityCycler.Setup(SensitivityNames, NearestSensitivityStep(),
                 i => ControlSettings.MouseSensitivity = SensitivityValues[i]);
 
+            // Sun controls exist only in the wallpaper world, where time stands still.
+            DayNightCycle sun = DayNightCycle.Instance;
+            bool wallpaper = WallpaperWorld.IsActive && sun != null;
+            if (wallpaperGroup != null)
+            {
+                wallpaperGroup.SetActive(wallpaper);
+                var rt = (RectTransform)window.transform;
+                rt.sizeDelta = new Vector2(rt.sizeDelta.x, wallpaper ? heightWallpaper : heightNormal);
+            }
+            if (wallpaper)
+            {
+                int ti = Nearest(TimeValues, sun.timeOfDay);
+                int di = Nearest(DirectionValues, Mathf.Repeat(sun.northOffset, 360f));
+                timeOfDayCycler.Setup(TimeNames, ti, i =>
+                    sun.SetWallpaperSun(TimeValues[i], DirectionValues[sunDirectionCycler.Index]));
+                sunDirectionCycler.Setup(DirectionNames, di, i =>
+                    sun.SetWallpaperSun(sun.timeOfDay, DirectionValues[i]));
+            }
+
             window.Open();
+        }
+
+        private static int Nearest(float[] values, float v)
+        {
+            int best = 0;
+            for (int i = 1; i < values.Length; i++)
+                if (Mathf.Abs(values[i] - v) < Mathf.Abs(values[best] - v)) best = i;
+            return best;
         }
 
         private static int NearestSensitivityStep()

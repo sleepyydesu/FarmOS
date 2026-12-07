@@ -656,6 +656,22 @@ public static class OSShellBuilder
         SettingRow(box, "Mouse sensitivity", 2, out sw.sensitivityCycler, out _);
         Divider(box, -64f, 0f);
         Divider(box, -129f, 0f);
+
+        // Wallpaper world only: where the (stationary) sun is.
+        RectTransform wp = R("WallpaperSun", c);
+        wp.anchorMin = new Vector2(0f, 1f); wp.anchorMax = Vector2.one; wp.pivot = new Vector2(0.5f, 1f);
+        wp.offsetMin = new Vector2(0f, -360f); wp.offsetMax = new Vector2(0f, -210f);
+        sw.wallpaperGroup = wp.gameObject;
+        Text cap = Txt(wp, "Caption", "Wallpaper world", 13, TextMuted);
+        Place(cap.rectTransform, new Vector2(0f, 1f), new Vector2(2f, -2f), new Vector2(300f, 20f));
+        RectTransform box2 = R("Group", wp);
+        box2.anchorMin = new Vector2(0f, 1f); box2.anchorMax = Vector2.one; box2.pivot = new Vector2(0.5f, 1f);
+        box2.offsetMin = new Vector2(0f, -158f); box2.offsetMax = new Vector2(0f, -28f);
+        Img(box2, RowBg, r10, onSelf: true);
+        SettingRow(box2, "Time of day", 0, out sw.timeOfDayCycler, out _);
+        SettingRow(box2, "Sun direction", 1, out sw.sunDirectionCycler, out _);
+        Divider(box2, -64f, 0f);
+        wp.gameObject.SetActive(false);
         return sw;
     }
 

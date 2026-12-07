@@ -39,34 +39,37 @@ public static class WallpaperWorld
     public static bool IsActive;
 
     // ── Size ──────────────────────────────────────────────────────────────────
-    /// <summary>World border (TerrainManager.worldBorderRadius). Six 64 m chunks across.</summary>
-    public const float BorderRadius = 192f;
-    /// <summary>Invisible walls sit this far from the centre on every side (a square).</summary>
-    public const float WallHalfSize = 118f;
+    /// <summary>World border (TerrainManager.worldBorderRadius). Four 64 m chunks across.</summary>
+    public const float BorderRadius = 128f;
+    /// <summary>Invisible walls sit this far from the centre on every side (a square ~128 m across).</summary>
+    public const float WallHalfSize = 64f;
+    /// <summary>Trees also grow this far past the walls, so the view out is forest, not bare ground.</summary>
+    public const float SceneryBeyondWalls = 24f;
 
     // ── Flat build area ───────────────────────────────────────────────────────
-    public const float FlatRadius = 42f;
-    public const float FlatBlend = 14f;
+    public const float FlatRadius = 21f;
+    public const float FlatBlend = 8f;
 
     // ── River ─────────────────────────────────────────────────────────────────
-    public const float RiverHalfWidth = 7f;
-    public const float RiverBank = 11f;   // wide enough that the 2 m terrain grid gives a smooth slope, not a sawtooth
+    public const float RiverHalfWidth = 4.5f;
+    public const float RiverBank = 8f;   // wide enough that the 2 m terrain grid gives a smooth slope, not a sawtooth
 
     // ── Scenery ───────────────────────────────────────────────────────────────
-    public const int TreeCount = 1100;
-    public const int RockCount = 30;
+    public const int TreeCount = 650;
+    public const int RockCount = 14;
     /// <summary>Tighter than survival's 7 m, so the forest reads as a forest.</summary>
     public const float TreeSpacing = 4.5f;
 
     /// <summary>Centre line of the river: it crosses the whole area north of the build circle.</summary>
-    public static float RiverZ(float x) => 74f + 11f * Mathf.Sin(x / 26f) + 4f * Mathf.Sin(x / 9f + 1.3f);
+    public static float RiverZ(float x) => 45f + 4f * Mathf.Sin(x / 15f) + 1.5f * Mathf.Sin(x / 6f + 1.3f);
 
     public static float DistanceToRiver(float x, float z) => Mathf.Abs(z - RiverZ(x));
 
     /// <summary>Where trees and rocks may go: in the forest ring, not on the build area, not in or on the river.</summary>
     public static bool AllowsScenery(Vector3 pos)
     {
-        if (Mathf.Abs(pos.x) > WallHalfSize - 2f || Mathf.Abs(pos.z) > WallHalfSize - 2f) return false;
+        float limit = WallHalfSize + SceneryBeyondWalls;
+        if (Mathf.Abs(pos.x) > limit || Mathf.Abs(pos.z) > limit) return false;
         if (new Vector2(pos.x, pos.z).magnitude < FlatRadius + FlatBlend + 3f) return false;
         if (DistanceToRiver(pos.x, pos.z) < RiverHalfWidth + RiverBank + 1.5f) return false;
         return true;

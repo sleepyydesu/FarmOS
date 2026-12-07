@@ -91,6 +91,15 @@ public class TerrainManager : MonoBehaviour
     // ── Generated data (public for ResourceSpawner etc.) ─────────────────────
 
     public float[,] HeightMap { get; private set; }
+
+    /// <summary>
+    /// True once every pass over the heightmap has finished (islands, biome
+    /// scaling, wallpaper shaping). Generation pauses between passes now so the
+    /// loading window keeps moving; anything that builds terrain from the map
+    /// (TerrainStreamer) must wait for this, not just for HeightMap != null, or
+    /// it builds chunks from half-finished heights.
+    /// </summary>
+    public bool HeightMapReady { get; private set; }
     public float[,] TempMap   { get; private set; }
     public float[,] HumMap    { get; private set; }
     /// <summary>True = this vertex is ocean (not inside any island radius).</summary>
@@ -149,6 +158,8 @@ public class TerrainManager : MonoBehaviour
     /// smoothly and the app doesn't hard-freeze during the slow part of world generation.</summary>
     public System.Collections.IEnumerator InitRoutine()
     {
+        HeightMapReady = false;
+
         // The wallpaper world is a few chunks across instead of 8 km.
         if (WallpaperWorld.IsActive) worldBorderRadius = WallpaperWorld.BorderRadius;
 
@@ -160,25 +171,46 @@ public class TerrainManager : MonoBehaviour
 
         int totalRes = (ChunkResolution - 1) * chunksX + 1;
 
-        // 1. Place islands
-        Islands = PlaceIslands(noiseSettings.seed);
+        // Steps 1-4 are pure maths over big arrays (~16 M cells for the 8 km
+        // world) and used to block the main thread for seconds, freezing the
+        // loading window mid-animation. They run on a worker thread now; if
+        // that ever fails (e.g. a Unity API refusing to run off the main
+        // thread) the same work runs here instead.
+        void Heavy()
+        {
+            // 1. Place islands
+            Islands = PlaceIslands(noiseSettings.seed);
 
-        // 2. Build noise maps
-        float[,] rawNoise = NoiseMap.Generate(totalRes, totalRes, noiseSettings);
-        TempMap           = NoiseMap.Generate(totalRes, totalRes, OffsetSeed(tempSettings,     1));
-        HumMap            = NoiseMap.Generate(totalRes, totalRes, OffsetSeed(humiditySettings, 2));
+            // 2. Build noise maps
+            float[,] rawNoise = NoiseMap.Generate(totalRes, totalRes, noiseSettings);
+            TempMap           = NoiseMap.Generate(totalRes, totalRes, OffsetSeed(tempSettings,     1));
+            HumMap            = NoiseMap.Generate(totalRes, totalRes, OffsetSeed(humiditySettings, 2));
 
-        // 3. Build HeightMap + OceanMap from island bumps
-        BuildHeightAndOceanMaps(totalRes, rawNoise);
+            // 3. Build HeightMap + OceanMap from island bumps
+            BuildHeightAndOceanMaps(totalRes, rawNoise);
 
-        // 4. Climate bias so starting island centre is always Forest
-        ApplyForestBias(totalRes);
+            // 4. Climate bias so starting island centre is always Forest
+            ApplyForestBias(totalRes);
+        }
 
-        // 5. Per-biome height scaling
-        ApplyBiomeHeightScale();
+        var heavy = System.Threading.Tasks.Task.Run(Heavy);
+        while (!heavy.IsCompleted) yield return null;
+        if (heavy.IsFaulted)
+        {
+            Debug.LogWarning("TerrainManager: background generation failed, running on the main thread. " +
+                             heavy.Exception?.GetBaseException().Message);
+            Heavy();
+        }
+
+        // 5. Per-biome height scaling (touches the biome table, so main thread,
+        //    but in slices so the loading window keeps moving)
+        var biome = ApplyBiomeHeightScaleRoutine();
+        while (biome.MoveNext()) yield return null;
 
         // 5b. Wallpaper world: flat build circle, forest floor, river.
         if (WallpaperWorld.IsActive) ApplyWallpaperShape(totalRes);
+
+        HeightMapReady = true;
 
         // 6. Chunks.
         ChunksSpawnedCount = 0;
@@ -401,8 +433,12 @@ public class TerrainManager : MonoBehaviour
     {
         float half = (totalRes - 1) * 0.5f * VertexSpacing;
         float waterNorm = WaterLevelNormalized;
-        float blendStart = WallpaperWorld.WallHalfSize + 10f;   // fully shaped up to here
-        float blendEnd   = WallpaperWorld.WallHalfSize + 55f;   // island coast from here
+        // Past the walls (and the strip of trees beyond them) the ground slopes
+        // gently down into the sea, and the river runs out into it. The island
+        // generator's own hills are NOT kept out there: they're much higher than
+        // the shaped forest floor and made a cliff around the play area.
+        float coastStart = WallpaperWorld.WallHalfSize + WallpaperWorld.SceneryBeyondWalls;
+        float coastEnd   = WallpaperWorld.BorderRadius - 6f;
 
         for (int z = 0; z < totalRes; z++)
         for (int x = 0; x < totalRes; x++)
@@ -410,12 +446,13 @@ public class TerrainManager : MonoBehaviour
             float wx = x * VertexSpacing - half;
             float wz = z * VertexSpacing - half;
             float edge = Mathf.Max(Mathf.Abs(wx), Mathf.Abs(wz));
-            if (edge >= blendEnd) continue;
 
             float shaped = WallpaperWorld.ShapeHeight(HeightMap[x, z], wx, wz, waterNorm);
-            float w = 1f - Mathf.SmoothStep(0f, 1f, (edge - blendStart) / (blendEnd - blendStart));
-            HeightMap[x, z] = Mathf.Lerp(HeightMap[x, z], shaped, w);
-            if (w > 0.5f) OceanMap[x, z] = false;
+            float coast = Mathf.SmoothStep(0f, 1f, (edge - coastStart) / (coastEnd - coastStart));
+            float h = Mathf.Lerp(shaped, waterNorm - 0.06f, coast);
+
+            HeightMap[x, z] = Mathf.Clamp01(h);
+            OceanMap[x, z] = coast > 0.5f && h < waterNorm;
         }
     }
 
@@ -444,29 +481,31 @@ public class TerrainManager : MonoBehaviour
 
     // ── Biome height scaling ──────────────────────────────────────────────────
 
-    private void ApplyBiomeHeightScale()
+    /// <summary>Rows per frame for the sliced passes below (~0.5 M cells on the 8 km world).</summary>
+    private const int RowsPerSlice = 128;
+
+    private System.Collections.IEnumerator ApplyBiomeHeightScaleRoutine()
     {
-        if (biomeTable == null) return;
+        if (biomeTable == null) yield break;
 
         int w = HeightMap.GetLength(0);
         int h = HeightMap.GetLength(1);
 
-        // Only scale island terrain — leave ocean floor alone
+        // Only scale island terrain — leave ocean floor alone. Track the island
+        // maximum in the same pass (it used to be a second full pass).
+        float maxIsland = 0f;
         for (int z = 0; z < h; z++)
         {
             for (int x = 0; x < w; x++)
             {
                 if (OceanMap[x, z]) continue;
                 HeightMap[x, z] *= biomeTable.SampleHeightScale(TempMap[x, z], HumMap[x, z]);
+                if (HeightMap[x, z] > maxIsland) maxIsland = HeightMap[x, z];
             }
+            if (z % RowsPerSlice == RowsPerSlice - 1) yield return null;
         }
 
         // Re-normalise island terrain to stay in 0-1 (ocean floor stays at its low value)
-        float maxIsland = 0f;
-        for (int z = 0; z < h; z++)
-            for (int x = 0; x < w; x++)
-                if (!OceanMap[x, z] && HeightMap[x, z] > maxIsland)
-                    maxIsland = HeightMap[x, z];
 
         if (maxIsland > 0f)
             for (int z = 0; z < h; z++)
