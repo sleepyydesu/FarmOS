@@ -889,6 +889,7 @@ public class InventoryUI : MonoBehaviour
         if (Keyboard.current == null || LaptopUI.IsOpen) return false;
         if (searchInput != null && searchInput.isFocused) return false;
         if (ContainerUI.IsOpen) return false;
-        return Keyboard.current.iKey.wasPressedThisFrame;
+        if (PauseMenu.IsOpen) return false;
+        return Keyboard.current.tabKey.wasPressedThisFrame;   // Tab = inventory (Esc is the desktop)
     }
 }

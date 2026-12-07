@@ -279,7 +279,7 @@ namespace FarmOS.OS.Apps
             new P { Text = "A script is just a list of instructions, run from top to bottom. This one prints a greeting, flies the drone up and forward, then brings it back." },
             new CodeBlock { Text = "print(\"Hello, farm!\")\nmove(\"up\", 2)\nmove(\"forward\", 3)\nmove(\"back\", 3)\nmove(\"down\", 2)" },
             new H2 { Text = "3. Run it" },
-            new P { Text = "Press the Run button. The IDE saves your file, sends it to the drone, and everything the script prints appears in the console at the bottom. Press Tab to close the laptop and watch — the drone keeps following the script." },
+            new P { Text = "Press the Run button. The IDE saves your file, sends it to the drone, and everything the script prints appears in the console at the bottom. Press Esc to go back to the game and watch — the drone keeps following the script." },
             new H2 { Text = "4. Break it (really)" },
             new P { Text = "Errors are normal. Try misspelling a direction — the console will tell you the line number and what went wrong. Fixing errors is 90% of programming." },
             new LinkRow { Label = "Next: Python basics", Target = "python-basics" },

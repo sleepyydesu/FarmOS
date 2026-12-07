@@ -11,21 +11,23 @@ namespace FarmOS.OS
     public static class FarmUI
     {
         // ── Palette ─────────────────────────────────────────────────────
-        public static readonly Color Desktop1 = Hex("#10231C");  // wallpaper top
-        public static readonly Color Desktop2 = Hex("#0A1420");  // wallpaper bottom
-        public static readonly Color Taskbar = Hex("#151C26F2");
-        public static readonly Color WindowBg = Hex("#1D2530");
-        public static readonly Color TitleBar = Hex("#242E3B");
-        public static readonly Color PanelBg = Hex("#171E27");
-        public static readonly Color FieldBg = Hex("#12181F");
-        public static readonly Color Border = Hex("#2E3947");
+        // Neutral greys shared with the OS shell (Editor/OSShellBuilder.cs), so
+        // app content sits naturally in the shell's GNOME-style windows.
+        public static readonly Color Desktop1 = Hex("#13291F");  // wallpaper top
+        public static readonly Color Desktop2 = Hex("#081018");  // wallpaper bottom
+        public static readonly Color Taskbar = Hex("#000000EB");
+        public static readonly Color WindowBg = Hex("#242729");
+        public static readonly Color TitleBar = Hex("#2B2E30");
+        public static readonly Color PanelBg = Hex("#1F2224");
+        public static readonly Color FieldBg = Hex("#1A1D1E");
+        public static readonly Color Border = Hex("#3A3E41");
         public static readonly Color Accent = Hex("#7BD88F");   // FarmOS green
         public static readonly Color AccentDim = Hex("#3D6B49");
         public static readonly Color Blue = Hex("#58A6FF");
         public static readonly Color Red = Hex("#FF6B6B");
         public static readonly Color Amber = Hex("#FFC66D");
-        public static readonly Color Text = Hex("#E6EDF3");
-        public static readonly Color TextMuted = Hex("#8B98A5");
+        public static readonly Color Text = Hex("#EDEFF0");
+        public static readonly Color TextMuted = Hex("#9AA3A8");
         public static readonly Color Hover = new Color(1f, 1f, 1f, 0.07f);
 
         public static Color Hex(string hex)

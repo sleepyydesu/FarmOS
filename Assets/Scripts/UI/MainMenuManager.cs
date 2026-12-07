@@ -19,9 +19,10 @@ using UnityEngine;
 
 public class MainMenuManager : MonoBehaviour
 {
-    [Header("Shell (built by FarmOS ▸ UI ▸ Build OS Shell)")]
-    public BootScreen boot;
-    public DesktopShell desktop;
+    // The shell is the persistent OSShell prefab (see OSShell.cs), not part of
+    // this scene, so it's looked up at Start rather than wired in the Inspector.
+    private BootScreen boot;
+    private DesktopShell desktop;
 
     [Header("Settings")]
     [SerializeField] private string gameSceneName = "GameWorld";
@@ -34,6 +35,7 @@ public class MainMenuManager : MonoBehaviour
     private static bool bootedThisRun;
 
     private bool hosting;
+    private bool joining;   // a Join() is in flight (so a Stopped event means it failed)
 
     private void Start()
     {
@@ -45,11 +47,10 @@ public class MainMenuManager : MonoBehaviour
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible   = true;
 
-        if (boot == null || desktop == null)
-        {
-            Debug.LogError("[MainMenu] Shell references missing. Run FarmOS ▸ UI ▸ Build OS Shell with MainMenu open.");
-            return;
-        }
+        OSShell shell = OSShell.Ensure();
+        if (shell == null) return;   // OSShell logs what's missing
+        boot = shell.boot;
+        desktop = shell.desktop;
 
         desktop.PlayWorldRequested   += LoadWorld;
         desktop.CreateWorldRequested += StartNewWorld;
@@ -77,6 +78,16 @@ public class MainMenuManager : MonoBehaviour
     {
         if (InstanceFinder.ClientManager != null)
             InstanceFinder.ClientManager.OnClientConnectionState -= OnClientState;
+
+        // The shell outlives this scene; don't leave it calling into a destroyed menu.
+        if (desktop != null)
+        {
+            desktop.PlayWorldRequested   -= LoadWorld;
+            desktop.CreateWorldRequested -= StartNewWorld;
+            desktop.JoinRequested        -= Join;
+            desktop.LogOutRequested      -= LogOut;
+            desktop.ShutDownRequested    -= ShutDown;
+        }
     }
 
     // ── Shell flow ────────────────────────────────────────────────────────────
@@ -110,7 +121,7 @@ public class MainMenuManager : MonoBehaviour
         // through PendingWorldSettings, so WorldGenerator reads it exactly as before.
         SaveManager.Ensure().BeginNewWorld(worldName, seed, difficulty);
 
-        LoadingScreenController.Show();
+        EnterLoading();
         StartHost();
     }
 
@@ -124,15 +135,26 @@ public class MainMenuManager : MonoBehaviour
             return;
         }
 
-        LoadingScreenController.Show();
+        EnterLoading();
         StartHost();
     }
 
     private void Join(string ip)
     {
+        joining = true;
         desktop.multiplayerWindow.SetStatus($"Connecting to {ip}…");
-        LoadingScreenController.Show(); // hides itself once the synced scene finishes loading
+        EnterLoading(); // the loading screen hides itself once the synced scene finishes loading
         InstanceFinder.NetworkManager.ClientManager.StartConnection(ip, port);
+    }
+
+    /// <summary>
+    /// The desktop goes away under the loading screen. It's persistent now, so
+    /// without this it would still be up (in menu mode) when the world appears.
+    /// </summary>
+    private void EnterLoading()
+    {
+        LoadingScreenController.Show();
+        desktop.HideInstant();
     }
 
     /// <summary>Blank → 0 (WorldGenerator picks a random seed). A plain integer is used
@@ -167,6 +189,7 @@ public class MainMenuManager : MonoBehaviour
     {
         if (args.ConnectionState == LocalConnectionState.Started)
         {
+            joining = false;
             if (hosting) LoadGame();
             else desktop.multiplayerWindow.SetStatus("Connected. Loading world…");
         }
@@ -174,6 +197,10 @@ public class MainMenuManager : MonoBehaviour
         {
             hosting = false;
             LoadingScreenController.Hide(); // in case a join failed before any scene load started
+            if (!joining) return;           // e.g. the host stopping as we come back from a world
+            joining = false;
+            if (!desktop.IsVisible) desktop.Show(AccountServices.Auth.Current);
+            desktop.multiplayerWindow.Open();
             desktop.multiplayerWindow.SetStatus("Couldn't connect. Check the IP and try again.");
         }
     }

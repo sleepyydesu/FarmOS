@@ -201,7 +201,7 @@ public class ContainerUI : MonoBehaviour
 
         bool interact = InputManager.Instance != null && InputManager.Instance.InteractPressed;
         bool escape   = Keyboard.current?.escapeKey.wasPressedThisFrame == true;
-        bool inv      = Keyboard.current?.iKey.wasPressedThisFrame == true;
+        bool inv      = Keyboard.current?.tabKey.wasPressedThisFrame == true;   // the inventory key
 
         if (Time.frameCount != openedFrame && (interact || escape || inv)) { Close(); return; }
 

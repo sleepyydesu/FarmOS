@@ -19,6 +19,8 @@ namespace FarmOS.OS
         public event Action<FarmWindow> Focused;
         public event Action MinimizedChanged;
 
+        public const float HeaderHeight = 48f;
+
         private RectTransform rt;
         private CanvasGroup group;
         private Coroutine anim;
@@ -26,7 +28,7 @@ namespace FarmOS.OS
         // ── Creation ────────────────────────────────────────────────────
         public static FarmWindow Create(Transform windowLayer, string icon, string title, Vector2 size)
         {
-            Image bg = FarmUI.Panel(windowLayer, $"Window - {title}", FarmUI.WindowBg, 10);
+            Image bg = FarmUI.Panel(windowLayer, $"Window - {title}", FarmUI.WindowBg, 14);
             bg.raycastTarget = true;
             var win = bg.gameObject.AddComponent<FarmWindow>();
             win.Title = title;
@@ -39,47 +41,58 @@ namespace FarmOS.OS
 
             win.group = bg.gameObject.AddComponent<CanvasGroup>();
 
-            // subtle border
-            Image border = FarmUI.Panel(bg.transform, "Border", FarmUI.Border, 10);
-            border.raycastTarget = false;
-            FarmUI.Fill((RectTransform)border.transform, -1f);
-            border.transform.SetAsFirstSibling();
-            border.type = Image.Type.Sliced;
+            // Same look as the OS shell's own windows (GNOME-style): thin light
+            // outline, drop shadow, header in the body's colour family with a
+            // centred title and round buttons on the right.
+            var outline = bg.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(1f, 1f, 1f, 0.06f);
+            outline.effectDistance = new Vector2(1f, -1f);
+            var shadow = bg.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.45f);
+            shadow.effectDistance = new Vector2(0f, -6f);
 
-            // ── title bar ──
-            Image bar = FarmUI.Panel(bg.transform, "TitleBar", FarmUI.TitleBar, 10);
+            // ── header bar ──
+            Image bar = FarmUI.Panel(bg.transform, "HeaderBar", FarmUI.TitleBar, 14);
             var barRt = (RectTransform)bar.transform;
             barRt.anchorMin = new Vector2(0f, 1f);
             barRt.anchorMax = new Vector2(1f, 1f);
             barRt.pivot = new Vector2(0.5f, 1f);
-            barRt.offsetMin = new Vector2(0f, -34f);
+            barRt.offsetMin = new Vector2(0f, -HeaderHeight);
             barRt.offsetMax = new Vector2(0f, 0f);
             bar.raycastTarget = true;
             var drag = bar.gameObject.AddComponent<WindowDrag>();
             drag.window = win;
 
-            Text iconT = FarmUI.Label(bar.transform, "Icon", icon, 16, FarmUI.Accent, TextAnchor.MiddleCenter);
-            FarmUI.Place((RectTransform)iconT.transform, new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(22f, 22f));
-            iconT.alignment = TextAnchor.MiddleLeft;
+            Image square = FarmUI.Panel(bar.transform, "SquareBottom", FarmUI.TitleBar);   // hide the lower rounded corners
+            var sqRt = (RectTransform)square.transform;
+            sqRt.anchorMin = Vector2.zero; sqRt.anchorMax = new Vector2(1f, 0f); sqRt.pivot = new Vector2(0.5f, 0f);
+            sqRt.offsetMin = Vector2.zero; sqRt.offsetMax = new Vector2(0f, 14f);
+            square.raycastTarget = false;
 
-            Text titleT = FarmUI.Label(bar.transform, "Title", title, 14, FarmUI.Text, TextAnchor.MiddleLeft, FontStyle.Bold);
-            FarmUI.Place((RectTransform)titleT.transform, new Vector2(0f, 0.5f), new Vector2(38f, 0f), new Vector2(400f, 22f));
+            Image line = FarmUI.Panel(bar.transform, "HeaderLine", new Color(0f, 0f, 0f, 0.35f));
+            var lineRt = (RectTransform)line.transform;
+            lineRt.anchorMin = Vector2.zero; lineRt.anchorMax = new Vector2(1f, 0f); lineRt.pivot = new Vector2(0.5f, 0f);
+            lineRt.offsetMin = Vector2.zero; lineRt.offsetMax = new Vector2(0f, 1f);
+            line.raycastTarget = false;
 
-            Button closeB = FarmUI.TextButton(bar.transform, "Close", "X", 13,
-                new Color(1f, 1f, 1f, 0.06f), FarmUI.Text, win.Close, 6);
-            FarmUI.Place((RectTransform)closeB.transform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(30f, 24f));
-            AddHoverTint(closeB, FarmUI.Red);
+            Text titleT = FarmUI.Label(bar.transform, "Title", title, 15, FarmUI.Text, TextAnchor.MiddleCenter, FontStyle.Bold);
+            FarmUI.Place((RectTransform)titleT.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(400f, 24f));
+            ((RectTransform)titleT.transform).pivot = new Vector2(0.5f, 0.5f);
 
-            Button minB = FarmUI.TextButton(bar.transform, "Minimize", "—", 13,
-                new Color(1f, 1f, 1f, 0.06f), FarmUI.Text, win.ToggleMinimize, 6);
-            FarmUI.Place((RectTransform)minB.transform, new Vector2(1f, 0.5f), new Vector2(-44f, 0f), new Vector2(30f, 24f));
+            Button closeB = FarmUI.TextButton(bar.transform, "Close", "×", 18,
+                FarmUI.Hex("#3A3E41"), FarmUI.Text, win.Close, 13);
+            FarmUI.Place((RectTransform)closeB.transform, new Vector2(1f, 0.5f), new Vector2(-12f, 0f), new Vector2(26f, 26f));
+
+            Button minB = FarmUI.TextButton(bar.transform, "Minimize", "–", 16,
+                FarmUI.Hex("#3A3E41"), FarmUI.Text, win.ToggleMinimize, 13);
+            FarmUI.Place((RectTransform)minB.transform, new Vector2(1f, 0.5f), new Vector2(-46f, 0f), new Vector2(26f, 26f));
 
             // ── content area ──
             RectTransform content = FarmUI.Rect("Content", bg.transform);
             content.anchorMin = Vector2.zero;
             content.anchorMax = Vector2.one;
             content.offsetMin = new Vector2(8f, 8f);
-            content.offsetMax = new Vector2(-8f, -40f);
+            content.offsetMax = new Vector2(-8f, -(HeaderHeight + 6f));
             win.Content = content;
 
             win.PlayOpen();

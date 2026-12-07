@@ -27,12 +27,12 @@ using UnityEngine.UI;
 
 public static class OSShellBuilder
 {
-    private const string RootName   = "OS Shell";
-    private const string SpriteDir  = "Assets/Art/UI/Shell";
-    private const string PrefabDir  = "Assets/Resources/UI";
-    private const string PrefabFile = PrefabDir + "/LoadingScreen.prefab";
+    private const string SpriteDir       = "Assets/Art/UI/Shell";
+    private const string PrefabDir       = "Assets/Resources/UI";
+    private const string ShellPrefabFile = PrefabDir + "/OSShell.prefab";
+    private const string PrefabFile      = PrefabDir + "/LoadingScreen.prefab";
 
-    private static Sprite r2, r6, r10, r14, circle, wallpaper, personIcon, powerIcon;
+    private static Sprite r2, r6, r10, r14, circle, wallpaper, personIcon, powerIcon, noBatteryIcon;
 
     // ── Palette ─────────────────────────────────────────────────────────────
     private static readonly Color Bg          = FarmUI.Hex("#1C1F20");   // boot, login, loading
@@ -55,49 +55,45 @@ public static class OSShellBuilder
 
     public static void Build(bool confirmReplace)
     {
-        var scene = EditorSceneManager.GetActiveScene();
-        if (scene.name != "MainMenu")
-        {
-            EditorUtility.DisplayDialog("Build OS Shell", "Open the MainMenu scene first.", "OK");
+        if (confirmReplace && File.Exists(ShellPrefabFile) && !EditorUtility.DisplayDialog("Rebuild OS Shell?",
+                "This replaces the OSShell and LoadingScreen prefabs. Any edits you made to them will be lost.",
+                "Rebuild", "Cancel"))
             return;
-        }
-
-        GameObject existing = GameObject.Find(RootName);
-        if (existing != null)
-        {
-            if (confirmReplace && !EditorUtility.DisplayDialog("Rebuild OS Shell?",
-                    "This replaces the \"OS Shell\" object and the LoadingScreen prefab. " +
-                    "Any edits you made to them will be lost.",
-                    "Rebuild", "Cancel"))
-                return;
-            Undo.DestroyObjectImmediate(existing);
-        }
 
         LoadSprites();
-        EnsureEventSystem();
+        Directory.CreateDirectory(PrefabDir);
 
-        GameObject rootGo = NewCanvas(RootName, 10);
-        DesktopShell desktop = BuildDesktop(rootGo.transform);
-        BootScreen boot = BuildBoot(rootGo.transform);   // after desktop = drawn on top
+        // The shell is a prefab that OSShell.Ensure() creates once and keeps for
+        // the whole run (menu → world → menu). Edit it in prefab mode.
+        GameObject rootGo = NewCanvas("OSShell", 250);   // above the HUD and inventory (50)
+        var os = rootGo.AddComponent<OSShell>();
+        os.desktop = BuildDesktop(rootGo.transform);
+        os.boot = BuildBoot(rootGo.transform);           // after desktop = drawn on top
+        os.noBatteryIcon = noBatteryIcon;
 
-        // Edit-mode layout: desktop visible so it can be worked on; the boot
-        // layer is switched on by BootScreen.RunBoot at runtime.
-        boot.gameObject.SetActive(false);
+        // Prefab layout: desktop visible so it can be worked on; the boot layer
+        // is switched on by BootScreen.RunBoot at runtime.
+        os.boot.gameObject.SetActive(false);
 
-        var mm = Object.FindFirstObjectByType<MainMenuManager>();
-        if (mm == null) mm = new GameObject("MainMenuManager").AddComponent<MainMenuManager>();
-        Undo.RecordObject(mm, "Wire OS Shell");
-        mm.boot = boot;
-        mm.desktop = desktop;
-        EditorUtility.SetDirty(mm);
-
-        Undo.RegisterCreatedObjectUndo(rootGo, "Build OS Shell");
-        EditorSceneManager.MarkSceneDirty(scene);
+        PrefabUtility.SaveAsPrefabAsset(rootGo, ShellPrefabFile);
+        Object.DestroyImmediate(rootGo);
 
         BuildLoadingScreenPrefab();
+        RemoveOldSceneShell();
 
-        Selection.activeGameObject = rootGo;
-        Debug.Log("[OSShellBuilder] Built OS Shell and LoadingScreen prefab. Save the scene to keep the shell.");
+        Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(ShellPrefabFile);
+        Debug.Log("[OSShellBuilder] Built OSShell and LoadingScreen prefabs in " + PrefabDir);
+    }
+
+    /// <summary>The shell used to live in the MainMenu scene; it's a prefab now.</summary>
+    private static void RemoveOldSceneShell()
+    {
+        var scene = EditorSceneManager.GetActiveScene();
+        GameObject old = GameObject.Find("OS Shell");
+        if (old == null) return;
+        Undo.DestroyObjectImmediate(old);
+        EditorSceneManager.MarkSceneDirty(scene);
+        Debug.Log("[OSShellBuilder] Removed the old in-scene \"OS Shell\" from " + scene.name + ". Save the scene.");
     }
 
     private static GameObject NewCanvas(string name, int sortingOrder)
@@ -239,21 +235,31 @@ public static class OSShellBuilder
         var desk = rt.gameObject.AddComponent<DesktopShell>();
         desk.group = rt.gameObject.AddComponent<CanvasGroup>();
 
-        // Wallpaper. The player-built wallpaper scene renders here later;
-        // until then it's the FarmOS gradient.
+        // Menu mode background. The player-built wallpaper world renders here
+        // later; until then it's the FarmOS gradient.
         RectTransform wall = Stretch(R("Wallpaper", rt));
         Img(wall, Color.white, wallpaper, onSelf: true);
+        desk.wallpaper = wall.gameObject;
+
+        // Game mode background: the running game shows through, darkened.
+        RectTransform dim = Stretch(R("GameDim", rt));
+        Img(dim, new Color(0f, 0f, 0f, 0.55f), null, raycast: true, onSelf: true);
+        desk.gameDim = dim.gameObject;
+        dim.gameObject.SetActive(false);
 
         BuildContinue(rt, desk);
 
+        // Shell windows AND the laptop apps' windows (FarmDesktop puts them here).
         RectTransform windows = Stretch(R("Windows", rt));
-        windows.offsetMax = new Vector2(0f, -32f);
+        windows.offsetMin = new Vector2(0f, 84f);    // above the dock
+        windows.offsetMax = new Vector2(0f, -32f);   // below the top bar
+        desk.windowLayer = windows;
         desk.worldsWindow      = BuildWorldsWindow(windows);
         desk.newWorldWindow    = BuildNewWorldWindow(windows);
         desk.settingsWindow    = BuildSettingsWindow(windows);
         desk.multiplayerWindow = BuildMultiplayerWindow(windows);
 
-        BuildDock(rt, desk);      // above windows, like GNOME's dash
+        BuildDocks(rt, desk);     // above windows, like macOS
         BuildTopBar(rt, desk);
         BuildSystemMenu(rt, desk);
         return desk;
@@ -270,11 +276,39 @@ public static class OSShellBuilder
         desk.clockText = Txt(bar, "Clock", "Dec 7  22:18", 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
         Place(desk.clockText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(240f, 24f));
 
+        // Menu mode: sync state. Game mode: laptop battery (same spot).
         desk.syncText = Txt(bar, "SyncStatus", "Synced", 13, TextMuted, TextAnchor.MiddleRight);
         Place(desk.syncText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-54f, 0f), new Vector2(200f, 24f));
+        BuildBattery(bar, desk);
 
         desk.systemMenuButton = IconButton(bar, "Power", powerIcon);
         Place((RectTransform)desk.systemMenuButton.transform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(36f, 26f));
+    }
+
+    /// <summary>macOS-style battery: "87%" then an outlined cell with a fill and a nub.</summary>
+    private static void BuildBattery(Transform bar, DesktopShell desk)
+    {
+        RectTransform root = Place(R("Battery", bar), new Vector2(1f, 0.5f), new Vector2(-54f, 0f), new Vector2(160f, 24f));
+        desk.batteryRoot = root.gameObject;
+
+        RectTransform body = Place(R("Body", root), new Vector2(1f, 0.5f), new Vector2(-4f, 0f), new Vector2(26f, 13f));
+        Img(body, TextMain, r2, onSelf: true);
+        RectTransform inner = Stretch(R("Inner", body), 1.5f);
+        Img(inner, Color.black, r2, onSelf: true);
+        RectTransform cell = Stretch(R("Cell", inner), 1.5f);
+        RectTransform fill = R("Fill", cell);
+        fill.anchorMin = Vector2.zero; fill.anchorMax = new Vector2(0.8f, 1f);
+        fill.offsetMin = fill.offsetMax = Vector2.zero;
+        desk.batteryFillImage = Img(fill, TextMain, null, onSelf: true);
+        desk.batteryFill = fill;
+
+        RectTransform nub = Place(R("Nub", root), new Vector2(1f, 0.5f), new Vector2(-1f, 0f), new Vector2(2.5f, 5f));
+        Img(nub, TextMain, null, onSelf: true);
+
+        desk.batteryText = Txt(root, "Percent", "80%", 13, TextMain, TextAnchor.MiddleRight);
+        Place(desk.batteryText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-38f, 0f), new Vector2(120f, 20f));
+
+        root.gameObject.SetActive(false);
     }
 
     private static void BuildSystemMenu(Transform parent, DesktopShell desk)
@@ -286,10 +320,10 @@ public static class OSShellBuilder
         desk.systemMenuBlocker = b;
         blocker.gameObject.SetActive(false);
 
-        RectTransform menu = Place(R("SystemMenu", parent), Vector2.one, new Vector2(-8f, -38f), new Vector2(300f, 190f));
+        RectTransform menu = Place(R("SystemMenu", parent), Vector2.one, new Vector2(-8f, -38f), new Vector2(300f, desk.systemMenuHeightMenu));
         Image bg = Img(menu, WindowBg, r14, raycast: true, onSelf: true);
         Elevate(bg.gameObject);
-        desk.systemMenu = menu.gameObject;
+        desk.systemMenu = menu;
 
         Avatar(menu, "Avatar", new Vector2(0f, 1f), new Vector2(16f, -16f), 44f);
         desk.systemMenuName = Txt(menu, "Name", "Guest", 16, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
@@ -299,55 +333,98 @@ public static class OSShellBuilder
 
         Divider(menu, -76f, 12f);
 
-        desk.logOutButton = Ghost(menu, "LogOut", "Log out", 15, TextMain, out Text logOut);
-        Place((RectTransform)desk.logOutButton.transform, new Vector2(0f, 1f), new Vector2(8f, -86f), new Vector2(284f, 40f));
-        LeftAlign(logOut, 14f);
-        desk.logOutLabel = logOut;
+        // Menu mode
+        RectTransform menuRows = Stretch(R("MenuRows", menu));
+        desk.menuModeRows = menuRows.gameObject;
+        desk.logOutButton = MenuRow(menuRows, "LogOut", "Log out", 0, TextMain, out desk.logOutLabel);
+        desk.shutDownButton = MenuRow(menuRows, "ShutDown", "Shut down…", 1, TextMain, out _);
 
-        desk.shutDownButton = Ghost(menu, "ShutDown", "Shut down…", 15, TextMain, out Text shut);
-        Place((RectTransform)desk.shutDownButton.transform, new Vector2(0f, 1f), new Vector2(8f, -132f), new Vector2(284f, 40f));
-        LeftAlign(shut, 14f);
+        // Game mode
+        RectTransform gameRows = Stretch(R("GameRows", menu));
+        desk.gameModeRows = gameRows.gameObject;
+        desk.saveButton = MenuRow(gameRows, "Save", "Save world", 0, TextMain, out _);
+        desk.saveAndQuitButton = MenuRow(gameRows, "SaveAndQuit", "Save and quit to desktop", 1, TextMain, out _);
+        desk.quitButton = MenuRow(gameRows, "QuitWithoutSaving", "Quit without saving", 2, FarmUI.Red, out _);
+        desk.systemStatusText = Txt(gameRows, "Status", "", 13, TextMuted);
+        Place(desk.systemStatusText.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -228f), new Vector2(260f, 36f));
+        desk.systemStatusText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        gameRows.gameObject.SetActive(false);
 
         menu.gameObject.SetActive(false);
     }
 
-    private static void BuildDock(Transform parent, DesktopShell desk)
+    private static Button MenuRow(Transform parent, string name, string label, int index, Color color, out Text labelText)
     {
-        RectTransform dock = Place(R("Dock", parent), new Vector2(0f, 0.5f), new Vector2(10f, -16f), new Vector2(72f, 216f));
-        Img(dock, DockBg, r14, raycast: true, onSelf: true);
-        var vlg = dock.gameObject.AddComponent<VerticalLayoutGroup>();
-        vlg.padding = new RectOffset(10, 10, 12, 12);
-        vlg.spacing = 10f;
-        vlg.childAlignment = TextAnchor.UpperCenter;
-        vlg.childControlWidth = vlg.childControlHeight = false;
-        vlg.childForceExpandWidth = vlg.childForceExpandHeight = false;
-
-        desk.worldsIcon      = DockIcon(dock, "Worlds", "►", out desk.worldsIndicator);
-        desk.multiplayerIcon = DockIcon(dock, "Multiplayer", "↔", out desk.multiplayerIndicator);
-        desk.settingsIcon    = DockIcon(dock, "Settings", "≡", out desk.settingsIndicator);
+        Button btn = Ghost(parent, name, label, 15, color, out labelText);
+        Place((RectTransform)btn.transform, new Vector2(0f, 1f), new Vector2(8f, -86f - index * 46f), new Vector2(284f, 40f));
+        LeftAlign(labelText, 14f);
+        return btn;
     }
 
-    private static Button DockIcon(Transform dock, string label, string glyph, out Graphic indicator)
+    /// <summary>
+    /// Two macOS-style docks along the bottom; DesktopShell shows the one for
+    /// the current mode. Pinned apps, a dot under the ones that are open, and a
+    /// name above the icon on hover.
+    /// </summary>
+    private static void BuildDocks(Transform parent, DesktopShell desk)
     {
-        Button btn = Ghost(dock, "App_" + label, glyph, 26, TextMain, out Text g);
+        RectTransform menuDock = NewDock(parent, "MenuDock");
+        desk.menuDock = menuDock.gameObject;
+        desk.worldsIcon      = DockIcon(menuDock, "Worlds", "►", out desk.worldsIndicator);
+        desk.multiplayerIcon = DockIcon(menuDock, "Multiplayer", "↔", out desk.multiplayerIndicator);
+        desk.settingsIcon    = DockIcon(menuDock, "Settings", "≡", out desk.settingsIndicator);
+
+        RectTransform gameDock = NewDock(parent, "GameDock");
+        desk.gameDock = gameDock.gameObject;
+        desk.ideIcon      = DockIcon(gameDock, "FarmIDE", "</>", out desk.ideIndicator, 18);
+        desk.browserIcon  = DockIcon(gameDock, "FarmNet Browser", "NET", out desk.browserIndicator, 16);
+        desk.upgradesIcon = DockIcon(gameDock, "Upgrades", "▲", out desk.upgradesIndicator);
+        RectTransform sep = R("Separator", gameDock);
+        sep.sizeDelta = new Vector2(1f, 40f);
+        Img(sep, new Color(1f, 1f, 1f, 0.14f), null, onSelf: true);
+        desk.gameSettingsIcon = DockIcon(gameDock, "Settings", "≡", out desk.gameSettingsIndicator);
+        gameDock.gameObject.SetActive(false);
+    }
+
+    private static RectTransform NewDock(Transform parent, string name)
+    {
+        RectTransform dock = Place(R(name, parent), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(200f, 72f));
+        Img(dock, DockBg, r14, raycast: true, onSelf: true);
+        var hlg = dock.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hlg.padding = new RectOffset(10, 10, 10, 10);
+        hlg.spacing = 10f;
+        hlg.childAlignment = TextAnchor.MiddleCenter;
+        hlg.childControlWidth = hlg.childControlHeight = false;
+        hlg.childForceExpandWidth = hlg.childForceExpandHeight = false;
+        dock.gameObject.AddComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+        return dock;
+    }
+
+    private static Button DockIcon(Transform dock, string label, string glyph, out Graphic indicator, int glyphSize = 26)
+    {
+        Button btn = Ghost(dock, "App_" + label, glyph, glyphSize, TextMain, out Text g);
+        g.fontStyle = FontStyle.Bold;
         ((RectTransform)btn.transform).sizeDelta = new Vector2(52f, 52f);
         Img(btn.transform, new Color(1f, 1f, 1f, 0.06f), r10).transform.SetAsFirstSibling();   // resting tile
         Stretch((RectTransform)btn.transform.GetChild(0));
         g.transform.SetAsLastSibling();
 
-        // "Running" dot, left of the icon like Ubuntu's left dock.
-        RectTransform dot = Place(R("Indicator", btn.transform), new Vector2(0f, 0.5f), new Vector2(-8f, 0f), new Vector2(5f, 5f));
+        // "Open" dot under the icon, like macOS.
+        RectTransform dot = R("Indicator", btn.transform);
+        dot.anchorMin = dot.anchorMax = new Vector2(0.5f, 0f);
         dot.pivot = new Vector2(0.5f, 0.5f);
+        dot.anchoredPosition = new Vector2(0f, -5f);
+        dot.sizeDelta = new Vector2(5f, 5f);
         Image dotImg = Img(dot, FarmUI.Accent, circle, onSelf: true);
         dotImg.enabled = false;
         indicator = dotImg;
 
-        // Hover label to the right.
+        // Name above the icon on hover.
         RectTransform tip = R("Tooltip", btn.transform);
-        tip.anchorMin = tip.anchorMax = new Vector2(1f, 0.5f);
-        tip.pivot = new Vector2(0f, 0.5f);
-        tip.anchoredPosition = new Vector2(18f, 0f);
-        tip.sizeDelta = new Vector2(130f, 32f);
+        tip.anchorMin = tip.anchorMax = new Vector2(0.5f, 1f);
+        tip.pivot = new Vector2(0.5f, 0f);
+        tip.anchoredPosition = new Vector2(0f, 18f);
+        tip.sizeDelta = new Vector2(150f, 30f);
         Img(tip, WindowBg, r6, onSelf: true);
         Text t = Txt(tip, "Label", label, 14, TextMain, TextAnchor.MiddleCenter);
         Stretch(t.rectTransform);
@@ -621,7 +698,7 @@ public static class OSShellBuilder
     {
         Directory.CreateDirectory(PrefabDir);
 
-        GameObject go = NewCanvas("LoadingScreen", 100);   // above the menu canvas (10)
+        GameObject go = NewCanvas("LoadingScreen", 300);   // above the OS shell (250)
         var ls = go.AddComponent<LoadingScreenController>();
         ls.group = go.AddComponent<CanvasGroup>();
 
@@ -901,6 +978,29 @@ public static class OSShellBuilder
             float bar = Mathf.Clamp01(5.5f - barDist + 0.5f);
             return Mathf.Max(ring, bar);
         });
+
+        // No battery: battery outline + nub, struck through.
+        noBatteryIcon = IconSprite("NoBatteryIcon", 128, (x, y) =>
+        {
+            float body = RectStroke(x, y, 14f, 38f, 102f, 90f, 8f);
+            float nub = x >= 104f && x <= 114f && y >= 54f && y <= 74f ? 1f : 0f;
+            float slash = Segment(x, y, new Vector2(18f, 18f), new Vector2(110f, 110f), 9f);
+            return Mathf.Max(Mathf.Max(body, nub), slash);
+        });
+    }
+
+    /// <summary>Anti-aliased coverage of a rectangle outline (Chebyshev distance, so square corners).</summary>
+    private static float RectStroke(float x, float y, float x0, float y0, float x1, float y1, float w)
+    {
+        float d = Mathf.Max(Mathf.Max(x0 - x, x - x1), Mathf.Max(y0 - y, y - y1));   // < 0 inside
+        return Mathf.Clamp01(Mathf.Min(d + w, -d) + 0.5f);
+    }
+
+    private static float Segment(float x, float y, Vector2 a, Vector2 b, float w)
+    {
+        Vector2 p = new Vector2(x, y), ab = b - a;
+        float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+        return Mathf.Clamp01(w * 0.5f - Vector2.Distance(p, a + ab * t) + 0.5f);
     }
 
     /// <summary>Anti-aliased coverage of a ring of radius r and thickness w at distance d from its centre.</summary>
