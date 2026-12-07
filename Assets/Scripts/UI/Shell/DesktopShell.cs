@@ -3,9 +3,13 @@
 //
 //   MENU  — main menu. Wallpaper, Continue card, dock: Worlds / Multiplayer /
 //           Settings. Power menu: Log out, Shut down.
-//   GAME  — Esc in a world. The game keeps running behind a dark overlay; dock:
-//           IDE / Browser / Upgrades | Settings; battery in the top bar. Power
-//           menu: Save world, Save & quit, Quit without saving.
+//   GAME  — Esc in a world. The game zooms out into a framed, slightly darker
+//           window (GameWindow) and keeps running; dock: IDE / Browser /
+//           Upgrades | Settings; battery in the top bar. Power menu: Save
+//           world, Save & quit, Quit without saving.
+//
+// Entering a world also goes through GameWindow: the world loads inside a
+// window on the desktop, then zooms to full screen.
 //
 // Pure presentation: every action is raised as an event. MainMenuManager
 // handles the menu ones, PauseMenu the game ones, FarmDesktop opens the apps.
@@ -55,8 +59,17 @@ namespace FarmOS.Shell
 
         [Header("Background")]
         public GameObject wallpaper;        // menu mode
-        public GameObject gameDim;          // game mode: dark overlay over the running game
+        public Image wallpaperImage;
         public ContinueWidget continueWidget;
+        public CanvasGroup continueGroup;
+
+        [Header("Chrome (faded by the game window's zoom)")]
+        public CanvasGroup topBarGroup;
+        public CanvasGroup menuDockGroup;
+        public CanvasGroup gameDockGroup;
+
+        [Header("Game")]
+        public GameWindow gameWindow;
 
         [Header("Dock (menu)")]
         public GameObject menuDock;
@@ -96,6 +109,7 @@ namespace FarmOS.Shell
         public event Action SaveRequested;
         public event Action SaveAndQuitRequested;
         public event Action QuitRequested;
+        public event Action ReturnToGameRequested;   // click on the framed game
 
         public ShellMode Mode { get; private set; } = ShellMode.Menu;
         public bool IsVisible => group.alpha > 0.01f && group.blocksRaycasts;
@@ -106,6 +120,8 @@ namespace FarmOS.Shell
 
         private float nextClockUpdate;
         private Coroutine fade;
+        private bool enterGamePending;
+        private string pendingWorldName;
 
         private void Awake()
         {
@@ -132,6 +148,9 @@ namespace FarmOS.Shell
             newWorldWindow.CreateRequested += (n, s, d) => CreateWorldRequested?.Invoke(n, s, d);
             multiplayerWindow.HostRequested += newWorldWindow.Open;
             multiplayerWindow.JoinRequested += ip => JoinRequested?.Invoke(ip);
+
+            gameWindow.Entered += OnGameWindowEntered;
+            gameWindow.GameClicked += () => ReturnToGameRequested?.Invoke();
         }
 
         /// <summary>Dock click: open the window, or close it if it's already up front.</summary>
@@ -149,6 +168,8 @@ namespace FarmOS.Shell
         {
             SetMode(ShellMode.Menu);
             CloseAllShellWindows();
+            SetMenuBackgroundAlpha(1f);
+            SetChromeAlpha(1f);
 
             bool guest = session == null || session.IsGuest;
             systemMenuName.text = guest ? "Guest" : session.Username;
@@ -173,9 +194,44 @@ namespace FarmOS.Shell
 
         // ── Game mode ──────────────────────────────────────────────────────
 
-        /// <summary>Called when a world starts: switch to game mode, hidden.</summary>
+        /// <summary>The world starts loading inside a window on the desktop.</summary>
+        public void BeginWorldLoad(string title, string subtitle)
+        {
+            CloseAllShellWindows();
+            CloseSystemMenu();
+            SetVisible(true, 0f);
+            gameWindow.BeginLoading(title, subtitle);
+        }
+
+        public void AbortWorldLoad()
+        {
+            if (gameWindow.Current == GameWindow.State.Loading) gameWindow.Abort();
+        }
+
+        /// <summary>
+        /// Called when a world starts (by PauseMenu, once the local player
+        /// exists): switch to game mode, hidden. If the world is still loading
+        /// in its window, this waits until the zoom-in has landed.
+        /// </summary>
         public void EnterGame(string worldName)
         {
+            pendingWorldName = worldName;
+            if (gameWindow.IsBusy) { enterGamePending = true; return; }
+            ApplyEnterGame();
+        }
+
+        private void OnGameWindowEntered()
+        {
+            SetMenuBackgroundAlpha(1f);
+            SetChromeAlpha(1f);
+            if (enterGamePending) ApplyEnterGame();
+            else SetVisible(false, 0f);
+        }
+
+        private void ApplyEnterGame()
+        {
+            enterGamePending = false;
+            string worldName = pendingWorldName;
             SetMode(ShellMode.Game);
             CloseAllShellWindows();
             AuthSession s = AccountServices.Auth.Current;
@@ -185,8 +241,46 @@ namespace FarmOS.Shell
             SetVisible(false, 0f);
         }
 
-        public void ShowInGame()  { UpdateClock(); SetVisible(true, 0.15f); }
-        public void HideInGame()  { CloseSystemMenu(); SetVisible(false, 0.12f); }
+        /// <summary>Esc: the game zooms out into its window on the desktop.</summary>
+        public void ShowInGame()
+        {
+            if (gameWindow.IsBusy) return;
+            UpdateClock();
+            SetChromeAlpha(0f);
+            SetVisible(true, 0f);
+            gameWindow.ZoomOut();
+        }
+
+        /// <summary>Esc again: the game zooms back to full screen and the desktop goes.</summary>
+        public void HideInGame()
+        {
+            if (gameWindow.IsBusy) return;
+            CloseSystemMenu();
+            gameWindow.ZoomIn(() => { SetVisible(false, 0f); SetChromeAlpha(1f); });
+        }
+
+        /// <summary>Leaving a world: drop the game window and the desktop at once.</summary>
+        public void LeaveGame()
+        {
+            enterGamePending = false;
+            gameWindow.ResetToHidden();
+            HideInstant();
+        }
+
+        public void SetMenuBackgroundAlpha(float a)
+        {
+            Color c = wallpaperImage.color;
+            c.a = a;
+            wallpaperImage.color = c;
+            continueGroup.alpha = a;
+        }
+
+        public void SetChromeAlpha(float a)
+        {
+            topBarGroup.alpha = a;
+            menuDockGroup.alpha = a;
+            gameDockGroup.alpha = a;
+        }
 
         public void SetSystemStatus(string message) => systemStatusText.text = message ?? "";
 
@@ -207,8 +301,7 @@ namespace FarmOS.Shell
             Mode = mode;
             bool game = mode == ShellMode.Game;
 
-            wallpaper.SetActive(!game);
-            gameDim.SetActive(game);
+            wallpaper.SetActive(!game);   // in game mode the game itself is behind
             continueWidget.gameObject.SetActive(!game);
             menuDock.SetActive(!game);
             gameDock.SetActive(game);

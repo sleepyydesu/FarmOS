@@ -1,7 +1,7 @@
 // Scripts/UI/PauseMenu.cs
 //
-// The in-game desktop. Esc "zooms out" from the game to the OS shell's desktop
-// in GAME mode: the world keeps running behind a dark overlay, the laptop apps
+// The in-game desktop. Esc zooms the game out into a framed window on the OS
+// shell's desktop (GAME mode; see GameWindow): the world keeps running, the laptop apps
 // (IDE, Browser, Upgrades) open from the dock at the bottom, and Save /
 // Save & quit / Quit without saving live in the power menu (top right).
 //
@@ -31,6 +31,7 @@ public class PauseMenu : MonoBehaviour
     private const string MainMenuScene = "MainMenu";
 
     private DesktopShell desktop;
+    private bool hudShown = true;
 
     // ══════════════════════════════════════════════════════════════════════════
     //  Bootstrap
@@ -84,6 +85,7 @@ public class PauseMenu : MonoBehaviour
         desktop.SaveRequested        += OnSave;
         desktop.SaveAndQuitRequested += OnSaveAndQuit;
         desktop.QuitRequested        += OnQuitWithoutSaving;
+        desktop.ReturnToGameRequested += OnReturnToGame;
 
         SetOpen(false);
     }
@@ -97,7 +99,8 @@ public class PauseMenu : MonoBehaviour
             desktop.SaveRequested        -= OnSave;
             desktop.SaveAndQuitRequested -= OnSaveAndQuit;
             desktop.QuitRequested        -= OnQuitWithoutSaving;
-            desktop.HideInstant();
+            desktop.ReturnToGameRequested -= OnReturnToGame;
+            desktop.LeaveGame();
         }
 
         // App windows hold references into the world we're leaving.
@@ -116,6 +119,11 @@ public class PauseMenu : MonoBehaviour
         if (PlayerInventory.LocalInstance == null) { Destroy(gameObject); return; }
 
         HandleEscape();
+
+        // The HUD follows the desktop's actual visibility, so it comes back
+        // only once the zoom-in has finished (and stays hidden while loading).
+        bool hud = desktop == null || !desktop.IsVisible;
+        if (hud != hudShown) { hudShown = hud; SetHudVisible(hud); }
     }
 
     /// <summary>
@@ -126,6 +134,7 @@ public class PauseMenu : MonoBehaviour
     private void HandleEscape()
     {
         if (Keyboard.current == null || !Keyboard.current.escapeKey.wasPressedThisFrame) return;
+        if (desktop.gameWindow.IsBusy) return;   // mid-load or mid-zoom
 
         if (ContainerUI.IsOpen) return;                                   // it closes itself
         if (PartMenuUI.IsOpen) { PartMenuUI.Instance.Close(); return; }
@@ -156,7 +165,6 @@ public class PauseMenu : MonoBehaviour
             else      desktop.HideInGame();
         }
 
-        SetHudVisible(!open);
         UICursorState.Refresh();
     }
 
@@ -210,10 +218,12 @@ public class PauseMenu : MonoBehaviour
         else UnityEngine.SceneManagement.SceneManager.LoadScene(MainMenuScene);
     }
 
+    private void OnReturnToGame() => SetOpen(false);   // clicked the framed game
+
     private void LeaveWorld()
     {
         IsOpen = false;
         LaptopUI.IsOpen = false;
-        if (desktop != null) desktop.HideInstant();
+        if (desktop != null) desktop.LeaveGame();
     }
 }

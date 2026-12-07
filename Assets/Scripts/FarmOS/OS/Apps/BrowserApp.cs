@@ -267,7 +267,7 @@ namespace FarmOS.OS.Apps
             new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
             new LinkRow { Label = "Energy & batteries", Target = "energy" },
             new LinkRow { Label = "Farming, sprinklers and harvester drones", Target = "farming" },
-            new Note { Text = "Press Tab any time to put the laptop away and watch your drone fly." },
+            new Note { Text = "Press Esc any time to go back to the game and watch your drone fly." },
         };
 
         private List<Block> PageGettingStarted() => new List<Block>

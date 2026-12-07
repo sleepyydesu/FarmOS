@@ -121,7 +121,7 @@ public class MainMenuManager : MonoBehaviour
         // through PendingWorldSettings, so WorldGenerator reads it exactly as before.
         SaveManager.Ensure().BeginNewWorld(worldName, seed, difficulty);
 
-        EnterLoading();
+        EnterLoading(SaveManager.Instance != null ? SaveManager.Instance.ActiveWorldName : "World");
         StartHost();
     }
 
@@ -135,7 +135,7 @@ public class MainMenuManager : MonoBehaviour
             return;
         }
 
-        EnterLoading();
+        EnterLoading(SaveManager.Instance != null ? SaveManager.Instance.ActiveWorldName : "World");
         StartHost();
     }
 
@@ -143,18 +143,21 @@ public class MainMenuManager : MonoBehaviour
     {
         joining = true;
         desktop.multiplayerWindow.SetStatus($"Connecting to {ip}…");
-        EnterLoading(); // the loading screen hides itself once the synced scene finishes loading
+        EnterLoading($"Joining {ip}");
         InstanceFinder.NetworkManager.ClientManager.StartConnection(ip, port);
     }
 
     /// <summary>
-    /// The desktop goes away under the loading screen. It's persistent now, so
-    /// without this it would still be up (in menu mode) when the world appears.
+    /// The world loads inside a window on the desktop (GameWindow), which zooms
+    /// to full screen once it's ready.
     /// </summary>
-    private void EnterLoading()
+    private void EnterLoading(string title)
     {
-        LoadingScreenController.Show();
-        desktop.HideInstant();
+        SaveManager sm = SaveManager.Instance;
+        string subtitle = sm != null && sm.PendingRestore != null
+            ? $"{sm.PendingRestore.BlockCount:N0} blocks to rebuild"
+            : "";
+        desktop.BeginWorldLoad(title, subtitle);
     }
 
     /// <summary>Blank → 0 (WorldGenerator picks a random seed). A plain integer is used
@@ -196,7 +199,7 @@ public class MainMenuManager : MonoBehaviour
         else if (args.ConnectionState == LocalConnectionState.Stopped)
         {
             hosting = false;
-            LoadingScreenController.Hide(); // in case a join failed before any scene load started
+            desktop.AbortWorldLoad();       // in case a join failed before any scene load started
             if (!joining) return;           // e.g. the host stopping as we come back from a world
             joining = false;
             if (!desktop.IsVisible) desktop.Show(AccountServices.Auth.Current);

@@ -78,7 +78,6 @@ public static class OSShellBuilder
         PrefabUtility.SaveAsPrefabAsset(rootGo, ShellPrefabFile);
         Object.DestroyImmediate(rootGo);
 
-        BuildLoadingScreenPrefab();
         RemoveOldSceneShell();
 
         Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(ShellPrefabFile);
@@ -238,16 +237,15 @@ public static class OSShellBuilder
         // Menu mode background. The player-built wallpaper world renders here
         // later; until then it's the FarmOS gradient.
         RectTransform wall = Stretch(R("Wallpaper", rt));
-        Img(wall, Color.white, wallpaper, onSelf: true);
+        desk.wallpaperImage = Img(wall, Color.white, wallpaper, onSelf: true);
         desk.wallpaper = wall.gameObject;
 
-        // Game mode background: the running game shows through, darkened.
-        RectTransform dim = Stretch(R("GameDim", rt));
-        Img(dim, new Color(0f, 0f, 0f, 0.55f), null, raycast: true, onSelf: true);
-        desk.gameDim = dim.gameObject;
-        dim.gameObject.SetActive(false);
-
         BuildContinue(rt, desk);
+        desk.continueGroup = desk.continueWidget.gameObject.AddComponent<CanvasGroup>();
+
+        // The game as a window: loading + zoom in, Esc zoom out. Under the app
+        // windows, the dock and the top bar.
+        desk.gameWindow = BuildGameWindow(rt, desk);
 
         // Shell windows AND the laptop apps' windows (FarmDesktop puts them here).
         RectTransform windows = Stretch(R("Windows", rt));
@@ -262,7 +260,78 @@ public static class OSShellBuilder
         BuildDocks(rt, desk);     // above windows, like macOS
         BuildTopBar(rt, desk);
         BuildSystemMenu(rt, desk);
+
+        desk.topBarGroup   = rt.Find("TopBar").gameObject.AddComponent<CanvasGroup>();
+        desk.menuDockGroup = desk.menuDock.AddComponent<CanvasGroup>();
+        desk.gameDockGroup = desk.gameDock.AddComponent<CanvasGroup>();
         return desk;
+    }
+
+    /// <summary>
+    /// A window frame (header with the world name) around a transparent
+    /// viewport. GameWindow points the game cameras at the viewport, so the
+    /// world renders inside it; the loading panel covers it while loading.
+    /// </summary>
+    private static GameWindow BuildGameWindow(Transform parent, DesktopShell desk)
+    {
+        RectTransform frame = Stretch(R("GameWindow", parent));
+        var gw = frame.gameObject.AddComponent<GameWindow>();
+        gw.desktop = desk;
+        gw.frame = frame;
+        gw.frameGroup = frame.gameObject.AddComponent<CanvasGroup>();
+        gw.frameGroup.alpha = 0f;
+        gw.frameGroup.blocksRaycasts = false;
+        frame.offsetMin = new Vector2(gw.loadingInset.x, gw.loadingInset.y);
+        frame.offsetMax = new Vector2(-gw.loadingInset.z, -gw.loadingInset.w);
+
+        // Header
+        RectTransform header = R("HeaderBar", frame);
+        header.anchorMin = new Vector2(0f, 1f); header.anchorMax = Vector2.one; header.pivot = new Vector2(0.5f, 1f);
+        header.offsetMin = new Vector2(0f, -gw.headerHeight); header.offsetMax = Vector2.zero;
+        Image hb = Img(header, HeaderBg, r14, raycast: true, onSelf: true);
+        Elevate(hb.gameObject);
+        RectTransform square = R("SquareBottom", header);
+        square.anchorMin = Vector2.zero; square.anchorMax = new Vector2(1f, 0f); square.pivot = new Vector2(0.5f, 0f);
+        square.offsetMin = Vector2.zero; square.offsetMax = new Vector2(0f, 14f);
+        Img(square, HeaderBg, null, onSelf: true);
+        gw.header = header;
+        gw.headerGroup = header.gameObject.AddComponent<CanvasGroup>();
+        gw.titleText = Txt(header, "Title", "Island of Bolts", 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
+        Place(gw.titleText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(600f, 24f));
+
+        // Viewport: transparent; the game is rendered here.
+        RectTransform viewport = Stretch(R("Viewport", frame));
+        viewport.offsetMax = new Vector2(0f, -gw.headerHeight);
+        gw.viewport = viewport;
+        gw.viewportDim = Img(viewport, new Color(0f, 0f, 0f, 0f), null, onSelf: true);
+        gw.viewportButton = viewport.gameObject.AddComponent<Button>();
+        gw.viewportButton.transition = Selectable.Transition.None;
+
+        // Loading panel over the viewport
+        RectTransform loading = Stretch(R("Loading", viewport));
+        Img(loading, Bg, null, onSelf: true);
+        gw.loadingGroup = loading.gameObject.AddComponent<CanvasGroup>();
+        gw.loadingGroup.blocksRaycasts = false;
+
+        RectTransform logo = Place(R("Logo", loading), new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(700f, 110f));
+        Text logoText = Txt(logo, "Text", LogoRichText(), 76, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
+        Stretch(logoText.rectTransform);
+
+        RectTransform prog = Place(R("Progress", loading), new Vector2(0.5f, 0.5f), new Vector2(0f, -36f), new Vector2(360f, 60f));
+        gw.barFill = ProgressBar(prog, out gw.statusLabel);
+        gw.statusLabel.text = "Loading world…";
+        gw.statusLabel.fontSize = 17;
+
+        gw.percentLabel = Txt(prog, "Percent", "0%", 13, TextMuted, TextAnchor.MiddleLeft);
+        gw.percentLabel.rectTransform.anchorMin = gw.percentLabel.rectTransform.anchorMax = new Vector2(1f, 1f);
+        gw.percentLabel.rectTransform.pivot = new Vector2(0f, 0.5f);
+        gw.percentLabel.rectTransform.anchoredPosition = new Vector2(12f, -2f);
+        gw.percentLabel.rectTransform.sizeDelta = new Vector2(60f, 20f);
+
+        gw.worldLabel = Txt(loading, "Subtitle", "1,840 blocks to rebuild", 14, TextMuted, TextAnchor.MiddleCenter);
+        Place(gw.worldLabel.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 28f), new Vector2(700f, 22f));
+
+        return gw;
     }
 
     private static void BuildTopBar(Transform parent, DesktopShell desk)
