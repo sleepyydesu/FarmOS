@@ -48,9 +48,24 @@ public class CreativeMode : NetworkBehaviour
 
     // ── Input (client) ────────────────────────────────────────────────────────
 
+    private bool wallpaperRequested;
+
     private void Update()
     {
         if (!IsClientInitialized) return;
+
+        // The wallpaper world is always creative: ask once when the player is
+        // in, and don't let G turn it off there.
+        if (WallpaperWorld.IsActive)
+        {
+            if (!IsActiveLocally && !wallpaperRequested && PlayerInventory.LocalInstance != null)
+            {
+                wallpaperRequested = true;
+                RpcRequestToggle();
+            }
+            return;
+        }
+
         if (Keyboard.current == null || !Keyboard.current.gKey.wasPressedThisFrame) return;
 
         // G is a normal letter: never steal it from a text field or the laptop.
@@ -121,7 +136,7 @@ public class CreativeMode : NetworkBehaviour
         LocalStateChanged?.Invoke();
 
         Debug.Log(isActive
-            ? "[CreativeMode] ON — open the inventory (I) for the full item list. G to leave."
+            ? "[CreativeMode] ON — open the inventory (Tab) for the full item list. G to leave."
             : "[CreativeMode] OFF");
     }
 

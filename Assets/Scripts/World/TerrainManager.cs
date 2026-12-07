@@ -149,6 +149,9 @@ public class TerrainManager : MonoBehaviour
     /// smoothly and the app doesn't hard-freeze during the slow part of world generation.</summary>
     public System.Collections.IEnumerator InitRoutine()
     {
+        // The wallpaper world is a few chunks across instead of 8 km.
+        if (WallpaperWorld.IsActive) worldBorderRadius = WallpaperWorld.BorderRadius;
+
         // Compute chunk grid to cover the world border (square grid, centred)
         float worldDiameter = worldBorderRadius * 2f;
         float chunkWidth    = (ChunkResolution - 1) * VertexSpacing;
@@ -174,6 +177,9 @@ public class TerrainManager : MonoBehaviour
         // 5. Per-biome height scaling
         ApplyBiomeHeightScale();
 
+        // 5b. Wallpaper world: flat build circle, forest floor, river.
+        if (WallpaperWorld.IsActive) ApplyWallpaperShape(totalRes);
+
         // 6. Chunks.
         ChunksSpawnedCount = 0;
 
@@ -196,6 +202,7 @@ public class TerrainManager : MonoBehaviour
 
             Debug.Log($"TerrainManager: streaming on — {LoadedChunkCount} chunks loaded of " +
                       $"{chunksX * chunksZ} possible ({chunkWidth} m each).");
+            if (WallpaperWorld.IsActive) WallpaperWorld.SpawnWalls();
             yield break;
         }
 
@@ -218,6 +225,19 @@ public class TerrainManager : MonoBehaviour
     {
         var list = new List<IslandData>();
         var rng  = new System.Random(seed);
+
+        // Wallpaper world: one island filling the small world, nothing else.
+        if (WallpaperWorld.IsActive)
+        {
+            list.Add(new IslandData
+            {
+                center        = Vector2.zero,
+                radius        = worldBorderRadius * 0.96f,
+                peakHeight    = 0.6f,
+                falloffFactor = 0.2f,
+            });
+            return list;
+        }
 
         // Starting island — always at (0,0), always large.
         // falloffFactor=0.38: inner 62% is flat plateau (930m), outer 38% is coastal slope.
@@ -366,6 +386,36 @@ public class TerrainManager : MonoBehaviour
 
                 HeightMap[x, z] = Mathf.Clamp01(h);
             }
+        }
+    }
+
+    // ── Wallpaper world shaping ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Flattens the build circle, keeps the forest dry and gently hilly, and
+    /// carves the river (see WallpaperWorld). Only inside the walls (plus a
+    /// margin, so the view past them still looks like forest); beyond that the
+    /// island generator's coast is left alone.
+    /// </summary>
+    private void ApplyWallpaperShape(int totalRes)
+    {
+        float half = (totalRes - 1) * 0.5f * VertexSpacing;
+        float waterNorm = WaterLevelNormalized;
+        float blendStart = WallpaperWorld.WallHalfSize + 10f;   // fully shaped up to here
+        float blendEnd   = WallpaperWorld.WallHalfSize + 55f;   // island coast from here
+
+        for (int z = 0; z < totalRes; z++)
+        for (int x = 0; x < totalRes; x++)
+        {
+            float wx = x * VertexSpacing - half;
+            float wz = z * VertexSpacing - half;
+            float edge = Mathf.Max(Mathf.Abs(wx), Mathf.Abs(wz));
+            if (edge >= blendEnd) continue;
+
+            float shaped = WallpaperWorld.ShapeHeight(HeightMap[x, z], wx, wz, waterNorm);
+            float w = 1f - Mathf.SmoothStep(0f, 1f, (edge - blendStart) / (blendEnd - blendStart));
+            HeightMap[x, z] = Mathf.Lerp(HeightMap[x, z], shaped, w);
+            if (w > 0.5f) OceanMap[x, z] = false;
         }
     }
 

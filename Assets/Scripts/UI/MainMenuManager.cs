@@ -43,6 +43,7 @@ public class MainMenuManager : MonoBehaviour
         // holds it has to exist before any button is pressed. It survives the
         // scene load into GameWorld and back out again.
         SaveManager.Ensure();
+        WallpaperWorld.IsActive = false;   // back at the menu: whatever was played last is over
 
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible   = true;
@@ -57,6 +58,7 @@ public class MainMenuManager : MonoBehaviour
         desktop.JoinRequested        += Join;
         desktop.LogOutRequested      += LogOut;
         desktop.ShutDownRequested    += ShutDown;
+        desktop.WallpaperRequested   += OpenWallpaperWorld;
 
         if (InstanceFinder.ClientManager != null)
             InstanceFinder.ClientManager.OnClientConnectionState += OnClientState;
@@ -87,6 +89,7 @@ public class MainMenuManager : MonoBehaviour
             desktop.JoinRequested        -= Join;
             desktop.LogOutRequested      -= LogOut;
             desktop.ShutDownRequested    -= ShutDown;
+            desktop.WallpaperRequested   -= OpenWallpaperWorld;
         }
     }
 
@@ -112,8 +115,37 @@ public class MainMenuManager : MonoBehaviour
 
     // ── World actions ─────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The wallpaper world: a small creative world (WallpaperWorld) in its own
+    /// reserved save slot, created on first open and loaded after that.
+    /// </summary>
+    private void OpenWallpaperWorld()
+    {
+        WallpaperWorld.IsActive = true;
+        SaveManager sm = SaveManager.Ensure();
+
+        if (SaveSlots.Exists(WallpaperWorld.SlotId))
+        {
+            if (!sm.BeginLoadWorld(WallpaperWorld.SlotId))
+            {
+                WallpaperWorld.IsActive = false;
+                desktop.worldsWindow.Open();
+                desktop.worldsWindow.SetStatus("The wallpaper world couldn't be read. Check the log for details.");
+                return;
+            }
+        }
+        else
+        {
+            sm.BeginNewWorld(WallpaperWorld.WorldName, WallpaperWorld.Seed, Difficulty.Easy, WallpaperWorld.SlotId);
+        }
+
+        EnterLoading(WallpaperWorld.WorldName);
+        StartHost();
+    }
+
     private void StartNewWorld(string worldName, string seedText, Difficulty difficulty)
     {
+        WallpaperWorld.IsActive = false;
         int seed = ParseSeed(seedText);
         DifficultySettings.LastUsed = difficulty;
 
@@ -128,6 +160,7 @@ public class MainMenuManager : MonoBehaviour
     /// <summary>Decodes the save, then hosts — in that order (see top of file).</summary>
     private void LoadWorld(string slotId)
     {
+        WallpaperWorld.IsActive = slotId == WallpaperWorld.SlotId;
         if (!SaveManager.Ensure().BeginLoadWorld(slotId))
         {
             desktop.worldsWindow.Open();
@@ -141,6 +174,7 @@ public class MainMenuManager : MonoBehaviour
 
     private void Join(string ip)
     {
+        WallpaperWorld.IsActive = false;
         joining = true;
         desktop.multiplayerWindow.SetStatus($"Connecting to {ip}…");
         EnterLoading($"Joining {ip}");

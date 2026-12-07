@@ -442,6 +442,10 @@ public static class OSShellBuilder
         desk.worldsIcon      = DockIcon(menuDock, "Worlds", "►", out desk.worldsIndicator);
         desk.multiplayerIcon = DockIcon(menuDock, "Multiplayer", "↔", out desk.multiplayerIndicator);
         desk.settingsIcon    = DockIcon(menuDock, "Settings", "≡", out desk.settingsIndicator);
+        RectTransform menuSep = R("Separator", menuDock);
+        menuSep.sizeDelta = new Vector2(1f, 40f);
+        Img(menuSep, new Color(1f, 1f, 1f, 0.14f), null, onSelf: true);
+        desk.wallpaperIcon   = DockIcon(menuDock, "Wallpaper", "□", out _);
 
         RectTransform gameDock = NewDock(parent, "GameDock");
         desk.gameDock = gameDock.gameObject;

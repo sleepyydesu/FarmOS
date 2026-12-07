@@ -93,6 +93,19 @@ public class ResourceSpawner : MonoBehaviour
         // position, a prefab reference and a rotation.
         WorldDeltas.BeginGeneration();
 
+        // Wallpaper world: a forest and a few rocks, no ores, oil or water sources.
+        if (WallpaperWorld.IsActive)
+        {
+            treeCount = WallpaperWorld.TreeCount;
+            rockCount = WallpaperWorld.RockCount;
+            minResourceSpacing = WallpaperWorld.TreeSpacing;
+            TotalItemCount = treeCount + rockCount;
+            ItemsSpawnedCount = 0;
+            foreach (var e in new System.Collections.IEnumerator[] { SpawnTrees(), SpawnRocks() })
+                while (e.MoveNext()) yield return null;
+            yield break;
+        }
+
         int oreTotal = 0;
         if (oreRules != null) foreach (var rule in oreRules) oreTotal += rule.count;
         TotalItemCount   = oreTotal + oilDepositCount + waterSourceCount + treeCount + rockCount;
@@ -234,7 +247,10 @@ public class ResourceSpawner : MonoBehaviour
         while (spawned < treeCount && attempts < treeCount * 20)
         {
             attempts++;
-            Vector3? pos = FindFlatSpot(treeMinHeight, treeMaxHeight, treeMaxSlope);
+            // The wallpaper forest floor is lower than survival hillsides; the
+            // water guard in FindFlatSpot still keeps trees out of the river.
+            float minH = WallpaperWorld.IsActive ? 0f : treeMinHeight;
+            Vector3? pos = FindFlatSpot(minH, treeMaxHeight, treeMaxSlope);
             if (pos == null) continue;
 
             // Pick a random variant, random Y rotation
@@ -336,6 +352,7 @@ public class ResourceSpawner : MonoBehaviour
             float slope = terrain.SampleSlope(pos.x, pos.z);
 
             if (slope > maxSlope) continue;
+            if (WallpaperWorld.IsActive && !WallpaperWorld.AllowsScenery(pos)) continue;
             if (!IsFarEnough(pos)) continue;
             return pos;
         }

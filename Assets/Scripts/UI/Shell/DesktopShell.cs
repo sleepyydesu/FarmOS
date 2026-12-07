@@ -18,6 +18,7 @@
 // whose windows live here keep updating while the player is in the game.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -76,6 +77,7 @@ namespace FarmOS.Shell
         public Button worldsIcon;
         public Button multiplayerIcon;
         public Button settingsIcon;
+        public Button wallpaperIcon;
         public Graphic worldsIndicator;
         public Graphic multiplayerIndicator;
         public Graphic settingsIndicator;
@@ -104,6 +106,7 @@ namespace FarmOS.Shell
         public event Action<string> JoinRequested;
         public event Action LogOutRequested;
         public event Action ShutDownRequested;
+        public event Action WallpaperRequested;      // open the wallpaper world
         // game
         public event Action<string> AppRequested;   // "ide", "browser", "upgrades"
         public event Action SaveRequested;
@@ -117,6 +120,12 @@ namespace FarmOS.Shell
 
         /// <summary>Lets the game dock show which apps are open. Set by FarmDesktop.</summary>
         public static Func<string, bool> IsAppOpen = _ => false;
+
+        /// <summary>Which app ("ide", "browser", "upgrades") a window belongs to, or null. Set by FarmDesktop.</summary>
+        public static Func<GameObject, string> AppIdForWindow = _ => null;
+
+        [Header("Tuck into the dock (Esc back to the game)")]
+        public float tuckSeconds = 0.26f;
 
         private float nextClockUpdate;
         private Coroutine fade;
@@ -138,6 +147,7 @@ namespace FarmOS.Shell
             multiplayerIcon.onClick.AddListener(() => Toggle(multiplayerWindow.window, multiplayerWindow.Open));
             settingsIcon.onClick.AddListener(() => Toggle(settingsWindow.window, settingsWindow.Open));
             gameSettingsIcon.onClick.AddListener(() => Toggle(settingsWindow.window, settingsWindow.Open));
+            if (wallpaperIcon != null) wallpaperIcon.onClick.AddListener(() => WallpaperRequested?.Invoke());
 
             ideIcon.onClick.AddListener(() => AppRequested?.Invoke("ide"));
             browserIcon.onClick.AddListener(() => AppRequested?.Invoke("browser"));
@@ -241,7 +251,7 @@ namespace FarmOS.Shell
             SetVisible(false, 0f);
         }
 
-        /// <summary>Esc: the game zooms out into its window on the desktop.</summary>
+        /// <summary>Esc: the game zooms out into its window on the desktop; open windows pop out of the dock.</summary>
         public void ShowInGame()
         {
             if (gameWindow.IsBusy) return;
@@ -249,14 +259,97 @@ namespace FarmOS.Shell
             SetChromeAlpha(0f);
             SetVisible(true, 0f);
             gameWindow.ZoomOut();
+            StartCoroutine(CoTuck(toDock: false));
         }
 
-        /// <summary>Esc again: the game zooms back to full screen and the desktop goes.</summary>
+        /// <summary>Esc again: open windows tuck into their dock icons while the game zooms back to full screen.</summary>
         public void HideInGame()
         {
             if (gameWindow.IsBusy) return;
             CloseSystemMenu();
-            gameWindow.ZoomIn(() => { SetVisible(false, 0f); SetChromeAlpha(1f); });
+            StartCoroutine(CoTuck(toDock: true));
+            gameWindow.ZoomIn(() =>
+            {
+                SetVisible(false, 0f);
+                SetChromeAlpha(1f);
+                RestoreTucked();   // back in place, ready for the next Esc
+            });
+        }
+
+        // ── Tuck / untuck windows (a small macOS-style "minimise to dock") ──
+
+        private struct Tucked
+        {
+            public RectTransform rt;
+            public CanvasGroup group;
+            public Vector3 pos, scale;
+            public float alpha;
+        }
+
+        private readonly List<Tucked> tucked = new List<Tucked>();
+
+        private IEnumerator CoTuck(bool toDock)
+        {
+            RestoreTucked();
+
+            // Every window that's actually on screen: shell windows and app windows.
+            foreach (Transform child in windowLayer)
+            {
+                if (!child.gameObject.activeInHierarchy) continue;
+                var g = child.GetComponent<CanvasGroup>();
+                if (g == null || g.alpha < 0.01f) continue;
+                var rt = (RectTransform)child;
+                tucked.Add(new Tucked { rt = rt, group = g, pos = rt.localPosition, scale = rt.localScale, alpha = g.alpha });
+            }
+            if (tucked.Count == 0) yield break;
+
+            Canvas.ForceUpdateCanvases();   // dock layout settled, so icon positions are right
+            var targets = new Vector3[tucked.Count];
+            for (int i = 0; i < tucked.Count; i++)
+                targets[i] = windowLayer.InverseTransformPoint(DockTargetFor(tucked[i].rt.gameObject).position);
+
+            yield return ShellAnim.Tween(tuckSeconds, k =>
+            {
+                // toDock: k 0→1 squeezes in; from the dock it runs backwards.
+                float t = toDock ? k : 1f - k;
+                for (int i = 0; i < tucked.Count; i++)
+                {
+                    Tucked w = tucked[i];
+                    if (w.rt == null) continue;
+                    // Squash from the bottom first, then pull toward the icon.
+                    float sy = Mathf.Lerp(1f, 0.06f, Mathf.Clamp01(t * 1.4f));
+                    float sx = Mathf.Lerp(1f, 0.12f, t * t);
+                    w.rt.localScale = new Vector3(w.scale.x * sx, w.scale.y * sy, 1f);
+                    w.rt.localPosition = Vector3.LerpUnclamped(w.pos, targets[i], t * t);
+                    w.group.alpha = Mathf.Lerp(w.alpha, 0f, Mathf.Clamp01((t - 0.55f) / 0.45f));
+                }
+            }, k => k);
+
+            if (!toDock) RestoreTucked();   // landed exactly where they were
+        }
+
+        private void RestoreTucked()
+        {
+            foreach (Tucked w in tucked)
+            {
+                if (w.rt == null) continue;
+                w.rt.localPosition = w.pos;
+                w.rt.localScale = w.scale;
+                w.group.alpha = w.alpha;
+            }
+            tucked.Clear();
+        }
+
+        private Transform DockTargetFor(GameObject window)
+        {
+            if (window == settingsWindow.gameObject) return gameSettingsIcon.transform;
+            switch (AppIdForWindow(window))
+            {
+                case "ide": return ideIcon.transform;
+                case "browser": return browserIcon.transform;
+                case "upgrades": return upgradesIcon.transform;
+                default: return gameDock.transform;
+            }
         }
 
         /// <summary>Leaving a world: drop the game window and the desktop at once.</summary>

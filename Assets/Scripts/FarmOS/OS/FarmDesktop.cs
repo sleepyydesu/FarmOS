@@ -48,6 +48,12 @@ namespace FarmOS.OS
             Instance = this;
             shell = GetComponent<OSShell>();
             DesktopShell.IsAppOpen = id => byApp.TryGetValue(id, out FarmWindow w) && w != null && !w.IsMinimized;
+            DesktopShell.AppIdForWindow = go =>
+            {
+                foreach (var pair in byApp)
+                    if (pair.Value != null && pair.Value.gameObject == go) return pair.Key;
+                return null;
+            };
             shell.desktop.AppRequested += ToggleApp;
         }
 

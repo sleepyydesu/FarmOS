@@ -14,6 +14,11 @@
 // (Camera.rect) is set to the window's content rect each frame, so the world
 // is genuinely rendered in that rectangle and keeps running. A backdrop camera
 // clears the rest of the screen to the desktop colour behind it.
+//
+// THE BACKDROP CAMERA ALSO RUNS ON ITS OWN whenever no game camera covers the
+// whole screen — e.g. between the menu scene unloading and the player camera
+// spawning. Without it the editor shows "No cameras rendering" and a build
+// shows smeared garbage behind the UI for that moment.
 using System;
 using System.Collections;
 using FishNet;
@@ -68,7 +73,9 @@ namespace FarmOS.Shell
         public event Action GameClicked;
 
         private Camera backdrop;
+        private bool forceBackdrop;    // framed / zooming: backdrop clears around the game
         private bool framedViewport;   // game cameras follow the viewport rect
+        private readonly Camera[] cameraBuffer = new Camera[32];
         private Coroutine anim;
 
         // loading progress (moved from the old full-screen loading screen)
@@ -145,6 +152,23 @@ namespace FarmOS.Shell
             // Cameras can appear at any time (the player camera is created when
             // the player spawns), so the viewport is re-applied every frame.
             if (framedViewport) ApplyViewportToCameras();
+
+            EnsureBackdrop();
+            bool want = forceBackdrop || !AnyFullScreenGameCamera();
+            if (backdrop.enabled != want) backdrop.enabled = want;
+        }
+
+        private bool AnyFullScreenGameCamera()
+        {
+            int n = Camera.GetAllCameras(cameraBuffer);
+            for (int i = 0; i < n; i++)
+            {
+                Camera c = cameraBuffer[i];
+                if (c == backdrop || c.targetTexture != null || c.cameraType != CameraType.Game) continue;
+                Rect r = c.rect;
+                if (r.xMin <= 0f && r.yMin <= 0f && r.xMax >= 1f && r.yMax >= 1f) return true;
+            }
+            return false;
         }
 
         private IEnumerator CoRevealAndZoom()
@@ -309,21 +333,22 @@ namespace FarmOS.Shell
 
         private void SetBackdrop(bool on)
         {
-            if (on && backdrop == null)
-            {
-                var go = new GameObject("DesktopBackdropCamera");
-                DontDestroyOnLoad(go);
-                backdrop = go.AddComponent<Camera>();
-                backdrop.clearFlags = CameraClearFlags.SolidColor;
-                backdrop.cullingMask = 0;
-                backdrop.depth = -100f;
-                backdrop.useOcclusionCulling = false;
-            }
-            if (backdrop != null)
-            {
-                backdrop.backgroundColor = backdropColor;
-                backdrop.enabled = on;
-            }
+            EnsureBackdrop();
+            forceBackdrop = on;
+            backdrop.enabled = on || !AnyFullScreenGameCamera();
+        }
+
+        private void EnsureBackdrop()
+        {
+            if (backdrop != null) return;
+            var go = new GameObject("DesktopBackdropCamera");
+            DontDestroyOnLoad(go);
+            backdrop = go.AddComponent<Camera>();
+            backdrop.clearFlags = CameraClearFlags.SolidColor;
+            backdrop.backgroundColor = backdropColor;
+            backdrop.cullingMask = 0;
+            backdrop.depth = -100f;
+            backdrop.useOcclusionCulling = false;
         }
 
         // ══════════════════════════════════════════════════════════════════
