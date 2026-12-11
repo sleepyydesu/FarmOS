@@ -1,7 +1,7 @@
 // Scripts/World/WallpaperWorld.cs
 //
 // The wallpaper world: a small creative-mode world the player builds in, whose
-// view becomes the live desktop background (that part is the next step).
+// view becomes the desktop background (WallpaperSnapshot; a live version is next).
 //
 // It is the normal GameWorld scene with this flag on, so building, creative,
 // saving and syncing all work exactly as in survival. What changes:

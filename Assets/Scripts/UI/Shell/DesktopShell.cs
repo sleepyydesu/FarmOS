@@ -178,6 +178,7 @@ namespace FarmOS.Shell
         {
             SetMode(ShellMode.Menu);
             CloseAllShellWindows();
+            ApplyWallpaper();
             SetMenuBackgroundAlpha(1f);
             SetChromeAlpha(1f);
 
@@ -191,6 +192,23 @@ namespace FarmOS.Shell
             RefreshContinue();
             UpdateClock();
             SetVisible(true, 0f);
+        }
+
+        Sprite defaultWallpaper;
+        bool haveDefaultWallpaper;
+
+        /// <summary>
+        /// Show the picture saved from the wallpaper world, or the built-in
+        /// wallpaper if the player hasn't saved one yet.
+        /// </summary>
+        public void ApplyWallpaper()
+        {
+            if (wallpaperImage == null) return;
+            if (!haveDefaultWallpaper) { defaultWallpaper = wallpaperImage.sprite; haveDefaultWallpaper = true; }
+
+            Sprite snap = WallpaperSnapshot.Load();
+            wallpaperImage.sprite = snap != null ? snap : defaultWallpaper;
+            wallpaperImage.preserveAspect = false;
         }
 
         public void RefreshContinue()

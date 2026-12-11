@@ -197,12 +197,18 @@ public class PauseMenu : MonoBehaviour
         }
 
         bool ok = sm.SaveNow();
+        if (ok && WallpaperWorld.IsActive) WallpaperSnapshot.Capture();
         desktop.SetSystemStatus(ok ? sm.LastSaveSummary : "Save failed. See the log.");
     }
 
     private void OnSaveAndQuit()
     {
         SaveManager sm = SaveManager.Instance;
+
+        // Saving the wallpaper world also updates the desktop background.
+        // Before LeaveWorld, while the world is still loaded.
+        if (sm != null && sm.CanSave && WallpaperWorld.IsActive) WallpaperSnapshot.Capture();
+
         LeaveWorld();
 
         if (sm != null && sm.CanSave) sm.SaveAndQuitToMenu(MainMenuScene);
