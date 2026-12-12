@@ -251,6 +251,9 @@ public class SaveManager : MonoBehaviour
 
             sinceAutosave = 0f;
 
+            // Signed in: back the world up in the background. Never blocks the save.
+            FarmOS.Shell.AccountServices.Sync.WorldSaved(ActiveSlotId);
+
             string size = bytes >= 1024 ? $"{bytes / 1024f:0.0} KB" : $"{bytes} B";
 
             // A partial save has to say so on screen. Finding out that your

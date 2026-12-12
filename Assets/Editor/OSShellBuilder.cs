@@ -175,7 +175,7 @@ public static class OSShellBuilder
 
         Vector2 fieldPos = new Vector2(0f, -156f), fieldSize = new Vector2(300f, 44f);
         card.usernameFocusRing = FocusRing(form, "UsernameFocus", fieldPos, fieldSize);
-        card.usernameField = Field(form, "Username", "Username", bg: Surface);
+        card.usernameField = Field(form, "Username", "Email", bg: Surface);   // email step; reused for the username when creating an account
         Place((RectTransform)card.usernameField.transform, new Vector2(0.5f, 1f), fieldPos, fieldSize);
 
         card.passwordFocusRing = FocusRing(form, "PasswordFocus", fieldPos, fieldSize);
@@ -192,6 +192,10 @@ public static class OSShellBuilder
 
         card.guestButton = Ghost(form, "ContinueAsGuest", "Continue as guest", 15, TextMuted, out _);
         Place((RectTransform)card.guestButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -250f), new Vector2(220f, 32f));
+
+        card.modeButton = Ghost(form, "CreateAccount", "Create an account", 15, FarmUI.Accent, out Text modeLabel);
+        card.modeLabel = modeLabel;
+        Place((RectTransform)card.modeButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -284f), new Vector2(260f, 30f));
 
         card.errorText = Txt(rt, "Error", "", 15, FarmUI.Red, TextAnchor.MiddleCenter);
         Place(card.errorText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -212f), new Vector2(400f, 24f));

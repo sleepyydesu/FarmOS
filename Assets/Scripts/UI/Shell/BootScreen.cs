@@ -180,7 +180,9 @@ namespace FarmOS.Shell
             Task<SyncResult> t = AccountServices.Sync.SyncAllAsync(s, (_, msg) => status(msg));
             yield return ShellAnim.Await(t);
             if (t.Status != TaskStatus.RanToCompletion || !t.Result.Ok)
-                status("Couldn't sync. Your worlds are still on this PC.");
+                status(t.Status == TaskStatus.RanToCompletion && !string.IsNullOrEmpty(t.Result.Error)
+                    ? t.Result.Error
+                    : "Couldn't sync. Your worlds are still on this PC.");
             else if (t.Result.Conflicts > 0)
                 status($"{t.Result.Conflicts} world(s) need your attention");
         }
@@ -289,7 +291,46 @@ namespace FarmOS.Shell
                 result = t.Result.Session;
             }
 
+            void OnSignUp(string email, string username, string pass)
+            {
+                if (busy) return;
+                StartCoroutine(SignUp(email, username, pass));
+            }
+
+            IEnumerator SignUp(string email, string username, string pass)
+            {
+                busy = true;
+                loginCard.SetBusy(true, "Creating your account…");
+                Task<AuthResult> t = AccountServices.Auth.SignUpAsync(email, username, pass);
+                yield return ShellAnim.Await(t);
+                loginCard.SetBusy(false, null);
+                busy = false;
+
+                if (t.Status != TaskStatus.RanToCompletion)
+                {
+                    loginCard.ShowError("Couldn't reach the server. Try again or continue as guest.");
+                    yield break;
+                }
+                if (!string.IsNullOrEmpty(t.Result.Info))
+                {
+                    // Email confirmation: back to signing in, email already filled in.
+                    loginCard.SwitchToSignIn(email);
+                    loginCard.ShowInfo(t.Result.Info);
+                    yield break;
+                }
+                if (!t.Result.Ok)
+                {
+                    loginCard.ShowError(t.Result.Error);
+                    yield break;
+                }
+
+                busy = true;
+                yield return RunSync(t.Result.Session, msg => loginCard.SetBusy(true, msg));
+                result = t.Result.Session;
+            }
+
             loginCard.SignInRequested += OnSignIn;
+            loginCard.SignUpRequested += OnSignUp;
             loginCard.GuestRequested  += OnGuest;
             SetTopBar(true);
             StartCoroutine(ShellAnim.Fade(topBarGroup, 1f, 0.35f));
@@ -298,6 +339,7 @@ namespace FarmOS.Shell
             while (result == null) yield return null;
 
             loginCard.SignInRequested -= OnSignIn;
+            loginCard.SignUpRequested -= OnSignUp;
             loginCard.GuestRequested  -= OnGuest;
             StartCoroutine(ShellAnim.Fade(topBarGroup, 0f, 0.25f));
             yield return loginCard.Hide();

@@ -2,10 +2,11 @@
 // The seam between the OS shell (boot screen, login card, desktop) and whatever
 // actually handles accounts and cloud saves.
 //
-// The shell only ever talks to IAuthService and IWorldSyncService. Today both are
-// OFFLINE stand-ins so the UI can be built and tested without a backend; the
-// Supabase versions (feature/in-game-accounts) replace the two assignments in
-// AccountServices and nothing in the UI changes.
+// The shell only ever talks to IAuthService and IWorldSyncService. With a
+// Resources/SupabaseConfig asset they are the real thing (FarmOS.Online:
+// accounts + cloud saves on the launcher's Supabase project); without one they
+// fall back to the OFFLINE stand-ins below, so the UI still works with no
+// backend at all.
 using System;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -17,6 +18,13 @@ namespace FarmOS.Shell
         public string Username;
         public bool   IsGuest;
 
+        /// <summary>Account id and email (null for guests and the offline stand-in).</summary>
+        public string UserId;
+        public string Email;
+
+        /// <summary>A remembered account restored while the server was unreachable: play locally, no sync.</summary>
+        public bool   IsOffline;
+
         public static AuthSession Guest() => new AuthSession { Username = "Guest", IsGuest = true };
     }
 
@@ -25,12 +33,15 @@ namespace FarmOS.Shell
         public readonly bool        Ok;
         public readonly string      Error;
         public readonly AuthSession Session;
+        /// <summary>Not an error, not signed in either: "check your email to confirm".</summary>
+        public readonly string      Info;
 
-        private AuthResult(bool ok, string error, AuthSession session)
-        { Ok = ok; Error = error; Session = session; }
+        private AuthResult(bool ok, string error, AuthSession session, string info = null)
+        { Ok = ok; Error = error; Session = session; Info = info; }
 
         public static AuthResult Success(AuthSession s) => new AuthResult(true, null, s);
         public static AuthResult Fail(string error)     => new AuthResult(false, error, null);
+        public static AuthResult Notice(string info)    => new AuthResult(false, null, null, info);
     }
 
     public readonly struct SyncResult
@@ -51,7 +62,11 @@ namespace FarmOS.Shell
         /// <summary>Restores a remembered session (refresh token). Null when there is none.</summary>
         Task<AuthSession> RestoreSessionAsync();
 
+        /// <summary>Signs in. With Supabase the first argument is the account's email.</summary>
         Task<AuthResult> SignInAsync(string username, string password);
+
+        /// <summary>Creates an account and signs in (or returns a Notice when the email must be confirmed first).</summary>
+        Task<AuthResult> SignUpAsync(string email, string username, string password);
 
         AuthSession ContinueAsGuest();
 
@@ -66,12 +81,40 @@ namespace FarmOS.Shell
         /// called on the main thread.
         /// </summary>
         Task<SyncResult> SyncAllAsync(AuthSession session, Action<float, string> progress);
+
+        /// <summary>
+        /// One world. Before it is opened (allowPull = true) the cloud copy wins
+        /// if it is newer; after a save (allowPull = false) it is only uploaded.
+        /// </summary>
+        Task<SyncResult> SyncWorldAsync(AuthSession session, string slotId, bool allowPull);
+
+        /// <summary>Called after every successful save; uploads in the background.</summary>
+        void WorldSaved(string slotId);
     }
 
     public static class AccountServices
     {
-        public static IAuthService      Auth = new OfflineAuthService();
-        public static IWorldSyncService Sync = new OfflineSyncService();
+        public static IAuthService      Auth;
+        public static IWorldSyncService Sync;
+
+        /// <summary>True when the real backend is in use (a SupabaseConfig asset exists).</summary>
+        public static bool IsOnline { get; private set; }
+
+        static AccountServices()
+        {
+            var client = FarmOS.Online.SupabaseClient.Instance;
+            if (client != null)
+            {
+                Auth = new FarmOS.Online.SupabaseAuthService(client);
+                Sync = new FarmOS.Online.SupabaseWorldSync(client);
+                IsOnline = true;
+            }
+            else
+            {
+                Auth = new OfflineAuthService();
+                Sync = new OfflineSyncService();
+            }
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -116,6 +159,9 @@ namespace FarmOS.Shell
             return AuthResult.Success(Current);
         }
 
+        public Task<AuthResult> SignUpAsync(string email, string username, string password) =>
+            SignInAsync(username, password);
+
         public AuthSession ContinueAsGuest()
         {
             Current = AuthSession.Guest();
@@ -146,5 +192,10 @@ namespace FarmOS.Shell
             progress?.Invoke(1f, "Worlds up to date");
             return new SyncResult(true, 0, 0, 0);
         }
+
+        public Task<SyncResult> SyncWorldAsync(AuthSession session, string slotId, bool allowPull) =>
+            Task.FromResult(new SyncResult(true, 0, 0, 0));
+
+        public void WorldSaved(string slotId) { }
     }
 }

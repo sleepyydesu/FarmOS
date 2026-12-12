@@ -157,8 +157,50 @@ public class MainMenuManager : MonoBehaviour
         StartAfterWindowOpens(StartHost);
     }
 
-    /// <summary>Decodes the save, then hosts — in that order (see top of file).</summary>
+    /// <summary>
+    /// Signed in: bring this world in line with its cloud copy first (another PC
+    /// may have played it since), then load. Offline, a guest, or the server not
+    /// answering within a few seconds: just load what's on this PC.
+    /// </summary>
     private void LoadWorld(string slotId)
+    {
+        AuthSession s = AccountServices.Auth.Current;
+        if (s == null || s.IsGuest || s.IsOffline || slotId == WallpaperWorld.SlotId || !AccountServices.IsOnline)
+        {
+            LoadWorldNow(slotId);
+            return;
+        }
+        StartCoroutine(SyncThenLoad(slotId, s));
+    }
+
+    private System.Collections.IEnumerator SyncThenLoad(string slotId, AuthSession s)
+    {
+        desktop.worldsWindow.SetStatus("Checking the cloud copy…");
+        var t = AccountServices.Sync.SyncWorldAsync(s, slotId, allowPull: true);
+        float giveUp = Time.unscaledTime + 8f;
+        while (!t.IsCompleted && Time.unscaledTime < giveUp) yield return null;
+
+        if (t.IsCompleted && t.Status == System.Threading.Tasks.TaskStatus.RanToCompletion)
+        {
+            SyncResult r = t.Result;
+            if (r.Conflicts > 0)
+            {
+                // Both copies were kept; let the player pick instead of loading one silently.
+                desktop.worldsWindow.Open();
+                desktop.worldsWindow.Refresh();
+                desktop.worldsWindow.SetStatus("This world changed on another PC too — both copies are in the list now.");
+                yield break;
+            }
+            if (!r.Ok) Debug.LogWarning($"[CloudSync] {r.Error} — loading the copy on this PC.");
+        }
+        else Debug.LogWarning("[CloudSync] Cloud check timed out — loading the copy on this PC.");
+
+        desktop.worldsWindow.SetStatus("");
+        LoadWorldNow(slotId);
+    }
+
+    /// <summary>Decodes the save, then hosts — in that order (see top of file).</summary>
+    private void LoadWorldNow(string slotId)
     {
         WallpaperWorld.IsActive = slotId == WallpaperWorld.SlotId;
         if (!SaveManager.Ensure().BeginLoadWorld(slotId))
