@@ -53,6 +53,11 @@ public class BlockPlacer : NetworkBehaviour
         ItemStack stack = inv.GetSlot(hotbarSlot);
         if (stack?.item == null || !stack.item.IsBlock) return;
 
+        // Survival pays one item per block placed; creative is free.
+        bool creative = IsCreative(sender);
+        int budget = creative ? int.MaxValue : stack.amount;
+        if (budget <= 0) return;
+
         GameObject prefab = stack.item.blockPrefab;
         if (prefab == null || cells == null || cells.Length == 0) return;
 
@@ -67,7 +72,8 @@ public class BlockPlacer : NetworkBehaviour
 
         if (IsFlushPrefab(prefab))
         {
-            PlaceFlushMount(prefab, target, cells[0], faceDir, localRotation, lift);
+            MountJointBlock placedMount = PlaceFlushMount(prefab, target, cells[0], faceDir, localRotation, lift);
+            if (placedMount != null && !creative) inv.ServerConsume(hotbarSlot, 1);
             return;
         }
 
@@ -76,6 +82,8 @@ public class BlockPlacer : NetworkBehaviour
 
         foreach (var cell in cells)
         {
+            if (placed >= budget) break;   // ran out of blocks mid-drag
+
             Construct host = target;
             Vector3Int hostCell = cell;
 
@@ -89,7 +97,12 @@ public class BlockPlacer : NetworkBehaviour
 
             if (!host.IsCellFree(hostCell)) continue;
 
-            BaseBlock block = PlaceSingle(prefab, host, hostCell, localRotation);
+            // An item pipe laid against a port turns to run into it.
+            Quaternion rotation = prefab.GetComponent<ItemPipeBlock>() != null
+                ? ItemPipeBlock.AutoRotation(host, hostCell, localRotation)
+                : localRotation;
+
+            BaseBlock block = PlaceSingle(prefab, host, hostCell, rotation);
             if (block == null) continue;
 
             ConstructResolver.OnBlockAdded(block);
@@ -102,7 +115,7 @@ public class BlockPlacer : NetworkBehaviour
 
         if (placed == 0) return;
 
-        // TODO: deduct `placed` from the inventory stack via a server-side method.
+        if (!creative) inv.ServerConsume(hotbarSlot, placed);
 
         if (ConnectivityChecker.Instance != null)
             ConnectivityChecker.Instance.ResolveConstruct(settle);
@@ -114,7 +127,7 @@ public class BlockPlacer : NetworkBehaviour
                                  FishNet.Connection.NetworkConnection sender = null)
     {
         BaseBlock b = GetBlockOrMountAt(worldPos);
-        if (b != null) RemoveBlock(b);
+        if (b != null) RemoveForPlayer(b, sender);
     }
 
     /// <summary>Client requests removing a specific block by construct + cell.</summary>
@@ -124,7 +137,39 @@ public class BlockPlacer : NetworkBehaviour
     {
         Construct c = constructNob != null ? constructNob.GetComponent<Construct>() : null;
         BaseBlock b = c != null ? c.BlockAt(cell) : null;
-        if (b != null) RemoveBlock(b);
+        if (b != null) RemoveForPlayer(b, sender);
+    }
+
+    /// <summary>
+    /// A player picking a block up. In survival the block goes back into their
+    /// inventory (and anything bolted to it with it); if there's no room for
+    /// it, it stays where it is. Creative just deletes it.
+    /// </summary>
+    [Server]
+    private void RemoveForPlayer(BaseBlock block, FishNet.Connection.NetworkConnection sender)
+    {
+        // A pod with a drone inside can't be picked up: the drone would have nowhere to be.
+        if (block is DronePodBlock pod && pod.Dock != null && !pod.Dock.IsEmpty)
+        {
+            pod.Dock.ServerTell(sender, "Take the drone out of the pod first.");
+            return;
+        }
+        if (block is DronePodBlock emptyPod && emptyPod.Dock != null) emptyPod.Dock.ServerOrphanDrones();
+
+        PlayerInventory refund = IsCreative(sender) ? null : GetSenderInventory(sender);
+
+        if (refund != null && block.definition != null && refund.ServerAdd(block.definition, 1) > 0)
+            return;   // inventory full: leave the block in place
+
+        RemoveBlock(block, refund, alreadyRefunded: true);
+    }
+
+    /// <summary>Creative is per player and lives on the server; the host calling directly has no connection.</summary>
+    private static bool IsCreative(FishNet.Connection.NetworkConnection conn)
+    {
+        if (CreativeMode.Instance == null) return false;
+        if (conn == null) return CreativeMode.IsActiveLocally;
+        return CreativeMode.Instance.IsCreative(conn);
     }
 
     // ── Placement internals ───────────────────────────────────────────────────
@@ -248,7 +293,14 @@ public class BlockPlacer : NetworkBehaviour
             Debug.LogWarning($"[Save] Cell {cell} was already occupied while restoring — block skipped.");
             return null;
         }
-        return PlaceSingle(prefab, host, cell, localRotation);
+        BaseBlock block = PlaceSingle(prefab, host, cell, localRotation);
+
+        // Live placement indexes the block through ConstructResolver.OnBlockAdded;
+        // a restore skips that (the saved layout is already merged), so index it
+        // here. Without it every loaded block was invisible to position lookups
+        // and could not be removed, built against or merged with.
+        if (block != null) ConstructRegistry.Register(block);
+        return block;
     }
 
     /// <summary>Places one saved flush mount (a bearing) onto its host face.</summary>
@@ -362,16 +414,23 @@ public class BlockPlacer : NetworkBehaviour
 
     // ── Removal ───────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Removes a block. With a refund inventory (a survival player picking it
+    /// up) the block, and any bearing bolted to it, is given back as items.
+    /// </summary>
     [Server]
-    public void RemoveBlock(BaseBlock block)
+    public void RemoveBlock(BaseBlock block, PlayerInventory refund = null, bool alreadyRefunded = false)
     {
         if (block == null) return;
+
+        if (refund != null && !alreadyRefunded && block.definition != null)
+            refund.ServerAdd(block.definition, 1);
 
         Construct host = block.construct;
         Vector3Int cell = block.cell;
 
         // A flush bearing bolted to this block has nothing left to hold on to.
-        RemoveDependentMounts(block);
+        RemoveDependentMounts(block, refund);
 
         block.OnRemoved();
 
@@ -396,7 +455,7 @@ public class BlockPlacer : NetworkBehaviour
     }
 
     [Server]
-    private void RemoveDependentMounts(BaseBlock host)
+    private void RemoveDependentMounts(BaseBlock host, PlayerInventory refund = null)
     {
         if (host?.construct == null) return;
 
@@ -405,7 +464,7 @@ public class BlockPlacer : NetworkBehaviour
         foreach (var mount in host.construct.mounts)
             if (mount != null && mount.HostBlock == host) dependents.Add(mount);
 
-        foreach (var mount in dependents) RemoveBlock(mount);
+        foreach (var mount in dependents) RemoveBlock(mount, refund);
     }
 
     // ── Queries (dictionary lookups, not physics) ─────────────────────────────

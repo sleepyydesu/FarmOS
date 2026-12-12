@@ -57,6 +57,9 @@ public class FluidPipeBlock : PipeBlock
     protected virtual float Width => tubeWidth;
     protected virtual float FlangeScale => 1f;
 
+    /// <summary>The coloured fluid core and bubbles. Item pipes show their parcels instead.</summary>
+    protected virtual bool ShowFluidCore => true;
+
     /// <summary>Where the pipe passes through the middle of its cell (world).</summary>
     protected virtual Vector3 CenterPoint() => transform.position;
 
@@ -142,7 +145,7 @@ public class FluidPipeBlock : PipeBlock
         DrawCenter(center, dirs);
 
         // Bubbles: travel the flow path in → centre → out (see LateUpdate).
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < (ShowFluidCore ? 3 : 0); i++)
             bubbles.Add(WorldBox("Bubble", center, Quaternion.identity, Vector3.one * Width * 0.5f,
                                  FluidMaterials.Opaque(new Color(0.9f, 0.97f, 1f))).transform);
 
@@ -177,6 +180,7 @@ public class FluidPipeBlock : PipeBlock
         g.GetComponent<MeshFilter>().sharedMesh = OpenTubeMesh;
         g.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
+        if (!ShowFluidCore) return;
         GameObject core = WorldBox("Core", mid, rot, new Vector3(Width * 0.55f, Width * 0.55f, len), coreMat);
         core.GetComponent<MeshFilter>().sharedMesh = OpenTubeMesh;
         core.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

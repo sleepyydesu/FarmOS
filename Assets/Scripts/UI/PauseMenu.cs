@@ -128,22 +128,21 @@ public class PauseMenu : MonoBehaviour
 
     /// <summary>
     /// Escape closes the topmost thing. Only when nothing else is up does it
-    /// switch between the game and the desktop. ContainerUI is skipped because
-    /// it handles the key itself.
+    /// switch between the game and the desktop.
+    ///
+    /// The inventory, container and part menu each close themselves on Escape
+    /// (through UIEscape, so only one of us acts per press). While one of them
+    /// is open this leaves the press alone for it. If it already ran this
+    /// frame and closed, the press is consumed and TryConsume below says no.
     /// </summary>
     private void HandleEscape()
     {
-        if (Keyboard.current == null || !Keyboard.current.escapeKey.wasPressedThisFrame) return;
+        if (!UIEscape.PressedThisFrame) return;
         if (desktop.gameWindow.IsBusy) return;   // mid-load or mid-zoom
 
-        if (ContainerUI.IsOpen) return;                                   // it closes itself
-        if (PartMenuUI.IsOpen) { PartMenuUI.Instance.Close(); return; }
+        if (ContainerUI.IsOpen || PartMenuUI.IsOpen || InventorySystem.IsInventoryOpen) return;
 
-        if (InventorySystem.IsInventoryOpen)
-        {
-            InventoryUI.Instance?.SetInventoryOpen(false);
-            return;
-        }
+        if (!UIEscape.TryConsume()) return;      // a window took this press
 
         if (IsOpen && desktop.IsSystemMenuOpen) { desktop.CloseSystemMenu(); return; }
 

@@ -15,7 +15,7 @@ MonoBehaviour:
   itemName: Connector
   description: Click two vehicle parts to wire them together. Right-click clears
     wiring.
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: 613e276c77262824bac63cd6f4c64b50, type: 3}
   category: 0
   maxStack: 1
   weight: 1
@@ -24,6 +24,10 @@ MonoBehaviour:
   blockWeight: 10
   buoyancy: 0
   blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
   toolBehaviour: 1
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
   toolDurability: 0
   axeTier: 0

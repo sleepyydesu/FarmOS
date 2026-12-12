@@ -21,6 +21,9 @@ public class PlayerInteraction : MonoBehaviour
     /// <summary>The drone under the crosshair, if any (right-click opens it).</summary>
     public FarmOS.DroneController AimedDrone { get; private set; }
 
+    /// <summary>The drone pod under the crosshair, if any (right-click or F opens it).</summary>
+    public FarmOS.ChargingDock AimedPod { get; private set; }
+
     void Awake()
     {
         Instance = this;
@@ -50,6 +53,10 @@ public class PlayerInteraction : MonoBehaviour
         if (LaptopUI.IsOpen || InventorySystem.IsInventoryOpen ||
             PartMenuUI.IsOpen || ContainerUI.IsOpen) return;
 
+        // The key press that just closed a window doesn't also open one.
+        if (ContainerUI.LastClosedFrame == Time.frameCount ||
+            PartMenuUI.LastClosedFrame == Time.frameCount) return;
+
         // While driving, PlayerController owns the Interact key (it exits the seat).
         if (PlayerController.Instance != null && PlayerController.Instance.IsSeated) return;
 
@@ -60,6 +67,22 @@ public class PlayerInteraction : MonoBehaviour
         if (AimedDrone != null && InputManager.Instance.RemovePressed)
         {
             ContainerUI.Instance?.Open(AimedDrone);
+            return;
+        }
+
+        // Right-click a pod holding a drone → put the drone in.
+        // Right-click (or F) a pod otherwise → the pod window.
+        ItemDefinition heldItem = InventorySystem.Instance != null ? InventorySystem.Instance.SelectedItem : null;
+        bool buildRemove = InputManager.Instance.RemovePressed && heldItem != null && heldItem.IsBlock;   // right-click with a block = remove it
+        if (AimedPod != null && !buildRemove && (InputManager.Instance.RemovePressed || InputManager.Instance.InteractPressed))
+        {
+            ItemDefinition held = heldItem;
+            bool holdingDrone = held != null && held.deployablePrefab != null &&
+                                held.deployablePrefab.GetComponent<FarmOS.DroneController>() != null;
+            if (InputManager.Instance.RemovePressed && holdingDrone && AimedPod.IsEmpty)
+                AimedPod.RequestInsertFromHotbar(InventorySystem.Instance.SelectedHotbarIndex);
+            else
+                ContainerUI.Instance?.Open(AimedPod);
             return;
         }
 
@@ -89,6 +112,7 @@ public class PlayerInteraction : MonoBehaviour
     void UpdateAimedDrone()
     {
         AimedDrone = null;
+        AimedPod = null;
         Transform cam = CamTransform;
         if (cam == null) return;
 
@@ -102,7 +126,12 @@ public class PlayerInteraction : MonoBehaviour
             if (h.collider.GetComponentInParent<PlayerController>() != null) continue;
             if (h.distance < best) { best = h.distance; bestCol = h.collider; }
         }
-        if (bestCol != null) AimedDrone = bestCol.GetComponentInParent<FarmOS.DroneController>();
+        if (bestCol != null)
+        {
+            AimedDrone = bestCol.GetComponentInParent<FarmOS.DroneController>();
+            if (AimedDrone == null && best <= interactRange * 1.5f)
+                AimedPod = bestCol.GetComponentInParent<FarmOS.ChargingDock>();
+        }
     }
 
     void HandleInteract()

@@ -1,12 +1,16 @@
 // Scripts/Blocks/Storage/StorageVaultBlock.cs
 //
 // One cell of a storage vault: the item-side fluid tank. Place them against each
-// other and they merge into one container, up to 8 on every axis, drawn as a
-// single riveted box by the same procedural-shell approach the tank uses.
+// other and they merge into one container, up to 8 on every axis.
 //
-// VaultPortBlock subclasses this, so a port is a vault block with a hatch on it
-// — the same relationship FluidPortBlock has with FluidTankBlock. That symmetry
-// is not cosmetic: it is why one multiblock core serves both systems.
+// The look (since 2026-12-12): every outer cell face is a slate-blue steel tile
+// — riveted inset panel on the sides, plain ribbed plate on top and bottom —
+// with light steel beams on the box's twelve edges and caps on its corners
+// (Resources/FarmArt/VaultTile, VaultTilePanel, VaultEdge, VaultCorner). A
+// merged vault is visibly N tiles across, so its size is countable.
+//
+// The Vault Hatch (VaultPortBlock) is NOT a vault cell: it is an add-on stuck
+// onto any face, so it never changes the box's shape.
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -79,7 +83,7 @@ public class StorageVaultBlock : MultiblockBlock
     public StorageVaultGroup Vault => group as StorageVaultGroup;
 
     // Only the controller offers a connector dot — a 100-block vault must not be
-    // 100 markers stacked in one place. Ports override this (see VaultPortBlock).
+    // 100 markers stacked in one place.
     public override bool HasConnectionPoint => false;
     public override bool CanConnectTo(VehiclePart other) => false;
 
@@ -169,6 +173,16 @@ public class StorageVaultBlock : MultiblockBlock
         shellRoot.localPosition = inv * (((Vector3)g.size - Vector3.one) * 0.5f * cell);
         shellRoot.localRotation = inv;
 
+        if (HasTileArt)
+        {
+            // Faces of a hatch filling a hole in the box are left open: the hatch
+            // draws its own panel and port there.
+            var skip = new HashSet<Vector3Int>();
+            foreach (var f in g.fillers) skip.Add(f - g.min);
+            BuildLook(shellRoot, g.size, gameObject.layer, skip);
+            return;
+        }
+
         Material panel = FluidMaterials.Opaque(shellColor);
         Material trim  = FluidMaterials.Opaque(trimColor);
 
@@ -245,9 +259,94 @@ public class StorageVaultBlock : MultiblockBlock
         }
 
         // ── Bolts ────────────────────────────────────────────────────────────
-        // Four per front/back face, inside the frame. Cheap detail that sells
-        // the metal, and skippable by zeroing boltColor's alpha for a clean look.
+        // Only without the Blender art; with it, the tiles carry the rivets.
         if (boltColor.a > 0.01f) AddBolts(box, t);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Tiled look (Blender art)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    public static bool HasTileArt => FarmArt.Get("VaultTile") != null && FarmArt.Get("VaultEdge") != null;
+
+    /// <summary>
+    /// Builds the vault look for a box of <paramref name="size"/> cells under
+    /// <paramref name="root"/>, which must sit at the box centre, axis-aligned.
+    /// Shared with the Vault Hatch's housing.
+    /// </summary>
+    public static void BuildLook(Transform root, Vector3Int size, int layer, HashSet<Vector3Int> skipCells = null)
+    {
+        float cell = GridSnap.GridSize;
+        Vector3 box = (Vector3)size * cell;
+        Vector3 half = box * 0.5f;
+
+        // Tiles: one per outer cell face. Sides get the riveted panel, top and
+        // bottom the plain ribbed plate — the way the reference block reads.
+        foreach (Vector3Int n in Construct.CellDirs)
+        {
+            bool vertical = n.y == 0;
+            string model = vertical ? "VaultTilePanel" : "VaultTile";
+            Vector3 up = vertical ? Vector3.up : Vector3.forward;
+            Quaternion rot = Quaternion.LookRotation(n, up);
+
+            // The two in-plane axes of this face.
+            Vector3Int a = n.x != 0 ? new Vector3Int(0, 0, 1) : new Vector3Int(1, 0, 0);
+            Vector3Int b = n.y != 0 ? new Vector3Int(0, 0, 1) : new Vector3Int(0, 1, 0);
+            int na = Mathf.Max(1, a.x * size.x + a.y * size.y + a.z * size.z);
+            int nb = Mathf.Max(1, b.x * size.x + b.y * size.y + b.z * size.z);
+            float faceDist = Mathf.Abs(Vector3.Dot((Vector3)n, half));
+
+            for (int i = 0; i < na; i++)
+                for (int j = 0; j < nb; j++)
+                {
+                    if (skipCells != null && skipCells.Count > 0)
+                    {
+                        Vector3Int along = new(Mathf.Abs(n.x), Mathf.Abs(n.y), Mathf.Abs(n.z));
+                        int edge = n.x + n.y + n.z > 0 ? (along.x * (size.x - 1) + along.y * (size.y - 1) + along.z * (size.z - 1)) : 0;
+                        Vector3Int local = along * edge + a * i + b * j;
+                        if (skipCells.Contains(local)) continue;
+                    }
+
+                    Vector3 p = (Vector3)n * faceDist
+                              + (Vector3)a * ((i + 0.5f) * cell - Vector3.Dot(a, half))
+                              + (Vector3)b * ((j + 0.5f) * cell - Vector3.Dot(b, half));
+                    LookPart(root, model, p, rot, Vector3.one, layer);
+                }
+        }
+
+        // Edge beams: proud of the tiles by a hair so the two never z-fight.
+        const float E = 0.05f, proud = 0.008f;
+        float ox = half.x - E + proud, oy = half.y - E + proud, oz = half.z - E + proud;
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                LookPart(root, "VaultEdge", new Vector3(sx * ox, 0f, sz * oz), Quaternion.identity,
+                         new Vector3(1f, box.y, 1f), layer);
+        for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                LookPart(root, "VaultEdge", new Vector3(0f, sy * oy, sz * oz), Quaternion.Euler(0f, 0f, 90f),
+                         new Vector3(1f, box.x, 1f), layer);
+        for (int sy = -1; sy <= 1; sy += 2)
+            for (int sx = -1; sx <= 1; sx += 2)
+                LookPart(root, "VaultEdge", new Vector3(sx * ox, sy * oy, 0f), Quaternion.Euler(90f, 0f, 0f),
+                         new Vector3(1f, box.z, 1f), layer);
+
+        // Corner caps.
+        const float C = 0.065f, cproud = 0.012f;
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+                for (int sz = -1; sz <= 1; sz += 2)
+                    LookPart(root, "VaultCorner",
+                             new Vector3(sx * (half.x - C + cproud), sy * (half.y - C + cproud), sz * (half.z - C + cproud)),
+                             Quaternion.identity, Vector3.one, layer);
+    }
+
+    private static void LookPart(Transform root, string model, Vector3 localPos, Quaternion localRot, Vector3 scale, int layer)
+    {
+        GameObject a = FarmArt.Spawn(model, root, root.TransformPoint(localPos), root.rotation * localRot,
+                                     Vector3.one, layer);
+        if (a == null) return;
+        // The edge beam is modelled one cell long along Y; stretch it to the box.
+        a.transform.localScale = Vector3.Scale(a.transform.localScale, scale);
     }
 
     /// <summary>

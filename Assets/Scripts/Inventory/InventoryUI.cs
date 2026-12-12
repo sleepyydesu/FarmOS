@@ -138,6 +138,8 @@ public class InventoryUI : MonoBehaviour
         ui.Bind(inventorySystem);
         DontDestroyOnLoad(root);
 
+        Crosshair.Ensure(root.transform);
+
         ItemInfoPanel.Create();
         return ui;
     }
@@ -222,7 +224,7 @@ public class InventoryUI : MonoBehaviour
         RefreshHoveredSlot();
         HandlePointerActions();
 
-        if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+        if (UIEscape.TryConsume())
         {
             if (searchInput != null && searchInput.isFocused) searchInput.DeactivateInputField();
             else SetInventoryOpen(false);
@@ -758,7 +760,10 @@ public class InventoryUI : MonoBehaviour
         switch (hovered.Kind)
         {
             case SlotKind.Creative:
-                CreativeMode.Instance?.RequestGrant(CreativeCatalog.At(hovered.SlotIndex));
+                // Holding something: clicking the catalogue puts it back,
+                // instead of swapping it for the item that was clicked.
+                if (inventory.CursorStack?.item != null) CreativeMode.Instance?.RequestDiscardCursor();
+                else CreativeMode.Instance?.RequestGrant(CreativeCatalog.At(hovered.SlotIndex));
                 break;
 
             case SlotKind.Upgrade:

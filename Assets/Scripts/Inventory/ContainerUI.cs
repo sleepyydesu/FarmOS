@@ -30,6 +30,21 @@ public class ContainerUI : MonoBehaviour
     public static ContainerUI Instance { get; private set; }
     public static bool IsOpen => Instance != null && Instance.target != null;
 
+    /// <summary>True while this window shows <paramref name="block"/> (a chest lid uses it to open instantly).</summary>
+    public static bool IsViewing(Component block) =>
+        Instance != null && Instance.target != null && block != null && Instance.target.gameObject == block.gameObject;
+
+    /// <summary>
+    /// Frame the window last closed. The F press that closes a chest is still
+    /// "pressed" for PlayerInteraction this frame, and the player is still
+    /// looking at the chest, so without this it opened again straight away.
+    /// </summary>
+    public static int LastClosedFrame { get; private set; } = -1;
+
+    /// <summary>The drone-name box has the keyboard (hotkeys must leave letters alone).</summary>
+    public static bool IsTextFocused =>
+        Instance != null && Instance.nameField != null && Instance.nameField.isFocused;
+
     // ── Metrics ───────────────────────────────────────────────────────────────
     private const int   Columns = BackpackUpgrades.Columns;
     private const float CellW   = 74f;
@@ -52,7 +67,10 @@ public class ContainerUI : MonoBehaviour
     private const int MaxDrawnSlots = 300;
 
     // ── State ─────────────────────────────────────────────────────────────────
+    /// <summary>What was opened (a chest, a drone, a pod). Distance and closing follow this.</summary>
     private NetworkObject target;
+    /// <summary>Whose slots the grid shows. The same as target, except for a pod: its drone's hold (or nothing).</summary>
+    private NetworkObject storageTarget;
     private string title = "Container";
     private int slotCount;
 
@@ -85,6 +103,18 @@ public class ContainerUI : MonoBehaviour
     private FarmOS.DroneController drone;
     private float containerHeaderH = HeaderH;
 
+    // Drone pod (only shown when the window is a pod)
+    private const float PodRowH = 122f;
+    private FarmOS.ChargingDock pod;
+    private RectTransform podRow;
+    private Image podSlotIcon;
+    private Text podSlotHint;
+    private InputField nameField;
+    private Text podStatus;
+    private RectTransform pickUpButton;
+    private string podMessage;
+    private float podMessageUntil;
+
     private int builtSlotCount = -1;
     private int builtPlayerSlots = -1;
 
@@ -109,6 +139,7 @@ public class ContainerUI : MonoBehaviour
     private void OnDestroy()
     {
         if (Instance == this) Instance = null;
+        FarmOS.ChargingDock.Message -= OnPodMessage;
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -125,9 +156,13 @@ public class ContainerUI : MonoBehaviour
 
         InventoryUI.Instance?.SetInventoryOpen(false);
 
+        bool reopen = target == nob && pod != null;
+
         target = nob;
-        title = StorageManager.ContainerNameOf(nob);
-        openedFrame = Time.frameCount;
+        pod = nob.GetComponent<FarmOS.ChargingDock>();
+        storageTarget = pod != null ? pod.HousedNob : nob;
+        title = pod != null ? "Drone Pod" : StorageManager.ContainerNameOf(nob);
+        if (!reopen) openedFrame = Time.frameCount;
         slotCount = 0;
         contents.Clear();
 
@@ -135,16 +170,23 @@ public class ContainerUI : MonoBehaviour
         root.gameObject.SetActive(true);
         titleText.text = title.ToUpperInvariant();
 
-        drone = nob.GetComponent<FarmOS.DroneController>();
+        drone = storageTarget != null ? storageTarget.GetComponent<FarmOS.DroneController>() : null;
+        podRow.gameObject.SetActive(pod != null);
         droneInfo.gameObject.SetActive(drone != null);
-        containerHeaderH = HeaderH + (drone != null ? DroneInfoH : 0f);
+        float podH = pod != null ? PodRowH : 0f;
+        droneInfo.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - podH - (DroneInfoH - 12f) * 0.5f + 8f);
+        containerHeaderH = HeaderH + podH + (drone != null ? DroneInfoH : 0f);
+        if (pod != null && nameField != null && !nameField.isFocused)
+            nameField.text = drone != null ? drone.droneName : "";
         RefreshDroneInfo();
+        RefreshPodRow();
 
         BuildAccessRow();
         RebuildSlots();
 
         UICursorState.Refresh();
-        StorageManager.Instance?.RequestOpen(containerBlock);
+        if (storageTarget != null) StorageManager.Instance?.RequestOpen(storageTarget);
+        else StorageManager.Instance?.RequestClose();
     }
 
     public void Close()
@@ -152,8 +194,12 @@ public class ContainerUI : MonoBehaviour
         if (target == null) return;
 
         target = null;
+        storageTarget = null;
+        pod = null;
         drone = null;
         contents.Clear();
+        LastClosedFrame = Time.frameCount;
+        if (nameField != null) nameField.DeactivateInputField();
         InventorySlotUI.SetHoveredSlot(null);
 
         if (root != null) root.gameObject.SetActive(false);
@@ -170,7 +216,7 @@ public class ContainerUI : MonoBehaviour
     public void ApplySnapshot(NetworkObject nob, int count, int[] slotIndices,
                               NetworkItemStack[] netStacks)
     {
-        if (nob == null || nob != target) return;
+        if (nob == null || nob != storageTarget) return;
 
         slotCount = count;
         contents.Clear();
@@ -199,15 +245,156 @@ public class ContainerUI : MonoBehaviour
 
         if (DistanceToTarget() > 8f) { Close(); return; }
 
+        // Typing a drone name: Esc leaves the box, every other key is just text.
+        if (IsTextFocused)
+        {
+            if (UIEscape.TryConsume()) nameField.DeactivateInputField();
+            return;
+        }
+
         bool interact = InputManager.Instance != null && InputManager.Instance.InteractPressed;
-        bool escape   = Keyboard.current?.escapeKey.wasPressedThisFrame == true;
+        bool escape   = Time.frameCount != openedFrame && UIEscape.TryConsume();
         bool inv      = Keyboard.current?.tabKey.wasPressedThisFrame == true;   // the inventory key
 
         if (Time.frameCount != openedFrame && (interact || escape || inv)) { Close(); return; }
 
+        // A pod whose drone came home, left, went in or came out: show what's there now.
+        if (pod != null && pod.HousedNob != storageTarget) { Open(pod); return; }
+
         RefreshHoveredSlot();
         HandlePointerActions();
         if (drone != null && Time.frameCount % 10 == 0) RefreshDroneInfo();
+        if (pod != null && Time.frameCount % 10 == 0) RefreshPodRow();
+    }
+
+    // ── Drone pod ─────────────────────────────────────────────────────────────
+
+    private void OnPodSlotClicked()
+    {
+        if (pod == null) return;
+        ItemStack held = InventorySystem.Instance?.CursorStack;
+        bool holdingDrone = held?.item != null && held.item.deployablePrefab != null &&
+                            held.item.deployablePrefab.GetComponent<FarmOS.DroneController>() != null;
+
+        if (pod.IsEmpty)
+        {
+            if (holdingDrone) pod.RequestInsertFromCursor();
+            else ShowPodMessage("Hold a drone on the cursor and click here to put it in.");
+        }
+        else if (held?.item == null) pod.RequestTakeOut();
+        else ShowPodMessage("Put down what you're holding first.");
+    }
+
+    private void OnNameSubmitted(string text)
+    {
+        if (pod == null || drone == null) return;
+        text = (text ?? "").Trim();
+        if (text.Length == 0 || text == drone.droneName) { nameField.text = drone.droneName; return; }
+        pod.RequestRename(text);
+    }
+
+    private void ShowPodMessage(string text)
+    {
+        podMessage = text;
+        podMessageUntil = Time.unscaledTime + 4f;
+        RefreshPodRow();
+    }
+
+    private void OnPodMessage(FarmOS.ChargingDock from, string text)
+    {
+        if (from == pod) ShowPodMessage(text);
+    }
+
+    private void RefreshPodRow()
+    {
+        if (pod == null || podRow == null) return;
+
+        bool has = !pod.IsEmpty;
+        ItemDefinition droneItem = FarmOS.ChargingDock.DroneItem();
+        podSlotIcon.enabled = has && droneItem != null && droneItem.icon != null;
+        if (podSlotIcon.enabled) podSlotIcon.sprite = droneItem.icon;
+        podSlotHint.text = has ? "" : "EMPTY";
+
+        nameField.interactable = has && drone != null && drone.IsOwnedByLocal;
+        if (!nameField.isFocused) nameField.text = has && drone != null ? drone.droneName : "";
+        ((Text)nameField.placeholder).text = has ? "Name this drone" : "No drone inside";
+        pickUpButton.gameObject.SetActive(!has);
+
+        string port = pod.PortTargetName();
+        string line;
+        if (!string.IsNullOrEmpty(podMessage) && Time.unscaledTime < podMessageUntil)
+            line = $"<color=#ff8a7a>{podMessage}</color>";
+        else if (has)
+            line = (port != null ? $"<color=#9aa0a6>PORT</color>  {port} connected" : "<color=#9aa0a6>PORT</color>  <color=#e8b04a>nothing connected</color> · put a chest or item pipe on the blue port")
+                 + "\n<color=#9aa0a6>Click the drone to take it out (its hold must be empty).</color>";
+        else
+            line = (port != null ? $"<color=#9aa0a6>PORT</color>  {port} connected" : "<color=#9aa0a6>PORT</color>  nothing connected")
+                 + "\n<color=#9aa0a6>Right-click the pod holding a drone, or drop one on the slot.</color>";
+        podStatus.text = line;
+    }
+
+    private void BuildPodRow()
+    {
+        podRow = UIKit.Rect("Pod", containerPanel, UIKit.TL, UIKit.TL,
+            new Vector2(GridW, PodRowH - 16f), new Vector2(PadX + GridW * 0.5f, -HeaderH - (PodRowH - 16f) * 0.5f + 4f));
+
+        // The drone slot
+        var slot = UIKit.Img("Drone Slot", podRow, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
+            new Vector2(CellW, CellH), new Vector2(CellW * 0.5f, 0f), UIKit.SlotWell, true);
+        if (slotNormalSprite != null)
+        {
+            var bg = slot.GetComponent<Image>();
+            bg.sprite = slotNormalSprite; bg.type = Image.Type.Sliced; bg.color = Color.white;
+        }
+        podSlotIcon = UIKit.Icon("Icon", slot, new Vector2(CellW - 16f, CellH - 16f), Vector2.zero);
+        podSlotHint = UIKit.Txt("Hint", slot, "EMPTY", 10, FontStyle.Bold, TextAnchor.MiddleCenter,
+            Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        podSlotHint.color = UIKit.Dim;
+        var btn = slot.gameObject.AddComponent<Button>();
+        btn.targetGraphic = slot.GetComponent<Image>();
+        btn.onClick.AddListener(OnPodSlotClicked);
+
+        // Name
+        float x0 = CellW + 18f;
+        UIKit.Txt("Name Label", podRow, "NAME", 10, FontStyle.Bold, TextAnchor.MiddleLeft,
+            new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(60f, 16f), new Vector2(x0 + 30f, -10f)).color = UIKit.Dim;
+
+        var box = UIKit.Img("Name", podRow, new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(300f, 34f), new Vector2(x0 + 150f, -38f), new Color(0.05f, 0.05f, 0.055f, 1f), true);
+        var phRect = UIKit.Rect("Placeholder", box, Vector2.zero, Vector2.one, new Vector2(-20f, -6f), Vector2.zero);
+        var ph = phRect.gameObject.AddComponent<Text>();
+        ph.font = UIKit.Font; ph.fontSize = 15; ph.fontStyle = FontStyle.Italic;
+        ph.color = new Color(0.45f, 0.45f, 0.47f); ph.alignment = TextAnchor.MiddleLeft; ph.raycastTarget = false;
+        var txtRect = UIKit.Rect("Text", box, Vector2.zero, Vector2.one, new Vector2(-20f, -6f), Vector2.zero);
+        var txt = txtRect.gameObject.AddComponent<Text>();
+        txt.font = UIKit.Font; txt.fontSize = 15; txt.color = Color.white;
+        txt.alignment = TextAnchor.MiddleLeft; txt.supportRichText = false;
+        nameField = box.gameObject.AddComponent<InputField>();
+        nameField.textComponent = txt;
+        nameField.placeholder = ph;
+        nameField.characterLimit = 24;
+        nameField.targetGraphic = box.GetComponent<Image>();
+        nameField.transition = Selectable.Transition.None;
+        nameField.onEndEdit.AddListener(OnNameSubmitted);
+
+        // Pick up the empty pod
+        pickUpButton = UIKit.Img("Pick Up", podRow, new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(150f, 30f), new Vector2(-75f, -38f), new Color(0.13f, 0.13f, 0.14f, 1f), true);
+        var pt = UIKit.Txt("T", pickUpButton, "PICK UP POD", 11, FontStyle.Bold, TextAnchor.MiddleCenter,
+            Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        pt.color = UIKit.Muted;
+        var pb = pickUpButton.gameObject.AddComponent<Button>();
+        pb.targetGraphic = pickUpButton.GetComponent<Image>();
+        pb.onClick.AddListener(() => pod?.RequestPickUp());
+
+        // Status / port / messages
+        podStatus = UIKit.Txt("Status", podRow, "", 12, FontStyle.Normal, TextAnchor.UpperLeft,
+            new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(-(x0), 40f), new Vector2(x0 * 0.5f, 20f));
+        podStatus.supportRichText = true;
+        podStatus.lineSpacing = 1.2f;
+
+        podRow.gameObject.SetActive(false);
+        FarmOS.ChargingDock.Message += OnPodMessage;
     }
 
     /// <summary>The drone read-out above its cargo grid. Battery and script are only known to the owner.</summary>
@@ -217,7 +404,7 @@ public class ContainerUI : MonoBehaviour
 
         bool mine = drone.IsOwnedByLocal;
         string battery = mine
-            ? $"{drone.Energy:0.#} / {drone.MaxEnergy:0}" + (drone.IsCharging ? "  (charging)" : drone.IsDocked ? "  (on dock)" : "")
+            ? $"{drone.Energy:0.#} / {drone.MaxEnergy:0}" + (drone.IsCharging ? "  (charging)" : drone.IsHome ? "  (in its pod)" : "")
             : "—";
 
         string status;
@@ -239,7 +426,7 @@ public class ContainerUI : MonoBehaviour
             $"<color=#9aa0a6>BELOW</color>     {drone.DescribeBelow(true)}";
 
         droneInfoRight.text =
-            $"<color=#9aa0a6>POSITION</color>  {p.x:0.#}, {p.y:0.#}, {p.z:0.#}  (from deploy point)\n" +
+            $"<color=#9aa0a6>POSITION</color>  {p.x:0.#}, {p.y:0.#}, {p.z:0.#}  (from its pod)\n" +
             $"<color=#9aa0a6>FARM TILE</color> {tile.x}, {tile.y}\n" +
             $"<color=#9aa0a6>CARGO</color>     {items} items · {used}/{DroneCargo.Slots} slots";
     }
@@ -315,6 +502,8 @@ public class ContainerUI : MonoBehaviour
         droneInfoLeft.lineSpacing = droneInfoRight.lineSpacing = 1.25f;
         droneInfo.gameObject.SetActive(false);
 
+        BuildPodRow();
+
         accessRow = UIKit.Rect("Access", containerPanel, UIKit.TR, UIKit.TR,
             new Vector2(420f, 26f), new Vector2(-(PadX + 210f), -30f));
 
@@ -366,6 +555,7 @@ public class ContainerUI : MonoBehaviour
             1, MaxPlayerRows);
 
         float cH = UIKit.GridHeight(containerRows * Columns, Columns, CellH, GapY);
+        if (pod != null && storageTarget == null) cH = 0f;   // an empty pod has no hold to show
         float pH = UIKit.GridHeight(playerRows * Columns, Columns, CellH, GapY);
 
         float containerH = containerHeaderH + cH + FooterH;
@@ -551,6 +741,7 @@ public class ContainerUI : MonoBehaviour
     private void HandlePointerActions()
     {
         if (Mouse.current == null || target == null) return;
+        if (storageTarget == null && pod == null) return;
 
         InventorySlotUI hovered = InventorySlotUI.HoveredSlot;
         if (hovered == null || hovered.IsLocked) return;
@@ -567,9 +758,10 @@ public class ContainerUI : MonoBehaviour
 
         if (hovered.IsContainerSlot)
         {
-            if (left && shift) storage.RequestQuickMoveToPlayer(target, hovered.SlotIndex);
-            else if (left)     storage.RequestContainerClick(target, hovered.SlotIndex, false);
-            else if (right)    storage.RequestContainerClick(target, hovered.SlotIndex, true);
+            if (storageTarget == null) return;
+            if (left && shift) storage.RequestQuickMoveToPlayer(storageTarget, hovered.SlotIndex);
+            else if (left)     storage.RequestContainerClick(storageTarget, hovered.SlotIndex, false);
+            else if (right)    storage.RequestContainerClick(storageTarget, hovered.SlotIndex, true);
             return;
         }
 
@@ -588,8 +780,8 @@ public class ContainerUI : MonoBehaviour
     /// </summary>
     public void QuickMoveToContainer(int playerSlotIndex)
     {
-        if (target == null) return;
-        StorageManager.Instance?.RequestQuickMoveToContainer(target, playerSlotIndex);
+        if (storageTarget == null) return;
+        StorageManager.Instance?.RequestQuickMoveToContainer(storageTarget, playerSlotIndex);
     }
 
     // ══════════════════════════════════════════════════════════════════════════

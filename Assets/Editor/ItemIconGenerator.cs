@@ -70,11 +70,27 @@ public static class ItemIconGenerator
                 if (item == null) continue;
                 if (onlyMissing && item.icon != null) { skipped++; continue; }
 
-                GameObject source = SourcePrefabFor(item);
+                // A stand-in model first: tools with nothing to photograph, and
+                // blocks whose real look is built at runtime (chest, vault,
+                // pipes, tank) where the prefab only holds placeholder boxes.
+                GameObject stand  = IconModels.Build(item);
+                GameObject source = stand != null ? stand : SourcePrefabFor(item);
                 if (source == null) { skipped++; continue; }
 
-                Texture2D tex = rig.Render(source);
+                Texture2D tex;
+                try { tex = rig.Render(source); }
+                finally { if (stand != null) Object.DestroyImmediate(stand); }
                 if (tex == null) { skipped++; continue; }
+
+                // A broken render (the pipeline failing, nothing in frame) comes
+                // out fully transparent. Never let that replace a good icon.
+                if (IsBlank(tex))
+                {
+                    Debug.LogWarning($"[ItemIconGenerator] {item.name}: render came out empty — kept the old icon.");
+                    Object.DestroyImmediate(tex);
+                    skipped++;
+                    continue;
+                }
 
                 string path = $"{IconDir}/{item.name}.png";
                 File.WriteAllBytes(path, tex.EncodeToPNG());
@@ -91,6 +107,7 @@ public static class ItemIconGenerator
         finally
         {
             rig.Dispose();
+            IconModels.ReleaseMaterials();
         }
 
         AssetDatabase.SaveAssets();
@@ -107,10 +124,26 @@ public static class ItemIconGenerator
     /// </summary>
     static GameObject SourcePrefabFor(ItemDefinition item)
     {
+        // Some blocks and held items swap their placeholder for a Blender model
+        // at runtime (FarmArt, named after the prefab). The prefab alone would
+        // photograph the placeholder box, so use the model when there is one.
+        foreach (GameObject p in new[] { item.blockPrefab, item.deployablePrefab, item.heldPrefab })
+        {
+            if (p == null) continue;
+            GameObject art = FarmArt.Get(p.name);
+            if (art != null) return art;
+        }
+
         if (item.blockPrefab      != null) return item.blockPrefab;
         if (item.deployablePrefab != null) return item.deployablePrefab;
         if (item.heldPrefab       != null) return item.heldPrefab;
         return null;
+    }
+
+    static bool IsBlank(Texture2D tex)
+    {
+        foreach (Color32 c in tex.GetPixels32()) if (c.a > 8) return false;
+        return true;
     }
 
     static void EnsureFolder()
@@ -171,6 +204,9 @@ public static class ItemIconGenerator
 
             AddLight(new Vector3(40f, -20f, 0f), 1.15f);
             AddLight(new Vector3(-15f, 160f, 0f), 0.45f);
+            // Fill from the camera's side so the faces turned away from the key
+            // light read as a darker shade of the colour, not as black.
+            AddLight(new Vector3(30f, 45f, 0f), 0.55f);
 
             rt = new RenderTexture(IconSize, IconSize, 24, RenderTextureFormat.ARGB32)
             {
@@ -203,10 +239,30 @@ public static class ItemIconGenerator
 
                 if (!TryGetBounds(instance, out Bounds bounds)) return null;
 
-                // Frame it. The 0.62 leaves a little air around the object so the
-                // icon does not touch the slot's edges.
-                cam.orthographicSize = Mathf.Max(0.05f, bounds.extents.magnitude * 0.62f);
-                cam.transform.position = bounds.center - cam.transform.forward * 100f;
+                // Frame it by what the camera actually sees. The old version sized
+                // the view from the bounds' diagonal, which cut the corners off
+                // every block and pushed tall things (hoe, wheat) out of the top.
+                // Project the eight corners of the bounds onto the view plane,
+                // centre on that rectangle and fit its longer side, plus a margin
+                // so nothing touches the edge of the slot.
+                Quaternion inv = Quaternion.Inverse(cam.transform.rotation);
+                Vector2 min = new Vector2(float.MaxValue, float.MaxValue);
+                Vector2 max = new Vector2(float.MinValue, float.MinValue);
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 corner = bounds.center + Vector3.Scale(bounds.extents, new Vector3(
+                        (i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                    Vector3 v = inv * corner;
+                    min = Vector2.Min(min, v);
+                    max = Vector2.Max(max, v);
+                }
+                Vector2 mid = (min + max) * 0.5f;
+                float half = Mathf.Max(max.x - min.x, max.y - min.y) * 0.5f;
+
+                cam.orthographicSize = Mathf.Max(0.05f, half * 1.12f);
+                cam.transform.position = cam.transform.rotation * new Vector3(mid.x, mid.y, 0f)
+                                       - cam.transform.forward * 100f
+                                       + cam.transform.forward * Vector3.Dot(bounds.center, cam.transform.forward);
                 cam.nearClipPlane = 0.01f;
                 cam.farClipPlane = 500f;
 
@@ -248,8 +304,16 @@ public static class ItemIconGenerator
             // Some blocks ship with their placeholder mesh switched off because a
             // generated shell replaces it at runtime. There is no runtime here, so
             // a disabled renderer would photograph as nothing at all.
+            // A renderer with no material at all (a baked copy of runtime art
+            // whose materials weren't saved) would come out bright magenta.
             foreach (var r in instance.GetComponentsInChildren<Renderer>(true))
-                if (r != null) r.enabled = true;
+                if (r != null) r.enabled = HasAnyMaterial(r);
+        }
+
+        static bool HasAnyMaterial(Renderer r)
+        {
+            foreach (Material m in r.sharedMaterials) if (m != null) return true;
+            return false;
         }
 
         static bool TryGetBounds(GameObject go, out Bounds bounds)

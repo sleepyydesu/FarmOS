@@ -227,8 +227,6 @@ public static class StorageSystemSetup
             col.size = Vector3.one;
 
             var port = root.GetComponent<VaultPortBlock>();
-            port.slotsPerBlock = 6;
-            port.maxVaultExtent = 8;
             port.alwaysVisible = hatch.transform;
         },
         upToDate: go =>
@@ -248,9 +246,8 @@ public static class StorageSystemSetup
 
             var pipe = root.GetComponent<ItemPipeBlock>();
             pipe.pipeColor   = new Color(0.72f, 0.80f, 0.86f, 0.30f);
-            pipe.tubeColor   = new Color(0.72f, 0.80f, 0.86f, 0.30f);
-            pipe.collarColor = new Color(0.78f, 0.62f, 0.32f);
-            pipe.moteColor   = new Color(0.86f, 0.70f, 0.36f);
+            pipe.glassColor  = new Color(0.74f, 0.84f, 0.95f, 0.22f);
+            pipe.collarColor = new Color(0.16f, 0.40f, 0.95f);
             pipe.throughput  = 8f;
             pipe.pipeRadius  = 0.2f;
         });

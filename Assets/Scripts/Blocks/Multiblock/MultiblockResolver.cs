@@ -112,7 +112,18 @@ public static class MultiblockResolver
 
             if (g == null || g.construct == null || g.members.Count == 0)
             {
-                if (g != null) Disband(g);
+                // The construct it lived in is gone — almost always because it
+                // was MERGED into another one (a block bridged the two). The
+                // members still exist, now in the surviving construct, so they
+                // must be re-grouped there. Disbanding without this left every
+                // block of the tank/vault with no group and nothing drawing it,
+                // until one was broken and re-placed.
+                if (g != null)
+                {
+                    foreach (var m in g.members)
+                        if (m != null && m.construct != null) MarkDirty(m.construct, g.key);
+                    Disband(g);
+                }
                 Multiblock.All.RemoveAt(i);
                 continue;
             }
@@ -126,6 +137,11 @@ public static class MultiblockResolver
                 if (m != null && m.construct != null && m.construct != g.construct)
                     MarkDirty(m.construct, g.key);
         }
+
+        // Last line of defence: any placed block that has ended up with no group
+        // at all (whatever the route) gets one again on the next flush.
+        foreach (var b in MultiblockBlock.Live)
+            if (b != null && b.group == null && b.construct != null) MarkDirty(b);
     }
 
     // ── Rebuild ───────────────────────────────────────────────────────────────
@@ -133,6 +149,7 @@ public static class MultiblockResolver
     private static readonly Dictionary<Vector3Int, MultiblockBlock> cellMap = new();
     private static readonly List<Vector3Int> seeds = new();
     private static readonly HashSet<Vector3Int> taken = new();
+    private static readonly HashSet<Vector3Int> fillerCells = new();
     private static readonly List<Multiblock> oldGroups = new();
 
     /// <summary>Re-partitions every same-key block in one construct.</summary>
@@ -143,12 +160,14 @@ public static class MultiblockResolver
         cellMap.Clear();
         seeds.Clear();
         taken.Clear();
+        fillerCells.Clear();
         oldGroups.Clear();
 
         int maxExtent = 8;
 
         foreach (BaseBlock b in construct.Blocks)
         {
+            if (b is IMultiblockFiller f && f.FillsFor(key)) { fillerCells.Add(b.cell); continue; }
             if (b is not MultiblockBlock m) continue;
             if (m.MultiblockKey != key) continue;
 
@@ -193,7 +212,7 @@ public static class MultiblockResolver
                     {
                         Vector3Int c = min + new Vector3Int(x, y, z);
                         taken.Add(c);
-                        MultiblockBlock m = cellMap[c];
+                        if (!cellMap.TryGetValue(c, out MultiblockBlock m)) { group.fillers.Add(c); continue; }
                         m.group = group;
                         group.members.Add(m);
                     }
@@ -211,6 +230,7 @@ public static class MultiblockResolver
         cellMap.Clear();
         seeds.Clear();
         taken.Clear();
+        fillerCells.Clear();
     }
 
     private static void Disband(Multiblock g)
@@ -220,6 +240,7 @@ public static class MultiblockResolver
         foreach (var m in g.members)
             if (m != null && m.group == g) m.group = null;
         g.members.Clear();
+        g.fillers.Clear();
     }
 
     /// <summary>Sort key: y, then x, then z. Same everywhere, which is the point.</summary>
@@ -295,14 +316,17 @@ public static class MultiblockResolver
         if (dir.y > 0) y0 = y1; else if (dir.y < 0) y1 = y0;
         if (dir.z > 0) z0 = z1; else if (dir.z < 0) z1 = z0;
 
+        int real = 0;
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++)
                 for (int z = z0; z <= z1; z++)
                 {
                     Vector3Int c = new(x, y, z);
                     if (taken.Contains(c)) return false;
-                    if (!cellMap.ContainsKey(c)) return false;
+                    if (cellMap.ContainsKey(c)) { real++; continue; }
+                    if (!fillerCells.Contains(c)) return false;
                 }
-        return true;
+        // A filler only completes a layer of real blocks; it never extends a box alone.
+        return real > 0;
     }
 }

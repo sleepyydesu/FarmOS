@@ -16,7 +16,7 @@ MonoBehaviour:
   description: "Fit it in the Iron socket at the bottom of your backpack to unlock
     two more rows \u2014 50 slots in total. Take it back out and the rows lock again;
     anything in them comes back to you first."
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: 994ad350dac78c644a9bfa90c43d3f95, type: 3}
   category: 3
   maxStack: 4
   weight: 2
@@ -28,5 +28,7 @@ MonoBehaviour:
   deployablePrefab: {fileID: 0}
   deployHoverHeight: 0.8
   toolBehaviour: 0
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
   toolDurability: 0
   axeTier: 0

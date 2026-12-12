@@ -63,7 +63,7 @@ public class InventorySystem : MonoBehaviour
     // ── State ─────────────────────────────────────────────────────────────────
     public static bool IsInventoryOpen { get; private set; }
     public static bool IsSearchFocused =>
-        InventoryUI.Instance != null && InventoryUI.IsSearchFocused;
+        (InventoryUI.Instance != null && InventoryUI.IsSearchFocused) || ContainerUI.IsTextFocused;
 
     /// <summary>True while ANY inventory-family window owns the mouse.</summary>
     public static bool IsAnyInventoryOpen => IsInventoryOpen || ContainerUI.IsOpen;

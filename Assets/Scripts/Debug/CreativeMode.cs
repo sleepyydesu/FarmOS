@@ -121,6 +121,20 @@ public class CreativeMode : NetworkBehaviour
         inv.ServerSetCursor(item, item.MaxStack);
     }
 
+    /// <summary>
+    /// Puts the stack on the cursor back into the catalogue, which in creative
+    /// just means it goes away (the catalogue has infinite of everything).
+    /// </summary>
+    public void RequestDiscardCursor() => RpcRequestDiscardCursor();
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcRequestDiscardCursor(NetworkConnection conn = null)
+    {
+        if (conn == null || !active.Contains(conn)) return;
+        PlayerInventory inv = InventoryOf(conn);
+        if (inv != null) inv.ServerSetCursor(null, 0);
+    }
+
     public override void OnStopServer()
     {
         base.OnStopServer();

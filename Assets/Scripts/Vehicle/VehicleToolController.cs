@@ -425,7 +425,9 @@ public class VehicleToolController : MonoBehaviour
             return;
         }
 
-        if (Time.time - rmbHeldSince < liftRemoveHoldTime) return;
+        float held = Time.time - rmbHeldSince;
+        Crosshair.ReportProgress(held / Mathf.Max(0.01f, liftRemoveHoldTime));
+        if (held < liftRemoveHoldTime) return;
 
         VehicleManager.Instance?.RequestRemoveLift(rmbLift);
         rmbLift = null;

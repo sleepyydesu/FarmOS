@@ -334,9 +334,10 @@ namespace FarmOS.OS.Apps
                     "MOVEMENT   move(dir, steps)   move(x, y, z)   home()\n" +
                     "SENSING    position()  scan()  block()  docked()\n" +
                     "FARMING    crop()  ripe()  harvest()  plant(crop)\n" +
-                    "CARGO      cargo()  unload()\n" +
+                    "POD        home()  charge()  unload()\n" +
+                    "CARGO      cargo()\n" +
                     "STATUS     energy()  say(text)  print(...)  sleep(s)" },
-                new LinkRow { Label = "The drone window & cargo hold (right-click a drone)", Target = "drone-window" },
+                new LinkRow { Label = "The drone pod & the drone window", Target = "drone-window" },
             };
 
             b.Add(new H1 { Text = "Movement" });
@@ -347,11 +348,12 @@ namespace FarmOS.OS.Apps
                "Fly along all three axes in one straight line: x = right, y = up, z = forward. A diagonal is shorter than three separate moves, so it costs less energy.",
                "move(2, 1, 4)    # right 2, up 1, forward 4", "move_vector", "Vector Movement");
             Fn(b, "home()",
-               "Fly straight back to where the drone was deployed. Costs energy like any other move. Put a charging dock there and home() is also \"go and charge\".");
+               "Fly back into the drone's pod: straight to a spot above it, the roof folds open, the drone drops in and the roof closes. Costs energy like any other flight. Stops with an error if another drone is already inside the pod. The first move() from inside the pod opens the roof and climbs out by itself.",
+               "home()\ncharge()\nunload()");
 
             b.Add(new H1 { Text = "Sensing" });
             Fn(b, "position()",
-               "Your offset from the deploy point as a list [x, y, z], in metres.",
+               "Your offset from the pod's seat as a list [x, y, z], in metres.",
                "pos = position()\nprint(\"height:\", pos[1])");
             Fn(b, "block()",
                "What is directly below the drone, as a short name: \"soil\" (tilled), \"wheat\"/\"carrot\" (a crop), \"ground\" (can be tilled), \"water\", \"tree\", \"rock\", \"ore\", \"dock\", \"drone\", the name of a placed block in lower case (e.g. \"chest\", \"sprinkler\"), or \"none\" if there's nothing within 100 m. Free — costs no energy.",
@@ -360,7 +362,7 @@ namespace FarmOS.OS.Apps
                "Distance in metres to whatever is straight below, or -1 if nothing within 100 m. Costs 0.5 energy. Use it for safe landings.",
                "while scan() > 1.5:\n    move(\"down\", 0.5)", "scan", "Ground Scanner");
             Fn(b, "docked()",
-               "True while the drone is on (or hovering just above) a charging dock.");
+               "True while the drone is inside its pod.");
 
             b.Add(new H1 { Text = "Farming" });
             b.Add(new Note { Text = "Farm tiles are 2 m x 2 m and line up with the world grid, so move 2 to go to the next tile. The drone works on the tile directly beneath it and must be within 5 m of the ground." });
@@ -382,12 +384,17 @@ namespace FarmOS.OS.Apps
                "How many items are in the cargo hold right now (it asks the server, so items you put in by hand count too). The hold has 10 slots.",
                "if cargo() > 50:\n    home()\n    unload()", "harvest", "Harvester Arm");
             Fn(b, "unload()",
-               "Moves everything in the hold into the nearest chest or storage vault within 3 m of the drone. Returns how many items moved. Stops with an error if no chest is close enough.",
-               null, "harvest", "Harvester Arm");
+               "Only inside the pod. Moves everything in the hold through the pod's orange port into the chest or storage vault built against it. Returns how many items moved. Stops with an error outside the pod or if nothing is plugged into the port.",
+               "home()\nunload()", "harvest", "Harvester Arm");
+
+            b.Add(new H1 { Text = "Pod" });
+            Fn(b, "charge()",
+               "Only inside the pod. Fills the battery and waits until it is full, then returns the energy (100). Drones never charge any other way.",
+               "if energy() < 40:\n    home()\n    charge()");
 
             b.Add(new H1 { Text = "Status & output" });
             Fn(b, "energy()",
-               "Battery left (0–100). Drones only recharge on a charging dock.");
+               "Battery left (0–100). Drones only recharge with charge() inside their pod.");
             Fn(b, "sleep(seconds)",
                "Pause the script (0–60 s per call). Handy while charging or waiting for crops.",
                "while not ripe():\n    sleep(5)");
@@ -424,7 +431,8 @@ namespace FarmOS.OS.Apps
                 "    move(\"right\", 2)\n" +
                 "    move(\"back\", 6)\n" +
                 "home()\n" +
-                "unload()" });
+                "unload()\n" +
+                "charge()" });
 
             b.Add(new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" });
             b.Add(new LinkRow { Label = "Farming & irrigation", Target = "farming" });
@@ -434,20 +442,24 @@ namespace FarmOS.OS.Apps
 
         private List<Block> PageDroneWindow() => new List<Block>
         {
+            new H1 { Text = "The drone pod" },
+            new P { Text = "Drones live in a Drone Pod. Place the pod from your hotbar; its orange port turns toward a chest beside it. Then right-click the pod while holding a drone to put the drone in. That pod is now the drone's home. Several drones can call one pod home, but only one fits inside at a time." },
+            new P { Text = "Right-click (or F) the pod to open its window: the drone slot (click it to take the drone out — its hold must be empty — or drop a drone from your cursor onto it), the drone's name (click and type to rename), whether a chest is plugged into the port, and below that the drone's read-out and cargo hold. An empty pod can be picked up from its window." },
+            new P { Text = "The roof folds back like a convertible's whenever the drone leaves or comes home. A script's first move() opens it and climbs out; home() flies back in. charge() and unload() only work inside." },
             new H1 { Text = "The drone window" },
-            new P { Text = "Right-click a drone (from up to about 6 m away) to open its window. It shows:" },
+            new P { Text = "Right-click a drone out in the field (from up to about 6 m away), or open its pod, to see:" },
             new CodeBlock { Text =
-                "BATTERY    charge, and whether it's on a dock / charging\n" +
+                "BATTERY    charge, and whether it's in its pod / charging\n" +
                 "STATUS     idle, running <file>, finished, or stopped with an error\n" +
                 "BELOW      what's under it — the same thing block() sees,\n" +
                 "           with crop stage and wet/dry for farmland\n" +
-                "POSITION   offset from the deploy point (what position() returns)\n" +
+                "POSITION   offset from its pod (what position() returns)\n" +
                 "FARM TILE  the 2x2 tile it's over\n" +
                 "CARGO      items and slots used" },
             new P { Text = "Battery and status are only shown for your own drones." },
             new H2 { Text = "The cargo hold" },
-            new P { Text = "Under the read-out is the drone's cargo hold: 10 slots, and your backpack below it. It works exactly like a chest — click to pick up and place, right-click to split, Shift+click to move a whole stack across. Load seeds in here before running a script that calls plant(); harvest() fills it, and unload() empties it into a chest." },
-            new P { Text = "Press F, I or Esc to close. Drones and everything in their hold are saved with the world." },
+            new P { Text = "Under the read-out is the drone's cargo hold: 10 slots, and your backpack below it. It works exactly like a chest — click to pick up and place, right-click to split, Shift+click to move a whole stack across. Load seeds in here before running a script that calls plant(); harvest() fills it, and unload() (inside the pod) empties it into the chest on the pod's port." },
+            new P { Text = "Press F, Tab or Esc to close. Pods, drones, their names and everything in their holds are saved with the world." },
             new LinkRow { Label = "Drone API reference", Target = "drone-api" },
         };
 
@@ -467,7 +479,7 @@ namespace FarmOS.OS.Apps
             new P { Text = "Every fluid pipe (vacuum and irrigation) runs along ONE axis. Press R to switch between X, Z and vertical — the ghost shows the pipe exactly where and how it will sit. Click once for one piece — placed next to an existing pipe, it turns itself to join it. Click and drag to lay a straight line — the pieces turn to run along it. Pipes only join end-to-end, or where one pipe's end points into another's side (corners and T-junctions), so two runs laid side by side stay separate." },
             new H2 { Text = "With a drone" },
             new P { Text = "Unlock the Harvester Arm in Upgrades. Farm tiles are 2 m wide, so a drone moves 2 to reach the next tile. Right-click the drone to load seeds into its cargo hold." },
-            new CodeBlock { Text = "# harvest and replant a row of 5 tiles, then come back and unload\nfor i in range(5):\n    if ripe():\n        harvest()\n    if crop() == \"soil\":\n        plant(\"wheat\")\n    move(\"forward\", 2)\nmove(\"back\", 10)\nunload()" },
+            new CodeBlock { Text = "# harvest and replant a row of 5 tiles, then come back and unload\nfor i in range(5):\n    if ripe():\n        harvest()\n    if crop() == \"soil\":\n        plant(\"wheat\")\n    move(\"forward\", 2)\nmove(\"back\", 10)\nhome()\nunload()" },
             new LinkRow { Label = "Drone API reference — every function", Target = "drone-api" },
             new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
         };
@@ -482,9 +494,9 @@ namespace FarmOS.OS.Apps
             {
                 new H1 { Text = "Energy & batteries" },
                 new P { Text = "Every drone action draws from its battery: flying costs energy per meter, scanning costs a little per scan. If a command needs more energy than you have, the script stops with an error." },
-                new P { Text = "Drones do NOT recharge on their own — not even while idle. Place a Charging Dock from your hotbar and land the drone on it (or hover just above) — the pad glows green while charging. docked() tells your script whether it's on a pad." },
+                new P { Text = "Drones do NOT recharge on their own — not even while idle. A drone charges only inside its Drone Pod, and only when its script calls charge(). The pad in the pod glows green while it charges. docked() tells your script whether it's inside." },
                 new H2 { Text = "A safe work loop" },
-                new CodeBlock { Text = "# work until low, then go home to the dock and refill\nwhile energy() > 30:\n    move(\"forward\", 2)\n    move(\"back\", 2)\n\nhome()                    # fly back over the dock\nwhile energy() < 95:\n    sleep(2)\nprint(\"fully charged!\", docked())" },
+                new CodeBlock { Text = "# work until low, then go home and refill\nwhile energy() > 30:\n    move(\"forward\", 2)\n    move(\"back\", 2)\n\nhome()      # back into the pod\ncharge()    # waits until full\nprint(\"fully charged!\", energy())" },
                 new Note { Text = tip },
                 new LinkRow { Label = "Back to the manual home", Target = "home" },
             };

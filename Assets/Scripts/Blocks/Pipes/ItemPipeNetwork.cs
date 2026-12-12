@@ -95,10 +95,15 @@ public class ItemPipeNetwork : PipeNetwork
                     Mathf.Min(from.ItemThroughput, to.ItemThroughput) * dt + carry));
                 allowance = Mathf.Min(allowance, budget);
 
+                ItemDefinition first = FirstItem(src);
                 int moved = ItemContainerExtensions.Transfer(src, dst, allowance);
                 budget -= moved;
 
-                if (moved > 0) { NotifyViewers(from); NotifyViewers(to); }
+                if (moved > 0)
+                {
+                    NotifyViewers(from); NotifyViewers(to);
+                    ItemPipeTraffic.ServerReport(this, from as BaseBlock, to as BaseBlock, first);
+                }
             }
         }
     }
@@ -108,6 +113,17 @@ public class ItemPipeNetwork : PipeNetwork
     /// silently goes stale the moment a machine touches the chest is worse than
     /// no window — you would be looking at items that are no longer there.
     /// </summary>
+    /// <summary>What Transfer will move first (it walks the slots in order).</summary>
+    private static ItemDefinition FirstItem(IItemContainer c)
+    {
+        for (int i = 0; i < c.SlotCount; i++)
+        {
+            ItemStack s = c.GetSlot(i);
+            if (s != null && s.item != null && s.amount > 0) return s.item;
+        }
+        return null;
+    }
+
     private static void NotifyViewers(IItemPipeEndpoint endpoint)
     {
         if (endpoint is not Component comp) return;

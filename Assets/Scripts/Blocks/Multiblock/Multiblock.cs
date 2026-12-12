@@ -18,6 +18,17 @@
 using System.Collections.Generic;
 using UnityEngine;
 
+/// <summary>
+/// A block that is not part of a multiblock but may fill a hole in one's box —
+/// a Vault Hatch sitting where a vault cell would be. It never starts or grows a
+/// box on its own (a layer needs at least one real member), it is not a member,
+/// and it contributes nothing; it just stops the box splitting around it.
+/// </summary>
+public interface IMultiblockFiller
+{
+    bool FillsFor(string key);
+}
+
 public abstract class Multiblock
 {
     /// <summary>Every live group, all kinds. Walked by the validation tick.</summary>
@@ -41,6 +52,9 @@ public abstract class Multiblock
     /// the client draw the shell around different blocks.
     /// </summary>
     public readonly List<MultiblockBlock> members = new();
+
+    /// <summary>Cells of the box held by an IMultiblockFiller instead of a member.</summary>
+    public readonly List<Vector3Int> fillers = new();
 
     public MultiblockBlock Controller => members.Count > 0 ? members[0] : null;
 
@@ -77,7 +91,10 @@ public abstract class Multiblock
     public bool IsIntact()
     {
         if (construct == null) return false;
-        if (members.Count != CellCount) return false;
+        if (members.Count + fillers.Count != CellCount) return false;
+
+        foreach (var f in fillers)
+            if (construct.BlockAt(f) is not IMultiblockFiller filler || !filler.FillsFor(key)) return false;
 
         foreach (var m in members)
         {

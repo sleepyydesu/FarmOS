@@ -11,7 +11,10 @@
 //
 // ── DOUBLE CHESTS ─────────────────────────────────────────────────────────────
 //
-// Two chests placed side by side become one 2x1x1 container, Minecraft style.
+// Two chests placed side by side become one 2x1x1 container, Minecraft style —
+// but only when they face the same way and sit beside each other relative to
+// that facing (left/right of the front, never behind or in front). Two chests
+// back to back, or turned different ways, stay two chests.
 //
 // This is deliberately NOT built on MultiblockBlock the way the vault is. That
 // system grows a box on every axis up to MaxExtent, so a cap of 2 would give you
@@ -206,6 +209,9 @@ public class ChestBlock : VehiclePart, IItemContainer
 
         Changed?.Invoke();
         best.Changed?.Invoke();
+
+        // Which faces have ports depends on the pair (see ChestAccessBlock).
+        if (construct != null) PipeResolver.MarkEndpointsDirty(construct);
     }
 
     /// <summary>
@@ -217,7 +223,11 @@ public class ChestBlock : VehiclePart, IItemContainer
     {
         if (!allowPairing || construct == null) return null;
 
-        foreach (Vector3Int dir in PairDirs)
+        // Sideways relative to the chest's own front: its local right, then
+        // left. Fixed order, so two peers asking about the same cells agree.
+        Vector3Int right = ItemPortArt.ConstructDir(this, Vector3.right);
+
+        foreach (Vector3Int dir in new[] { right, -right })
         {
             if (construct.BlockAt(cell + dir) is not ChestBlock c) continue;
             if (!c.allowPairing) continue;
@@ -225,6 +235,9 @@ public class ChestBlock : VehiclePart, IItemContainer
             // Only identical chests pair. A plain chest and an access chest sit
             // flush and stay separate, exactly like two different tank tiers.
             if (c.GetType() != GetType()) continue;
+
+            // ...and only when they face the same way, so the pair has one front.
+            if (Quaternion.Angle(c.transform.localRotation, transform.localRotation) > 1f) continue;
 
             return c;
         }
@@ -241,6 +254,7 @@ public class ChestBlock : VehiclePart, IItemContainer
 
         Changed?.Invoke();
         other.Changed?.Invoke();
+        if (construct != null && isActiveAndEnabled) PipeResolver.MarkEndpointsDirty(construct);
     }
 
     /// <summary>Re-asks every sideways neighbour, since this block moving changes their options.</summary>
@@ -263,6 +277,101 @@ public class ChestBlock : VehiclePart, IItemContainer
         base.OnDisable();
         Unpair();
     }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Look: the chest model and its lid
+    // ══════════════════════════════════════════════════════════════════════════
+    //
+    // With a model in Resources/FarmArt the prefab's placeholder boxes are hidden
+    // and the model drawn instead. A pair draws ONE wide chest, owned by the
+    // primary half and centred between the two cells; the other half draws
+    // nothing. The lid swings open while anyone has the chest open.
+
+    /// <summary>FarmArt model for a lone chest (null = keep the prefab's boxes).</summary>
+    protected virtual string ArtModel => null;
+
+    /// <summary>FarmArt model for a pair, 2 cells wide along the chest's local X.</summary>
+    protected virtual string WideArtModel => null;
+
+    /// <summary>How many players have this half open, as last told by the server.</summary>
+    [NonSerialized] public int remoteViewers;
+
+    /// <summary>The spawned model, if this half draws one.</summary>
+    protected GameObject art;
+    private Transform lid;
+    private Quaternion lidRest;
+    private float lidAmount;
+    private bool artBuilt;
+    private ChestBlock artPartner;
+    private bool artPrimary;
+
+    [Header("Lid")]
+    [Range(30f, 130f)] public float lidOpenAngle = 105f;
+    [Min(0.05f)] public float lidSeconds = 0.35f;
+
+    private bool OpenByAnyone =>
+        remoteViewers > 0 || ContainerUI.IsViewing(this);
+
+    public bool LidOpen => OpenByAnyone || (partner != null && partner.OpenByAnyone);
+
+    protected virtual void LateUpdate()
+    {
+        if (!artBuilt || artPartner != partner || (partner != null && artPrimary != IsPrimary))
+            RebuildArt();
+
+        if (lid == null) return;
+        float target = LidOpen ? 1f : 0f;
+        if (Mathf.Approximately(lidAmount, target)) return;
+        lidAmount = Mathf.MoveTowards(lidAmount, target, Time.deltaTime / lidSeconds);
+        float e = lidAmount * lidAmount * (3f - 2f * lidAmount);
+        lid.localRotation = lidRest * Quaternion.Euler(-lidOpenAngle * e, 0f, 0f);
+    }
+
+    private void RebuildArt()
+    {
+        artBuilt = true;
+        artPartner = partner;
+        artPrimary = IsPrimary;
+
+        if (art != null) Destroy(art);
+        art = null;
+        lid = null;
+
+        string single = ArtModel, wide = WideArtModel;
+        if (string.IsNullOrEmpty(single) || FarmArt.Get(single) == null) { OnArtRebuilt(); return; }
+
+        // The placeholder boxes from the prefab go for good.
+        foreach (Transform t in transform)
+        {
+            if (t.name.StartsWith("~")) continue;
+            foreach (var r in t.GetComponentsInChildren<Renderer>(true)) BlockVisuals.Hide(r, transform);
+        }
+
+        bool paired = partner != null && !string.IsNullOrEmpty(wide) && FarmArt.Get(wide) != null;
+        if (paired && !IsPrimary) { OnArtRebuilt(); return; }   // the other half draws the pair
+
+        Vector3 localPos = Vector3.zero;
+        if (paired) localPos = transform.InverseTransformPoint(partner.transform.position) * 0.5f;
+
+        art = FarmArt.Spawn(paired ? wide : single, transform, transform.TransformPoint(localPos),
+                            transform.rotation, Vector3.one, gameObject.layer);
+        if (art != null)
+        {
+            art.name = "~Chest";
+            foreach (Transform t in art.transform)
+                if (t.name.StartsWith("Lid")) { lid = t; break; }
+            if (lid != null)
+            {
+                lidRest = lid.localRotation;
+                float e = lidAmount * lidAmount * (3f - 2f * lidAmount);
+                lid.localRotation = lidRest * Quaternion.Euler(-lidOpenAngle * e, 0f, 0f);
+            }
+        }
+        OnArtRebuilt();
+    }
+
+    /// <summary>Called after the model is (re)built — the access chest adds its ports here.</summary>
+    protected virtual void OnArtRebuilt() { }
 
     // ══════════════════════════════════════════════════════════════════════════
     //  Pair container

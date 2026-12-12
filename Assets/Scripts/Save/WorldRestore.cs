@@ -403,6 +403,9 @@ public static class WorldRestore
         var owner = PlayerInventory.LocalInstance != null ? PlayerInventory.LocalInstance.Owner : null;
         if (server == null || !server.Started) return;
 
+        // Pods are blocks, already rebuilt with the constructs.
+        var pods = new List<FarmOS.ChargingDock>(FarmOS.ChargingDock.All);
+
         foreach (SavedDeployable d in save.deployables)
         {
             ItemDefinition item = ItemRegistry.Instance?.Get(d.itemId);
@@ -411,29 +414,58 @@ public static class WorldRestore
                 Debug.LogWarning($"[Save] Deployable '{d.itemId}' is not in the ItemRegistry — skipped.");
                 continue;
             }
+            if (item.deployablePrefab.GetComponent<FarmOS.ChargingDock>() != null) continue;   // old deployable pod: pods are blocks now
 
-            GameObject go = Object.Instantiate(item.deployablePrefab, d.position,
-                                               Quaternion.Euler(0f, d.yaw, 0f));
-
-            var drone = go.GetComponent<FarmOS.DroneController>();
-            if (drone != null && d.energy >= 0f) drone.energy = Mathf.Clamp(d.energy, 0f, drone.maxEnergy);
-
-            var cargo = go.GetComponent<DroneCargo>();
-            if (cargo != null && d.cargo != null)
+            ItemStack[] stacks = null;
+            if (d.cargo != null)
             {
-                var stacks = new ItemStack[DroneCargo.Slots];
+                stacks = new ItemStack[DroneCargo.Slots];
                 for (int i = 0; i < stacks.Length && i < d.cargo.Count; i++)
                 {
                     SavedStack s = d.cargo[i];
                     ItemDefinition def = s != null && !s.IsEmpty ? ItemRegistry.Instance.Get(s.itemId) : null;
                     stacks[i] = def != null ? new ItemStack(def, s.amount) : null;
                 }
-                cargo.Restore(stacks);
             }
+
+            bool isDrone = item.deployablePrefab.GetComponent<FarmOS.DroneController>() != null;
+            FarmOS.ChargingDock home = null;
+            if (isDrone && d.hasPod)
+            {
+                float best = 0.75f;
+                foreach (FarmOS.ChargingDock p in pods)
+                    if (p != null && Vector3.Distance(p.transform.position, d.podPosition) < best)
+                    { best = Vector3.Distance(p.transform.position, d.podPosition); home = p; }
+            }
+
+            // Drones from before pods were blocks: give them the first free pod.
+            bool legacy = isDrone && home == null;
+            if (legacy)
+                foreach (FarmOS.ChargingDock p in pods)
+                    if (p != null && p.IsEmpty) { home = p; break; }
+
+            if (home != null && (d.housed || legacy) && home.IsEmpty)
+            {
+                home.ServerSpawnDroneInside(item.deployablePrefab, owner, d.name, d.energy, stacks);
+                continue;
+            }
+
+            GameObject go = Object.Instantiate(item.deployablePrefab, d.position,
+                                               Quaternion.Euler(0f, d.yaw, 0f));
+
+            var drone = go.GetComponent<FarmOS.DroneController>();
+            if (drone != null && d.energy >= 0f) drone.energy = Mathf.Clamp(d.energy, 0f, drone.maxEnergy);
+            if (stacks != null) go.GetComponent<DroneCargo>()?.Restore(stacks);
 
             var nob = go.GetComponent<FishNet.Object.NetworkObject>();
             if (nob == null) { Object.Destroy(go); continue; }
             server.Spawn(nob, owner);
+
+            if (drone != null)
+            {
+                if (home != null) drone.ServerSetHome(home);
+                if (!string.IsNullOrEmpty(d.name)) drone.ServerSetName(d.name);
+            }
         }
     }
 

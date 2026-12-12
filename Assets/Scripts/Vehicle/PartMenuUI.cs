@@ -28,7 +28,14 @@ public class PartMenuUI : MonoBehaviour
         openedFrame = Time.frameCount;
     }
 
-    public void Close() => target = null;
+    /// <summary>Frame the menu last closed (see ContainerUI.LastClosedFrame).</summary>
+    public static int LastClosedFrame { get; private set; } = -1;
+
+    public void Close()
+    {
+        if (target != null) LastClosedFrame = Time.frameCount;
+        target = null;
+    }
 
     void Update()
     {
@@ -44,7 +51,7 @@ public class PartMenuUI : MonoBehaviour
 
         // F or Esc closes (skip the frame it was opened on — same F press)
         bool interact = InputManager.Instance != null && InputManager.Instance.InteractPressed;
-        bool escape = UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame == true;
+        bool escape = Time.frameCount != openedFrame && UIEscape.TryConsume();
         if (Time.frameCount != openedFrame && (interact || escape))
             Close();
     }

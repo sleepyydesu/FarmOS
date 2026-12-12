@@ -49,14 +49,58 @@ public class StorageManager : NetworkBehaviour
         IItemContainer c = ResolveContainer(nob);
         if (c == null || conn == null) return;
 
+        viewers.TryGetValue(conn, out NetworkObject before);
         viewers[conn] = nob;
         PushSnapshot(conn, nob, c);
+
+        if (before != null && before != nob) BroadcastViewerCount(before);
+        BroadcastViewerCount(nob);
     }
 
     [ServerRpc(RequireOwnership = false)]
     private void RpcRequestClose(NetworkConnection conn = null)
     {
-        if (conn != null) viewers.Remove(conn);
+        if (conn == null || !viewers.TryGetValue(conn, out NetworkObject was)) return;
+        viewers.Remove(conn);
+        BroadcastViewerCount(was);
+    }
+
+    // ── Who has a chest open: drives the lid on every machine ───────────────────
+
+    public override void OnStartServer()
+    {
+        base.OnStartServer();
+        ServerManager.OnRemoteConnectionState += OnRemoteConnectionState;
+    }
+
+    public override void OnStopServer()
+    {
+        base.OnStopServer();
+        if (ServerManager != null) ServerManager.OnRemoteConnectionState -= OnRemoteConnectionState;
+    }
+
+    /// <summary>A player who leaves with a chest open must not leave its lid up forever.</summary>
+    private void OnRemoteConnectionState(NetworkConnection conn, FishNet.Transporting.RemoteConnectionStateArgs args)
+    {
+        if (args.ConnectionState != FishNet.Transporting.RemoteConnectionState.Stopped) return;
+        if (!viewers.TryGetValue(conn, out NetworkObject was)) return;
+        viewers.Remove(conn);
+        BroadcastViewerCount(was);
+    }
+
+    [Server]
+    private void BroadcastViewerCount(NetworkObject nob)
+    {
+        if (nob == null || !nob.TryGetComponent(out ChestBlock _)) return;
+        int n = 0;
+        foreach (var kv in viewers) if (kv.Value == nob) n++;
+        ObserversChestViewers(nob, n);
+    }
+
+    [ObserversRpc(BufferLast = false)]
+    private void ObserversChestViewers(NetworkObject nob, int count)
+    {
+        if (nob != null && nob.TryGetComponent(out ChestBlock chest)) chest.remoteViewers = count;
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -302,6 +346,20 @@ public class StorageManager : NetworkBehaviour
         ContainerUI.Instance?.ApplySnapshot(nob, slotCount, indices, stacks);
     }
 
+    /// <summary>Server: show an item travelling down the pipes between two blocks (see ItemPipeTraffic).</summary>
+    [Server]
+    public void ServerPipeParcel(NetworkObject constructNob, Vector3Int fromCell, Vector3Int toCell, string itemId)
+    {
+        if (constructNob != null) ObserversPipeParcel(constructNob, fromCell, toCell, itemId);
+    }
+
+    [ObserversRpc]
+    private void ObserversPipeParcel(NetworkObject constructNob, Vector3Int fromCell, Vector3Int toCell, string itemId)
+    {
+        Construct c = constructNob != null ? constructNob.GetComponent<Construct>() : null;
+        ItemPipeTraffic.Spawn(c, fromCell, toCell, ItemRegistry.Instance?.Get(itemId));
+    }
+
     /// <summary>Server-side: push a container's contents to anyone currently looking at it.</summary>
     [Server]
     public void ServerNotifyChanged(NetworkObject nob)
@@ -311,8 +369,15 @@ public class StorageManager : NetworkBehaviour
         IItemContainer c = ResolveContainer(nob);
         if (c == null) return;
 
+        // Everyone looking at the SAME container, through whichever block they
+        // opened it from: either half of a large chest, a vault or one of its
+        // hatches all show one inventory.
         foreach (var kv in viewers)
-            if (kv.Value == nob) PushSnapshot(kv.Key, nob, c);
+        {
+            if (kv.Value == nob) { PushSnapshot(kv.Key, nob, c); continue; }
+            if (kv.Value != null && ReferenceEquals(ResolveContainer(kv.Value), c))
+                PushSnapshot(kv.Key, kv.Value, c);
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -325,6 +390,7 @@ public class StorageManager : NetworkBehaviour
     {
         if (nob == null) return null;
         if (nob.TryGetComponent(out ChestBlock chest)) return chest.Container;
+        if (nob.TryGetComponent(out VaultPortBlock hatch)) return hatch.Vault;   // the vault it is stuck to
         if (nob.TryGetComponent(out StorageVaultBlock vault)) return vault.Vault;
         if (nob.TryGetComponent(out DroneCargo cargo)) return cargo;   // drone cargo hold
         return null;

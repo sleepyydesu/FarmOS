@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using FarmOS.Scripting;
 using FishNet;
 using FishNet.Object;
+using FishNet.Object.Synchronizing;
 using UnityEngine;
 
 namespace FarmOS
@@ -50,8 +51,33 @@ namespace FarmOS
         /// <summary>Items in the cargo hold, as last reported by the server.</summary>
         private int cargoCount;
 
-        /// <summary>True while sitting on / hovering over a charging dock.</summary>
+        /// <summary>True while a charge() call is filling the battery inside the pod.</summary>
         public bool IsCharging { get; private set; }
+
+        // ── Pod ──────────────────────────────────────────────────────────
+        // The pod the drone was put into is its home. Set by the server.
+        private readonly SyncVar<NetworkObject> homePod = new SyncVar<NetworkObject>();
+        // A name the player typed in the pod window; empty = the default Drone-123.
+        private readonly SyncVar<string> customName = new SyncVar<string>();
+
+        /// <summary>The pod this drone lives in, or null (old saves, or its pod was picked up).</summary>
+        public ChargingDock HomePod => homePod.Value != null ? homePod.Value.GetComponent<ChargingDock>() : null;
+
+        /// <summary>Inside its own pod right now.</summary>
+        public bool IsHome
+        {
+            get
+            {
+                ChargingDock pod = HomePod;
+                return pod != null && NetworkObject != null && pod.HousedNob == NetworkObject;
+            }
+        }
+
+        [Header("Rotors (auto-found: Rotor0..3)")]
+        public float rotorIdleSpeed = 900f;     // degrees per second
+        public float rotorFlySpeed = 2200f;
+        private readonly List<Transform> rotors = new List<Transform>();
+        private bool flying;                    // a move/launch/landing is animating
 
         [Header("Movement")]
         public float moveSpeed = 3.5f;          // meters per second
@@ -90,6 +116,10 @@ namespace FarmOS
         // ─────────────────────────────────────────────────────────────────
         private void Awake()
         {
+            customName.OnChange += (_, next, __) => ApplyName();
+            homePod.OnChange += (_, __, ___) => OnHomeChanged();
+            SetUpArms();
+            CollectRotors(transform);
             if (GetComponent<DroneCargo>() == null) gameObject.AddComponent<DroneCargo>();
             homePos = transform.position;
             restPos = transform.position;
@@ -105,10 +135,51 @@ namespace FarmOS
 
         public override void OnStartClient()
         {
-            // Deterministic per-drone name — ObjectId matches on every client.
-            droneName = $"Drone-{(ObjectId % 900) + 100}";
+            ApplyName();
             homePos = transform.position;
             restPos = transform.position;
+            OnHomeChanged();
+        }
+
+        /// <summary>The typed name, or a deterministic default (ObjectId matches on every client).</summary>
+        private void ApplyName()
+        {
+            droneName = !string.IsNullOrWhiteSpace(customName.Value)
+                ? customName.Value
+                : $"Drone-{(ObjectId % 900) + 100}";
+        }
+
+        private void OnHomeChanged()
+        {
+            ChargingDock pod = HomePod;
+            if (pod == null) return;
+            // position() is measured from the pod, so a script can always find its way back.
+            homePos = pod.SeatPosition;
+            if (IsHome) { restPos = pod.SeatPosition; settled = true; }
+        }
+
+        // ── Server: set by the pod ───────────────────────────────────────
+        [Server]
+        public void ServerSetHome(ChargingDock pod) => homePod.Value = pod != null ? pod.NetworkObject : null;
+
+        [Server]
+        public void ServerSetName(string name)
+        {
+            name = (name ?? "").Trim();
+            if (name.Length > 24) name = name.Substring(0, 24);
+            customName.Value = name;
+            ApplyName();
+        }
+
+        public string CustomName => customName.Value;
+
+        private void CollectRotors(Transform t)
+        {
+            foreach (Transform c in t)
+            {
+                if (c.name.StartsWith("Rotor")) rotors.Add(c);
+                CollectRotors(c);
+            }
         }
 
         private void OnEnable() { if (!All.Contains(this)) All.Add(this); }
@@ -116,6 +187,8 @@ namespace FarmOS
 
         private void Update()
         {
+            SpinRotors();
+
             // Non-controlling clients only billboard the say text; the
             // NetworkTransform replicates all movement from the owner.
             if (!IsOwnedByLocal)
@@ -125,8 +198,15 @@ namespace FarmOS
                 return;
             }
 
-            // settle ~1.2 m above the ground once the (runtime-generated) terrain exists
-            if (!settled && !IsRunning && TryFindGroundBelow(out Vector3 groundPoint))
+            // Parked in its pod: sit on the seat, no bobbing.
+            bool parked = IsHome && !flying;
+            if (parked)
+            {
+                restPos = HomePod.SeatPosition;
+                settled = true;
+            }
+            // A drone from an old save, with no pod: settle above the ground once it exists.
+            else if (!settled && !IsRunning && HomePod == null && TryFindGroundBelow(out Vector3 groundPoint))
             {
                 restPos = groundPoint + Vector3.up * 1.2f;
                 homePos = restPos;
@@ -135,17 +215,12 @@ namespace FarmOS
 
             PumpScript();
 
-            // Charging: ONLY on a charging dock (no more free solar trickle).
-            ChargingDock dock = ChargingDock.DockAt(restPos);
-            IsCharging = dock != null && energy < maxEnergy;
-            if (dock != null && energy < maxEnergy)
-                energy = Mathf.Min(maxEnergy, energy + dock.chargePerSecond * Time.deltaTime);
-
             // hover bob + gentle tilt return
             bobT += Time.deltaTime * bobFrequency * Mathf.PI * 2f;
-            float bob = Mathf.Sin(bobT) * bobAmplitude;
+            float bob = parked ? 0f : Mathf.Sin(bobT) * bobAmplitude;
             transform.position = restPos + new Vector3(0f, bob, 0f);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetTilt, Time.deltaTime * 5f);
+            Quaternion baseRot = HomePod != null ? Quaternion.Euler(0f, HomePod.transform.eulerAngles.y, 0f) : Quaternion.identity;
+            transform.rotation = Quaternion.Slerp(transform.rotation, baseRot * targetTilt, Time.deltaTime * 5f);
 
             if (sayText != null && Time.time > sayUntil && sayText.gameObject.activeSelf)
                 sayText.gameObject.SetActive(false);
@@ -197,6 +272,7 @@ namespace FarmOS
             runtime.BindDeviceCall("say", "say");
             runtime.BindDeviceCall("home", null);
             runtime.BindDeviceCall("docked", null);
+            runtime.BindDeviceCall("charge", null);
             // Farming (one unlock: the Harvester Arm)
             runtime.BindDeviceCall("harvest", "harvest");
             runtime.BindDeviceCall("crop", "harvest");
@@ -215,6 +291,8 @@ namespace FarmOS
             if (runtime == null) return;
             runtime.Stop();
             if (activeCall != null) { activeCall = null; StopAllCoroutines(); }
+            IsCharging = false;
+            if (flying) FinishFlightAfterStop();
             Emit("■ Stopped.", ConsoleLineKind.Info);
         }
 
@@ -263,7 +341,11 @@ namespace FarmOS
             {
                 switch (call.Name)
                 {
-                    case "move": DispatchMove(call); break;
+                    case "move":
+                        // Inside the pod: open up and climb out first.
+                        if (IsHome) StartCoroutine(CoLaunchThen(call, () => DispatchMove(call)));
+                        else DispatchMove(call);
+                        break;
 
                     case "sleep":
                         {
@@ -316,14 +398,39 @@ namespace FarmOS
 
                     case "home":
                         {
-                            Vector3 delta = homePos - restPos;
-                            BeginMove(call, delta);
+                            ChargingDock pod = HomePod;
+                            if (pod == null)
+                            {
+                                // Old save, or the pod was picked up: back to where it started.
+                                BeginMove(call, homePos - restPos);
+                                break;
+                            }
+                            if (IsHome) { Complete(call, null); break; }
+                            if (!pod.IsEmpty)
+                            { FailCall(call, "The pod is busy: another drone is inside it. Wait (sleep) and try home() again."); break; }
+
+                            Vector3 delta = pod.HoverPosition - restPos;
+                            float dist = delta.magnitude;
+                            if (dist > maxStepMeters * 4f)
+                            { FailCall(call, $"Too far from the pod ({dist:0} m). Fly closer first."); break; }
+                            if (energy + 0.0001f < dist * energyPerMeter)
+                            { FailCall(call, $"Not enough energy to fly home: need {dist * energyPerMeter:0.#}, have {energy:0.#}."); break; }
+                            energy -= dist * energyPerMeter;
+                            StartCoroutine(CoReturnHome(call, pod));
                             break;
                         }
 
                     case "docked":
-                        Complete(call, ChargingDock.DockAt(restPos) != null);
+                        Complete(call, IsHome);
                         break;
+
+                    case "charge":
+                        {
+                            if (!IsHome)
+                            { FailCall(call, "charge() only works inside the drone's pod. Call home() first."); break; }
+                            StartCoroutine(CoCharge(call, HomePod));
+                            break;
+                        }
 
                     // ── Farming ───────────────────────────────────────────
                     case "crop":
@@ -416,6 +523,8 @@ namespace FarmOS
                             NetworkObject nob = NetworkObject;
                             if (fm == null || offlineMode || nob == null)
                             { FailCall(call, "unload() needs the game world."); break; }
+                            if (!IsHome)
+                            { FailCall(call, "unload() only works inside the drone's pod. Call home() first."); break; }
 
                             fm.RequestDroneUnload(nob, (moved, err, cargo) =>
                             {
@@ -502,7 +611,7 @@ namespace FarmOS
             {
                 FailCall(call,
                     $"Not enough energy: need {cost:0.#}, have {energy:0.#}. " +
-                    "Land on a charging dock to recharge (check docked() and energy()).");
+                    "Fly home() and charge() in the pod.");
                 return;
             }
 
@@ -529,6 +638,14 @@ namespace FarmOS
 
         private IEnumerator CoMove(HostCall call, Vector3 target, float dist, Vector3 dir)
         {
+            yield return CoFly(target, dist, dir);
+            Complete(call, null);
+        }
+
+        /// <summary>Straight flight from restPos to target, with a lean into horizontal travel.</summary>
+        private IEnumerator CoFly(Vector3 target, float dist, Vector3 dir)
+        {
+            flying = true;
             Vector3 from = restPos;
             float duration = Mathf.Max(0.08f, dist / Mathf.Max(0.01f, moveSpeed));
             float t = 0f;
@@ -547,7 +664,176 @@ namespace FarmOS
             }
             restPos = target;
             targetTilt = Quaternion.identity;
+            flying = false;
+        }
+
+        // ── Pod: leaving and coming home ─────────────────────────────────
+
+        /// <summary>Open the roof, rise out of the pod, close it behind, then run <paramref name="then"/>.</summary>
+        private IEnumerator CoLaunchThen(HostCall call, Action then)
+        {
+            // Doors open, the lift raises us to the roof (we ride it: still
+            // "parked"), the arms unfold as it arrives, then we take off.
+            ChargingDock pod = HomePod;
+            RpcPodRoof(true);
+            yield return new WaitForSeconds((pod != null ? pod.roofSeconds : 1f) + ArmSeconds);
+            if (pod != null)
+            {
+                flying = true;
+                Vector3 up = pod.HoverPosition - restPos;
+                yield return CoFly(pod.HoverPosition, up.magnitude, up.normalized);
+            }
+            flying = true;   // CoFly cleared it; keep it until the server says we're out
+            RpcPodLeave();
+            float wait = 0f;
+            while (IsHome && wait < 3f) { wait += Time.deltaTime; yield return null; }
+            flying = false;
+            RpcPodRoof(false);
+            then();
+        }
+
+        /// <summary>Fly over the pod; it opens and raises its lift; land on it; ride it down (arms fold) and it closes.</summary>
+        private IEnumerator CoReturnHome(HostCall call, ChargingDock pod)
+        {
+            Vector3 over = pod.HoverPosition - restPos;
+            yield return CoFly(pod.HoverPosition, over.magnitude, over.normalized);
+            flying = true;
+
+            if (!pod.IsEmpty)
+            {
+                flying = false;
+                FailCall(call, "The pod got busy: another drone went in first.");
+                yield break;
+            }
+
+            RpcPodRoof(true);
+            yield return new WaitForSeconds(pod.roofSeconds);
+            Vector3 down = pod.TopSeatPosition - restPos;
+            yield return CoFly(pod.TopSeatPosition, down.magnitude, down.normalized);
+            flying = true;   // stay "in flight" until the server confirms we're in
+            RpcPodEnter();
+
+            float wait = 0f;
+            while (!IsHome && wait < 3f) { wait += Time.deltaTime; yield return null; }
+            flying = false;  // parked: ride the lift down from here
+            if (!IsHome) { FailCall(call, "Couldn't get into the pod."); yield break; }
+
+            RpcPodRoof(false);
+            yield return new WaitForSeconds(pod.roofSeconds);
             Complete(call, null);
+        }
+
+        /// <summary>charge(): fill the battery from the pod. Blocks until full; returns the energy.</summary>
+        private IEnumerator CoCharge(HostCall call, ChargingDock pod)
+        {
+            IsCharging = energy < maxEnergy;
+            while (energy < maxEnergy && IsHome)
+            {
+                energy = Mathf.Min(maxEnergy, energy + pod.chargePerSecond * Time.deltaTime);
+                yield return null;
+            }
+            IsCharging = false;
+            Complete(call, (double)Mathf.Round(energy * 10f) / 10.0);
+        }
+
+        /// <summary>A script stopped mid-flight: snap back into the pod if it was there, else hover where it is.</summary>
+        private void FinishFlightAfterStop()
+        {
+            flying = false;
+            targetTilt = Quaternion.identity;
+            if (HomePod != null && HomePod.RoofOpen) RpcPodRoof(false);
+        }
+
+        [ServerRpc]
+        private void RpcPodRoof(bool open)
+        {
+            ChargingDock pod = HomePod;
+            if (pod != null) pod.ServerSetRoof(open);
+        }
+
+        [ServerRpc]
+        private void RpcPodLeave()
+        {
+            ChargingDock pod = HomePod;
+            if (pod != null) pod.ServerRelease(this);
+        }
+
+        [ServerRpc]
+        private void RpcPodEnter()
+        {
+            ChargingDock pod = HomePod;
+            if (pod != null) pod.ServerTryHouse(this);
+        }
+
+        // ── Arms and rotors ─────────────────────────────────────────────
+        // The arms fold in along the body while the drone is parked in its pod
+        // and unfold when the lift has brought it up to the roof — derived from
+        // state every peer has (the pod's lift and who is inside), so everyone
+        // sees the same thing without an extra SyncVar.
+
+        private const float ArmSeconds = 0.45f;
+        private readonly List<Transform> arms = new List<Transform>();
+        private readonly List<float> armFoldAngle = new List<float>();
+        private readonly List<float> rotorParkYaw = new List<float>();
+        private float armFold = 1f;   // 1 = folded
+
+        /// <summary>Rotors become children of their arms (the FBX can't nest them), and each arm learns its fold angle.</summary>
+        private void SetUpArms()
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                Transform arm = FindDeep(transform, "Arm" + i);
+                Transform rotor = FindDeep(transform, "Rotor" + i);
+                if (arm == null || rotor == null) continue;
+                if (rotor.parent != arm) rotor.SetParent(arm, true);
+
+                Vector3 d = rotor.localPosition; d.y = 0f;          // arm direction, in the arm's own space
+                if (d.sqrMagnitude < 1e-6f) continue;
+                d.Normalize();
+                Vector3 hinge = arm.localPosition;
+                // Folded: along the body side, pointing toward the other end.
+                Vector3 target = new Vector3(Mathf.Sign(hinge.x) * 0.25f, 0f, -Mathf.Sign(hinge.z)).normalized;
+                arms.Add(arm);
+                armFoldAngle.Add(Vector3.SignedAngle(d, target, Vector3.up));
+                rotorParkYaw.Add(-Mathf.Atan2(d.z, d.x) * Mathf.Rad2Deg);   // blade lying along the arm
+            }
+        }
+
+        private static Transform FindDeep(Transform t, string name)
+        {
+            if (t.name == name) return t;
+            foreach (Transform c in t) { Transform f = FindDeep(c, name); if (f != null) return f; }
+            return null;
+        }
+
+        private bool ArmsShouldFold()
+        {
+            ChargingDock pod = HomePod;
+            return pod != null && IsHome && pod.LiftAmount < 0.98f;
+        }
+
+        private void SpinRotors()
+        {
+            if (arms.Count > 0)
+            {
+                armFold = Mathf.MoveTowards(armFold, ArmsShouldFold() ? 1f : 0f, Time.deltaTime / ArmSeconds);
+                float k = armFold * armFold * (3f - 2f * armFold);
+                for (int i = 0; i < arms.Count; i++)
+                    if (arms[i] != null) arms[i].localRotation = Quaternion.Euler(0f, armFoldAngle[i] * k, 0f);
+            }
+
+            if (rotors.Count == 0) return;
+            if (armFold > 0.02f)
+            {
+                // Folding or folded: blades swing round to lie along their arms.
+                for (int i = 0; i < rotors.Count && i < rotorParkYaw.Count; i++)
+                    rotors[i].localRotation = Quaternion.RotateTowards(rotors[i].localRotation,
+                        Quaternion.Euler(0f, rotorParkYaw[i], 0f), 720f * Time.deltaTime);
+                return;
+            }
+            float speed = flying ? rotorFlySpeed : rotorIdleSpeed;
+            for (int i = 0; i < rotors.Count; i++)
+                rotors[i].Rotate(0f, speed * Time.deltaTime * (i % 2 == 0 ? 1f : -1f), 0f, Space.Self);
         }
 
         private IEnumerator CoSleep(HostCall call, float secs)
@@ -570,7 +856,7 @@ namespace FarmOS
         public float MaxEnergy => maxEnergy;
         /// <summary>Position relative to where it was deployed — what position() returns.</summary>
         public Vector3 RelativePosition => restPos - homePos;
-        public bool IsDocked => ChargingDock.DockAt(restPos) != null;
+        public bool IsDocked => IsHome;
         public string LastError => runtime != null && runtime.State == ScriptState.Failed ? runtime.ErrorText : null;
 
         /// <summary>
@@ -580,6 +866,8 @@ namespace FarmOS
         /// </summary>
         public string DescribeBelow(bool pretty)
         {
+            if (IsHome) return pretty ? "Inside its pod" : "pod";
+
             Vector3 origin = (IsOwnedByLocal ? restPos : transform.position);
             RaycastHit best = default;
             bool found = false;
@@ -631,7 +919,7 @@ namespace FarmOS
             if (go.GetComponentInParent<OreNode>() != null) return pretty ? "Ore" : "ore";
             if (go.GetComponentInParent<RockNode>() != null) return pretty ? "Rock" : "rock";
             if (go.GetComponentInParent<DroneController>() != null) return pretty ? "Another drone" : "drone";
-            if (go.GetComponentInParent<ChargingDock>() != null) return pretty ? "Charging dock" : "dock";
+            if (go.GetComponentInParent<ChargingDock>() != null) return pretty ? "Drone pod" : "pod";
             return pretty ? go.name : "object";
         }
 
