@@ -204,7 +204,102 @@ public static class OSShellBuilder
         Place(card.busyText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -212f), new Vector2(400f, 24f));
         card.busyText.gameObject.SetActive(false);
 
+        BuildPasswordReset(card, form, fieldPos);
         return card;
+    }
+
+    // ── Forgot password: link, code boxes, resend ───────────────────────────
+
+    /// <summary>
+    /// "Forgot password?" (password step), the row of 8 code boxes with one
+    /// invisible field over them that takes the typing, and "Send a new code".
+    /// Shares the field row's position, so only one of field / boxes shows.
+    /// </summary>
+    private static void BuildPasswordReset(LoginCard card, Transform form, Vector2 fieldPos)
+    {
+        const int Digits = 8;
+        const float BoxW = 34f, Gap = 6f, BoxH = 44f;
+        float rowW = Digits * BoxW + (Digits - 1) * Gap;
+
+        card.forgotButton = Ghost(form, "ForgotPassword", "Forgot password?", 15, FarmUI.Accent, out _);
+        Place((RectTransform)card.forgotButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -284f), new Vector2(260f, 30f));
+        card.forgotButton.gameObject.SetActive(false);
+
+        card.resendButton = Ghost(form, "ResendCode", "Send a new code", 15, FarmUI.Accent, out _);
+        Place((RectTransform)card.resendButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -284f), new Vector2(260f, 30f));
+        card.resendButton.gameObject.SetActive(false);
+
+        RectTransform row = Place(R("CodeRow", form), new Vector2(0.5f, 1f), fieldPos, new Vector2(rowW, BoxH));
+        card.codeRow = row;
+        card.codeBoxes = new Image[Digits];
+        card.codeDigits = new Text[Digits];
+        card.codeBoxColor = Surface;
+        card.codeBoxActive = FarmUI.Accent;
+
+        for (int i = 0; i < Digits; i++)
+        {
+            RectTransform box = R($"Box{i + 1}", row);
+            box.anchorMin = box.anchorMax = new Vector2(0f, 0.5f);
+            box.pivot = new Vector2(0f, 0.5f);
+            box.anchoredPosition = new Vector2(i * (BoxW + Gap), 0f);
+            box.sizeDelta = new Vector2(BoxW, BoxH);
+            card.codeBoxes[i] = Img(box, Surface, r6, onSelf: true);
+
+            // The digit sits on a dark inner face so the box colour reads as an outline.
+            RectTransform face = Stretch(R("Face", box), 2f);
+            Img(face, FieldBg, r6, onSelf: true);
+            Text digit = Txt(face, "Digit", "", 22, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
+            Stretch(digit.rectTransform);
+            card.codeDigits[i] = digit;
+        }
+
+        // One invisible field over the whole row takes the typing.
+        RectTransform input = Stretch(R("CodeInput", row));
+        Image hit = Img(input, new Color(0f, 0f, 0f, 0f), null, raycast: true, onSelf: true);
+        Text hidden = Txt(input, "Text", "", 16, new Color(0f, 0f, 0f, 0f));
+        Stretch(hidden.rectTransform);
+        hidden.supportRichText = false;
+        var field = input.gameObject.AddComponent<InputField>();
+        field.targetGraphic = hit;
+        field.textComponent = hidden;
+        field.contentType = InputField.ContentType.IntegerNumber;
+        field.lineType = InputField.LineType.SingleLine;
+        field.characterLimit = Digits;
+        field.caretColor = new Color(0f, 0f, 0f, 0f);
+        field.selectionColor = new Color(0f, 0f, 0f, 0f);
+        ColorBlock c = field.colors;
+        c.normalColor = c.highlightedColor = c.pressedColor = c.selectedColor = Color.white;
+        field.colors = c;
+        card.codeInput = field;
+
+        row.gameObject.SetActive(false);
+    }
+
+    /// <summary>
+    /// Adds the forgot-password pieces to the EXISTING shell prefab, leaving
+    /// everything else in it (and any edits made to it) alone.
+    /// </summary>
+    [MenuItem("FarmOS/UI/Add Password Reset To Login Card")]
+    private static void AddPasswordResetToPrefab()
+    {
+        LoadSprites();
+        GameObject root = PrefabUtility.LoadPrefabContents(ShellPrefabFile);
+        try
+        {
+            LoginCard card = root.GetComponentInChildren<LoginCard>(true);
+            if (card == null) { Debug.LogError("[OSShellBuilder] No LoginCard in " + ShellPrefabFile); return; }
+            if (card.HasResetUI) { Debug.Log("[OSShellBuilder] The login card already has the password reset UI."); return; }
+
+            Transform form = card.formGroup.transform;
+            Vector2 fieldPos = ((RectTransform)card.usernameField.transform).anchoredPosition;
+            BuildPasswordReset(card, form, fieldPos);
+
+            // The busy/error lines are siblings of the form, so keep the new
+            // pieces under the form (dimmed with it while busy).
+            PrefabUtility.SaveAsPrefabAsset(root, ShellPrefabFile);
+            Debug.Log("[OSShellBuilder] Added Forgot password, code boxes and Send a new code to the login card.");
+        }
+        finally { PrefabUtility.UnloadPrefabContents(root); }
     }
 
     private static Graphic FocusRing(Transform parent, string name, Vector2 pos, Vector2 size)

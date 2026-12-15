@@ -71,6 +71,20 @@ namespace FarmOS.Shell
         AuthSession ContinueAsGuest();
 
         void SignOut();
+
+        // ── Forgotten password: emailed code → new password ─────────────────
+
+        /// <summary>How many digits the emailed reset code has.</summary>
+        int ResetCodeLength { get; }
+
+        /// <summary>Emails a reset code. Returns a Notice on success.</summary>
+        Task<AuthResult> RequestPasswordResetAsync(string email);
+
+        /// <summary>Checks the code. Returns a Notice on success (not signed in until the new password is set).</summary>
+        Task<AuthResult> VerifyResetCodeAsync(string email, string code);
+
+        /// <summary>Sets the new password after a good code, and signs in.</summary>
+        Task<AuthResult> SetNewPasswordAsync(string newPassword);
     }
 
     public interface IWorldSyncService
@@ -161,6 +175,27 @@ namespace FarmOS.Shell
 
         public Task<AuthResult> SignUpAsync(string email, string username, string password) =>
             SignInAsync(username, password);
+
+        // Dev stand-in: any email gets "sent" a code; the code is 12345678.
+        public int ResetCodeLength => 8;
+        private string resetEmail;
+
+        public async Task<AuthResult> RequestPasswordResetAsync(string email)
+        {
+            await Task.Delay(400);
+            resetEmail = email;
+            return AuthResult.Notice($"(offline) Your code is 12345678.");
+        }
+
+        public async Task<AuthResult> VerifyResetCodeAsync(string email, string code)
+        {
+            await Task.Delay(300);
+            return code == "12345678" ? AuthResult.Notice("Code accepted. Choose a new password.")
+                                      : AuthResult.Fail("That code is wrong or has expired.");
+        }
+
+        public Task<AuthResult> SetNewPasswordAsync(string newPassword) =>
+            SignInAsync(resetEmail?.Split('@')[0] ?? "player", newPassword);
 
         public AuthSession ContinueAsGuest()
         {

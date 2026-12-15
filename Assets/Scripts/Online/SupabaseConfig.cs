@@ -29,6 +29,10 @@ namespace FarmOS.Online
         [Tooltip("Private storage bucket worlds are uploaded to.")]
         public string savesBucket = "saves";
 
+        [Tooltip("Digits in the emailed password-reset code. Must match Authentication → Providers → Email → " +
+                 "\"Email OTP Length\" in the Supabase dashboard. The login card has boxes for up to 8.")]
+        [Range(6, 8)] public int otpLength = 8;
+
         public bool IsValid => !string.IsNullOrWhiteSpace(url) && !string.IsNullOrWhiteSpace(anonKey);
 
         public string BaseUrl => url.Trim().TrimEnd('/');

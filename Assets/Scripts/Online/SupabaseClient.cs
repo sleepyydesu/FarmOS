@@ -139,6 +139,31 @@ namespace FarmOS.Online
             catch (Exception e) { Debug.Log($"[Supabase] Sign-out request failed ({e.Message}); local session cleared anyway."); }
         }
 
+        // ── Forgotten password: email a code, check it, set a new password ──
+
+        /// <summary>
+        /// Emails a password-reset code. The project's "Reset password" email
+        /// template must show {{ .Token }} for there to be a code in it.
+        /// Succeeds silently for unknown emails (no account enumeration).
+        /// </summary>
+        public Task RequestPasswordReset(string email) =>
+            Send("POST", "/auth/v1/recover", new JObject { ["email"] = email }, useSession: false);
+
+        /// <summary>Checks the emailed code; a right code signs the account in for the password change.</summary>
+        public async Task VerifyPasswordResetCode(string email, string code)
+        {
+            var body = new JObject { ["type"] = "recovery", ["email"] = email, ["token"] = code };
+            JToken r = await Send("POST", "/auth/v1/verify", body, useSession: false);
+            AdoptSession(r);
+        }
+
+        /// <summary>Sets a new password for the signed-in account.</summary>
+        public async Task UpdatePassword(string newPassword)
+        {
+            await EnsureFresh();
+            await Send("PUT", "/auth/v1/user", new JObject { ["password"] = newPassword });
+        }
+
         private async Task Refresh(string refreshToken)
         {
             var body = new JObject { ["refresh_token"] = refreshToken };

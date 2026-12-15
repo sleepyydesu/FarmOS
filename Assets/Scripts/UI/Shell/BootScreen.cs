@@ -329,9 +329,82 @@ namespace FarmOS.Shell
                 result = t.Result.Session;
             }
 
+            // ── Forgot password: send code → check code → new password ──────
+
+            void OnResetCode(string email)
+            {
+                if (busy) return;
+                StartCoroutine(SendCode(email));
+            }
+
+            IEnumerator SendCode(string email)
+            {
+                busy = true;
+                loginCard.SetBusy(true, "Sending a code…");
+                Task<AuthResult> t = AccountServices.Auth.RequestPasswordResetAsync(email);
+                yield return ShellAnim.Await(t);
+                loginCard.SetBusy(false, null);
+                busy = false;
+
+                if (t.Status != TaskStatus.RanToCompletion) { loginCard.ShowError("Couldn't reach the server. Try again."); yield break; }
+                if (!string.IsNullOrEmpty(t.Result.Error)) { loginCard.ShowError(t.Result.Error); yield break; }
+
+                if (loginCard.OnCodeStep) loginCard.CodeResent(t.Result.Info);
+                else loginCard.ShowCodeStep(AccountServices.Auth.ResetCodeLength, t.Result.Info);
+            }
+
+            void OnCodeEntered(string email, string code)
+            {
+                if (busy) return;
+                StartCoroutine(CheckCode(email, code));
+            }
+
+            IEnumerator CheckCode(string email, string code)
+            {
+                busy = true;
+                loginCard.SetBusy(true, "Checking the code…");
+                Task<AuthResult> t = AccountServices.Auth.VerifyResetCodeAsync(email, code);
+                yield return ShellAnim.Await(t);
+                loginCard.SetBusy(false, null);
+                busy = false;
+
+                if (t.Status != TaskStatus.RanToCompletion) { loginCard.RejectCode("Couldn't reach the server. Try again."); yield break; }
+                if (!string.IsNullOrEmpty(t.Result.Error)) { loginCard.RejectCode(t.Result.Error); yield break; }
+
+                loginCard.ShowNewPasswordStep(t.Result.Info);
+            }
+
+            void OnNewPassword(string password)
+            {
+                if (busy) return;
+                StartCoroutine(SetPassword(password));
+            }
+
+            IEnumerator SetPassword(string password)
+            {
+                busy = true;
+                loginCard.SetBusy(true, "Saving your new password…");
+                Task<AuthResult> t = AccountServices.Auth.SetNewPasswordAsync(password);
+                yield return ShellAnim.Await(t);
+
+                if (t.Status != TaskStatus.RanToCompletion || !t.Result.Ok)
+                {
+                    loginCard.SetBusy(false, null);
+                    loginCard.ShowError(t.Status == TaskStatus.RanToCompletion ? t.Result.Error : "Couldn't reach the server. Try again.");
+                    busy = false;
+                    yield break;
+                }
+
+                yield return RunSync(t.Result.Session, msg => loginCard.SetBusy(true, msg));
+                result = t.Result.Session;
+            }
+
             loginCard.SignInRequested += OnSignIn;
             loginCard.SignUpRequested += OnSignUp;
             loginCard.GuestRequested  += OnGuest;
+            loginCard.ResetCodeRequested   += OnResetCode;
+            loginCard.ResetCodeEntered     += OnCodeEntered;
+            loginCard.NewPasswordRequested += OnNewPassword;
             SetTopBar(true);
             StartCoroutine(ShellAnim.Fade(topBarGroup, 1f, 0.35f));
             yield return loginCard.Show();
@@ -341,6 +414,9 @@ namespace FarmOS.Shell
             loginCard.SignInRequested -= OnSignIn;
             loginCard.SignUpRequested -= OnSignUp;
             loginCard.GuestRequested  -= OnGuest;
+            loginCard.ResetCodeRequested   -= OnResetCode;
+            loginCard.ResetCodeEntered     -= OnCodeEntered;
+            loginCard.NewPasswordRequested -= OnNewPassword;
             StartCoroutine(ShellAnim.Fade(topBarGroup, 0f, 0.25f));
             yield return loginCard.Hide();
             SetTopBar(false);

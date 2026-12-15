@@ -116,6 +116,60 @@ namespace FarmOS.Online
             }
         }
 
+        // ── Forgotten password ──────────────────────────────────────────────
+
+        public int ResetCodeLength => Mathf.Clamp(client.Config.otpLength, 6, 8);
+
+        public async Task<AuthResult> RequestPasswordResetAsync(string email)
+        {
+            email = email?.Trim() ?? "";
+            if (!email.Contains("@")) return AuthResult.Fail("Enter your email first.");
+            try
+            {
+                await client.RequestPasswordReset(email);
+                string a = ResetCodeLength == 8 ? "an" : "a";
+                return AuthResult.Notice($"We sent {a} {ResetCodeLength}-digit code to {email}.");
+            }
+            catch (SupabaseException e) { return AuthResult.Fail(Friendly(e)); }
+        }
+
+        public async Task<AuthResult> VerifyResetCodeAsync(string email, string code)
+        {
+            try
+            {
+                await client.VerifyPasswordResetCode(email?.Trim() ?? "", code?.Trim() ?? "");
+                // Signed in, but not "done" until a new password is set: no Current yet.
+                return AuthResult.Notice("Code accepted. Choose a new password.");
+            }
+            catch (SupabaseException e)
+            {
+                string c = e.Code ?? "";
+                if (c == "otp_expired" || (e.Message ?? "").Contains("expired") || (e.Message ?? "").Contains("invalid"))
+                    return AuthResult.Fail("That code is wrong or has expired. Check it, or send a new one.");
+                return AuthResult.Fail(Friendly(e));
+            }
+        }
+
+        public async Task<AuthResult> SetNewPasswordAsync(string newPassword)
+        {
+            if (string.IsNullOrEmpty(newPassword) || newPassword.Length < 6)
+                return AuthResult.Fail("Use at least 6 characters for the password.");
+            if (!client.SignedIn)
+                return AuthResult.Fail("The reset code timed out. Send a new one.");
+            try
+            {
+                await client.UpdatePassword(newPassword);
+                Current = await FinishSignIn();
+                return AuthResult.Success(Current);
+            }
+            catch (SupabaseException e)
+            {
+                if ((e.Code ?? "") == "same_password")
+                    return AuthResult.Fail("That's your current password. Pick a different one.");
+                return AuthResult.Fail(Friendly(e));
+            }
+        }
+
         // ── Guest / sign out ────────────────────────────────────────────────
 
         public AuthSession ContinueAsGuest()
