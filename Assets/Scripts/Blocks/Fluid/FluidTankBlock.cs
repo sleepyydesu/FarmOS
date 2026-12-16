@@ -222,11 +222,23 @@ public class FluidTankBlock : MultiblockBlock
 
         // Rims: proud of the plates, in the warm metal. This is the single
         // strongest cue that separates "a tank" from "a grey box with windows".
+        //
+        // A FRAME around the edge, not a slab across the box: the old slabs had
+        // their top face exactly level with the lid tiles, and the two flickered
+        // against each other (the "glitch on the roof"). The beams also sit a
+        // hair proud of the plates so no face is ever shared.
         float rim = t * 0.45f;
-        AddBox("RimBottom", new Vector3(0f, -box.y * 0.5f + rim * 0.5f, 0f),
-               new Vector3(box.x + t * 0.30f, rim, box.z + t * 0.30f), trim);
-        AddBox("RimTop", new Vector3(0f, box.y * 0.5f - rim * 0.5f, 0f),
-               new Vector3(box.x + t * 0.30f, rim, box.z + t * 0.30f), trim);
+        float rimW = t * 0.55f;
+        const float proud = 0.004f;
+        for (int sy = -1; sy <= 1; sy += 2)
+        {
+            float y = sy * (box.y * 0.5f - rim * 0.5f + proud);
+            float wx = box.x + t * 0.30f, wz = box.z + t * 0.30f;
+            AddBox($"Rim{sy}N", new Vector3(0f, y, wz * 0.5f - rimW * 0.5f), new Vector3(wx, rim, rimW), trim);
+            AddBox($"Rim{sy}S", new Vector3(0f, y, -wz * 0.5f + rimW * 0.5f), new Vector3(wx, rim, rimW), trim);
+            AddBox($"Rim{sy}E", new Vector3(wx * 0.5f - rimW * 0.5f, y, 0f), new Vector3(rimW, rim, wz - rimW * 2f), trim);
+            AddBox($"Rim{sy}W", new Vector3(-wx * 0.5f + rimW * 0.5f, y, 0f), new Vector3(rimW, rim, wz - rimW * 2f), trim);
+        }
 
         // ── Frame ────────────────────────────────────────────────────────────
         float postH = Mathf.Max(0.01f, box.y - t * 2f);
@@ -317,6 +329,16 @@ public class FluidTankBlock : MultiblockBlock
         fluidMat = FluidMaterials.NewFluid();
         fluidBox = AddBox("Fluid", Vector3.zero,
                           new Vector3(box.x - t * 2f, 0.001f, box.z - t * 2f), fluidMat).transform;
+    }
+
+    /// <summary>
+    /// Editor icon helper: draws a lone tank's shell (and a valve's hatch) on a
+    /// loose instance, with no construct or group behind it.
+    /// </summary>
+    public void BuildIconPreview()
+    {
+        BuildShell(new FluidTankGroup { size = Vector3Int.one });
+        if (alwaysVisible != null) SwapNozzleArt();
     }
 
     /// <summary>Frame thickness the Blender pieces were modelled at (m).</summary>

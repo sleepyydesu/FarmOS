@@ -278,28 +278,26 @@ namespace FarmOS
                 "print(\"done!\")\n",
 
             ["/scripts/charge.py"] =
-                "# Drones do NOT recharge on their own -\n" +
-                "# they have to sit on a Charging Dock.\n" +
+                "# Drones only charge inside their Drone Pod,\n" +
+                "# and only when the script asks for it.\n" +
                 "\n" +
-                "print(\"energy:\", energy(), \"| on a dock:\", docked())\n" +
+                "print(\"energy:\", energy(), \"| in the pod:\", docked())\n" +
                 "\n" +
                 "if not docked():\n" +
-                "    print(\"flying home to the dock...\")\n" +
+                "    print(\"flying home to the pod...\")\n" +
                 "    home()\n" +
                 "\n" +
-                "while energy() < 95:\n" +
-                "    sleep(2)\n" +
-                "    print(\"charging...\", energy())\n" +
-                "\n" +
-                "print(\"battery full!\")\n",
+                "charge()          # waits until the battery is full\n" +
+                "print(\"battery full!\", energy())\n",
 
             ["/notes/readme.txt"] =
                 "FarmOS quick notes\n" +
                 "------------------\n" +
                 "* Tab opens and closes the laptop.\n" +
                 "* Write drone scripts in FarmIDE, then press Run.\n" +
-                "* Place a Charging Dock and park the drone on it - it is the\n" +
-                "  ONLY way to recharge. docked() tells you if you're on one.\n" +
+                "* Drones live in a Drone Pod: right-click a pod holding a drone\n" +
+                "  to put it in. home() flies back in; charge() and unload()\n" +
+                "  only work inside. docked() tells you if you're in.\n" +
                 "* The FarmNet browser has the full guide and drone API.\n" +
                 "* Some functions are locked - check the Upgrades app.\n",
         };

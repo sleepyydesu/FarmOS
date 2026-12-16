@@ -60,8 +60,35 @@ public class DayNightCycle : MonoBehaviour
             _baseSkyExposure = sky.GetFloat(Exposure);
     }
 
+    // ── Wallpaper world: the sun stands still where the player put it ──────
+    public const string WallpaperSunDirectionPref = "farmos.wallpaper.sunDirection";
+
+    public static DayNightCycle Instance { get; private set; }
+
+    void Awake()
+    {
+        Instance = this;
+        if (WallpaperWorld.IsActive)
+        {
+            play = false;
+            northOffset = PlayerPrefs.GetFloat(WallpaperSunDirectionPref, northOffset);
+        }
+    }
+
+    void OnDestroy() { if (Instance == this) Instance = null; }
+
+    /// <summary>Settings (wallpaper world): where the sun is. Time is saved with the world; direction per PC.</summary>
+    public void SetWallpaperSun(float time01, float directionDegrees)
+    {
+        timeOfDay = Mathf.Repeat(time01, 1f);
+        northOffset = directionDegrees;
+        PlayerPrefs.SetFloat(WallpaperSunDirectionPref, directionDegrees);
+        Apply(timeOfDay);
+    }
+
     void Update()
     {
+        if (WallpaperWorld.IsActive) play = false;
         if (play && Application.isPlaying && dayLengthSeconds > 0.01f)
         {
             timeOfDay += Time.deltaTime / dayLengthSeconds;

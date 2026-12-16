@@ -13,8 +13,9 @@ MonoBehaviour:
   m_Name: Item_Drone
   m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
   itemName: Drone
-  description: A programmable farm drone. Place it in the world, then open your laptop
-    (Tab) and send it Python scripts from FarmIDE. You own every drone you place.
+  description: 'A programmable farm drone. Drones live in a Drone Pod: right-click
+    a pod while holding this to put it in, then send it Python scripts from FarmIDE
+    on your laptop.'
   icon: {fileID: 21300000, guid: c862800154c132c40907da23c6cf4f6f, type: 3}
   category: 2
   maxStack: 5
@@ -27,5 +28,7 @@ MonoBehaviour:
   deployablePrefab: {fileID: 3154099559581885822, guid: 2930795a51f024443a6504234e6b261d, type: 3}
   deployHoverHeight: 0.8
   toolBehaviour: 0
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
   toolDurability: 0
   axeTier: 0

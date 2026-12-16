@@ -141,6 +141,15 @@ public sealed class SavedDeployable
     public float   energy = -1f;
     /// <summary>Drones: cargo hold, one entry per slot (null = empty).</summary>
     public List<SavedStack> cargo;
+    /// <summary>Drones: the name typed in the pod window (empty = default).</summary>
+    public string name;
+    /// <summary>Drones: index (among the saved pods, in save order) of its home pod; -1 = none.</summary>
+    public int podIndex = -1;
+    /// <summary>Drones: inside its home pod when saved.</summary>
+    public bool housed;
+    /// <summary>Drones: world position of its home pod (pods are blocks, saved with the constructs).</summary>
+    public bool hasPod;
+    public Vector3 podPosition;
 }
 
 /// <summary>One tilled farm tile (FarmGrid coordinates).</summary>

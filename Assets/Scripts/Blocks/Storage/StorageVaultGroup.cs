@@ -110,14 +110,6 @@ public class StorageVaultGroup : Multiblock, IItemContainer
         if (Controller is StorageVaultBlock c) c.ClearShell();
     }
 
-    /// <summary>Every port block fitted to this vault. What pipes actually talk to.</summary>
-    public void CollectPorts(List<VaultPortBlock> into)
-    {
-        into.Clear();
-        foreach (var m in members)
-            if (m is VaultPortBlock p) into.Add(p);
-    }
-
     public void NotifyChanged() => Changed?.Invoke();
 
     /// <summary>

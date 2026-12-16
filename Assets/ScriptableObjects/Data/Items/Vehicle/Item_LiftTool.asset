@@ -15,7 +15,7 @@ MonoBehaviour:
   itemName: Lift
   description: Click a creation or the ground to place a build lift. R / Shift+R
     adjust height.
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: a40e5ba760ccc9a48bc3666f51dba687, type: 3}
   category: 0
   maxStack: 1
   weight: 1
@@ -24,6 +24,10 @@ MonoBehaviour:
   blockWeight: 10
   buoyancy: 0
   blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
   toolBehaviour: 2
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
   toolDurability: 0
   axeTier: 0

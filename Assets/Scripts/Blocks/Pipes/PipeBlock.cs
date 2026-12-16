@@ -57,6 +57,13 @@ public abstract class PipeBlock : BaseBlock
     public abstract bool IsEndpoint(BaseBlock neighbour);
 
     /// <summary>
+    /// Whether this pipe talks to <paramref name="neighbour"/> through the face
+    /// it shares with it (<paramref name="dirFromPipe"/> points from this pipe
+    /// to the neighbour). Item pipes use this to join only faces with a port.
+    /// </summary>
+    public virtual bool IsEndpointToward(BaseBlock neighbour, Vector3Int dirFromPipe) => IsEndpoint(neighbour);
+
+    /// <summary>
     /// True when this pipe should draw an arm toward, and network with, the block
     /// in the given construct-local direction.
     /// </summary>
@@ -93,7 +100,7 @@ public abstract class PipeBlock : BaseBlock
             if (!Directional && !p.Directional) return true;
             return (Directional ? AlongAxis(dir) : true) || (p.Directional && p.AlongAxis(dir));
         }
-        return IsEndpoint(n) && (!Directional || AlongAxis(dir));
+        return IsEndpointToward(n, dir) && (!Directional || AlongAxis(dir));
     }
 
     // ── Structural hooks ──────────────────────────────────────────────────────

@@ -359,17 +359,18 @@ public class FarmManager : NetworkBehaviour
         DroneCargo hold = drone.GetComponent<DroneCargo>();
         if (hold.TotalItems == 0) { ReplyDrone(conn, requestId, 0, null, 0); return; }
 
-        IItemContainer chest = FindContainerNear(drone.transform.position, droneUnloadRange);
-        if (chest == null)
+        // Only from inside the pod, through its port.
+        FarmOS.DroneController dc = drone.GetComponent<FarmOS.DroneController>();
+        FarmOS.ChargingDock pod = dc.HomePod;
+        if (pod == null || !dc.IsHome)
         {
-            ReplyDrone(conn, requestId, 0,
-                $"No chest within {droneUnloadRange:0} m — fly next to one first", hold.TotalItems);
+            ReplyDrone(conn, requestId, 0, "unload() only works inside the drone's pod. Call home() first.", hold.TotalItems);
             return;
         }
-
-        int moved = hold.MoveAllInto(chest);
-        string msg = hold.TotalItems > 0 && moved == 0 ? "That chest is full" : null;
-        ReplyDrone(conn, requestId, moved, msg, hold.TotalItems);
+        // Out through the port: into a chest/vault against it, or into the
+        // item pipe joined to it (the pod then pushes until the hold is empty).
+        int moved = pod.ServerUnload(hold, out string error);
+        ReplyDrone(conn, requestId, Mathf.Max(0, moved), error, hold.TotalItems);
     }
 
     /// <summary>Is the drone (by its replicated position, not what the client claims) over this tile and low enough?</summary>
@@ -787,11 +788,17 @@ public class FarmManager : NetworkBehaviour
         return null;
     }
 
-    /// <summary>The nearest chest or vault block within range of a point.</summary>
-    [Server]
-    private static IItemContainer FindContainerNear(Vector3 point, float range)
+    /// <summary>The nearest chest or vault within range of a point (its container).</summary>
+    public static IItemContainer FindContainerNear(Vector3 point, float range)
     {
-        IItemContainer best = null;
+        BaseBlock b = FindContainerBlockNear(point, range);
+        return b != null ? StorageManager.ResolveContainer(b.GetComponent<NetworkObject>()) : null;
+    }
+
+    /// <summary>The nearest chest or vault BLOCK within range of a point. Works on clients too.</summary>
+    public static BaseBlock FindContainerBlockNear(Vector3 point, float range)
+    {
+        BaseBlock best = null;
         float bestDist = float.MaxValue;
         var seen = new HashSet<Construct>();
 
@@ -807,9 +814,8 @@ public class FarmManager : NetworkBehaviour
                 float d = Vector3.Distance(point, b.transform.position);
                 if (d > range + 0.5f || d >= bestDist) continue;
 
-                IItemContainer container = StorageManager.ResolveContainer(b.GetComponent<NetworkObject>());
-                if (container == null) continue;
-                best = container;
+                if (b.GetComponent<NetworkObject>() == null) continue;
+                best = b;
                 bestDist = d;
             }
         }

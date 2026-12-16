@@ -48,9 +48,24 @@ public class CreativeMode : NetworkBehaviour
 
     // ── Input (client) ────────────────────────────────────────────────────────
 
+    private bool wallpaperRequested;
+
     private void Update()
     {
         if (!IsClientInitialized) return;
+
+        // The wallpaper world is always creative: ask once when the player is
+        // in, and don't let G turn it off there.
+        if (WallpaperWorld.IsActive)
+        {
+            if (!IsActiveLocally && !wallpaperRequested && PlayerInventory.LocalInstance != null)
+            {
+                wallpaperRequested = true;
+                RpcRequestToggle();
+            }
+            return;
+        }
+
         if (Keyboard.current == null || !Keyboard.current.gKey.wasPressedThisFrame) return;
 
         // G is a normal letter: never steal it from a text field or the laptop.
@@ -106,6 +121,20 @@ public class CreativeMode : NetworkBehaviour
         inv.ServerSetCursor(item, item.MaxStack);
     }
 
+    /// <summary>
+    /// Puts the stack on the cursor back into the catalogue, which in creative
+    /// just means it goes away (the catalogue has infinite of everything).
+    /// </summary>
+    public void RequestDiscardCursor() => RpcRequestDiscardCursor();
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcRequestDiscardCursor(NetworkConnection conn = null)
+    {
+        if (conn == null || !active.Contains(conn)) return;
+        PlayerInventory inv = InventoryOf(conn);
+        if (inv != null) inv.ServerSetCursor(null, 0);
+    }
+
     public override void OnStopServer()
     {
         base.OnStopServer();
@@ -121,7 +150,7 @@ public class CreativeMode : NetworkBehaviour
         LocalStateChanged?.Invoke();
 
         Debug.Log(isActive
-            ? "[CreativeMode] ON — open the inventory (I) for the full item list. G to leave."
+            ? "[CreativeMode] ON — open the inventory (Tab) for the full item list. G to leave."
             : "[CreativeMode] OFF");
     }
 
@@ -139,6 +168,7 @@ public class CreativeMode : NetworkBehaviour
     private void OnGUI()
     {
         if (!showBadge || !IsActiveLocally) return;
+        if (WallpaperWorld.IsActive) return;   // always creative there; the badge would only get in the way
 
         var style = new GUIStyle(GUI.skin.label)
         {

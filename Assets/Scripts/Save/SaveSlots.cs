@@ -50,6 +50,7 @@ public static class SaveSlots
             foreach (string file in Directory.GetFiles(Folder, "*" + Extension))
             {
                 string slotId = Path.GetFileNameWithoutExtension(file);
+                if (slotId.StartsWith("_")) continue;   // reserved slots (the wallpaper world) aren't listed
                 SaveHeader header = ReadHeader(slotId);
                 if (header != null) result.Add(header);
             }

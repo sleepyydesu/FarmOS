@@ -364,6 +364,9 @@ public static class WorldCapture
     {
         save.deployables = new List<SavedDeployable>();
 
+        // Pods are blocks now and save with their construct; a drone names its
+        // pod by position.
+
         string droneId = DeployItemFor<FarmOS.DroneController>();
         if (droneId != null)
             foreach (FarmOS.DroneController d in FarmOS.DroneController.All)
@@ -375,6 +378,10 @@ public static class WorldCapture
                     position = d.transform.position,
                     yaw = d.transform.eulerAngles.y,
                     energy = d.Energy,
+                    name = d.CustomName,
+                    hasPod = d.HomePod != null,
+                    podPosition = d.HomePod != null ? d.HomePod.transform.position : Vector3.zero,
+                    housed = d.IsHome,
                 };
                 DroneCargo cargo = d.GetComponent<DroneCargo>();
                 if (cargo != null && cargo.TotalItems > 0)
@@ -388,17 +395,6 @@ public static class WorldCapture
                 }
                 save.deployables.Add(saved);
             }
-
-        string dockId = DeployItemFor<FarmOS.ChargingDock>();
-        if (dockId != null)
-            foreach (FarmOS.ChargingDock dock in FarmOS.ChargingDock.All)
-                if (dock != null)
-                    save.deployables.Add(new SavedDeployable
-                    {
-                        itemId = dockId,
-                        position = dock.transform.position,
-                        yaw = dock.transform.eulerAngles.y,
-                    });
     }
 
     private static void CaptureFarmOS(WorldSave save)

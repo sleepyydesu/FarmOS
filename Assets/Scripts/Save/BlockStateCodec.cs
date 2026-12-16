@@ -46,6 +46,11 @@ public static class BlockStateCodec
                 into.flags |= ((int)access.mode << AccessModeShift) & AccessModeMask;
                 break;
 
+            case VaultPortBlock hatch:
+                // An add-on since 2026-12-12: no slots of its own, just its mode.
+                into.flags |= ((int)hatch.mode << AccessModeShift) & AccessModeMask;
+                break;
+
             case ChestBlock chest:
                 CaptureOwnSlots(chest, into);
                 break;
@@ -131,6 +136,19 @@ public static class BlockStateCodec
                     ((from.flags & AccessModeMask) >> AccessModeShift);
                 break;
 
+            case VaultPortBlock hatch:
+                hatch.mode = (ChestAccessBlock.AccessMode)((from.flags & AccessModeMask) >> AccessModeShift);
+                // Saves from when a hatch was a vault cell hold its own slots.
+                // They go into the vault it links to, rather than vanishing.
+                if (from.stacks != null)
+                    foreach (SavedStack st in from.stacks)
+                    {
+                        ItemStack stack = FromSaved(st);
+                        if (stack?.item == null) continue;
+                        (hatch.legacyStacks ??= new List<ItemStack>()).Add(stack);
+                    }
+                break;
+
             case ChestBlock chest:
                 ApplyChestSlots(chest, from);
                 break;
@@ -185,7 +203,7 @@ public static class BlockStateCodec
 
     /// <summary>True when this block type has anything worth a payload.</summary>
     public static bool IsStateful(BaseBlock block) =>
-        block is ChestBlock || block is StorageVaultBlock || block is FluidTankBlock ||
+        block is ChestBlock || block is StorageVaultBlock || block is VaultPortBlock || block is FluidTankBlock ||
         block is EngineBlock || block is IrrigationValveBlock;
 
     private static List<SavedStack> NewSlotList(int count)

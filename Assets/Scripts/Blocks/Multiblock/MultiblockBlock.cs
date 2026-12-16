@@ -35,6 +35,9 @@ public abstract class MultiblockBlock : VehiclePart
     /// <summary>The group this block is part of. Never null for a placed block — a lone block is a group of one.</summary>
     [System.NonSerialized] public Multiblock group;
 
+    /// <summary>Every enabled multiblock block. Lets the resolver find blocks that lost their group.</summary>
+    public static readonly System.Collections.Generic.HashSet<MultiblockBlock> Live = new();
+
     public bool IsController => group != null && group.Controller == this;
     public bool IsMerged => group != null && group.IsMerged;
 
@@ -80,8 +83,15 @@ public abstract class MultiblockBlock : VehiclePart
         base.OnRemoved();
     }
 
+    protected override void OnEnable()
+    {
+        base.OnEnable();
+        Live.Add(this);
+    }
+
     protected override void OnDisable()
     {
+        Live.Remove(this);
         base.OnDisable();
         if (group != null)
             MultiblockResolver.MarkDirty(group.construct, MultiblockKey);

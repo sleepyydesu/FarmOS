@@ -126,10 +126,11 @@ public class SaveManager : MonoBehaviour
     // ══════════════════════════════════════════════════════════════════════════
 
     /// <summary>Called by the menu just before hosting a brand-new world.</summary>
-    public void BeginNewWorld(string worldName, int seed, Difficulty difficulty)
+    /// <param name="slotId">Fixed slot (the wallpaper world's "_wallpaper"); null = derive one from the name.</param>
+    public void BeginNewWorld(string worldName, int seed, Difficulty difficulty, string slotId = null)
     {
         ActiveWorldName    = string.IsNullOrWhiteSpace(worldName) ? "New World" : worldName.Trim();
-        ActiveSlotId       = SaveSlots.NewSlotId(ActiveWorldName);
+        ActiveSlotId       = string.IsNullOrEmpty(slotId) ? SaveSlots.NewSlotId(ActiveWorldName) : slotId;
         PendingRestore     = null;
         carriedPlaySeconds = 0;
         sessionSeconds     = 0f;
@@ -249,6 +250,9 @@ public class SaveManager : MonoBehaviour
             }
 
             sinceAutosave = 0f;
+
+            // Signed in: back the world up in the background. Never blocks the save.
+            FarmOS.Shell.AccountServices.Sync.WorldSaved(ActiveSlotId);
 
             string size = bytes >= 1024 ? $"{bytes / 1024f:0.0} KB" : $"{bytes} B";
 

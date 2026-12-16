@@ -157,7 +157,7 @@ public class TerrainStreamer : MonoBehaviour
 
     private void Update()
     {
-        if (terrain == null || terrain.HeightMap == null) return;
+        if (terrain == null || terrain.HeightMap == null || !terrain.HeightMapReady) return;
 
         // The camera is spawned with the player, which is AFTER generation — so
         // the settings applied at the end of the initial load landed on nothing.

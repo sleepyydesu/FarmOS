@@ -52,17 +52,26 @@ namespace FarmOS
                 return;
             }
 
+            // Drones aren't placed loose any more: right-click a Drone Pod to put one in.
+            if (item.deployablePrefab.GetComponent<DroneController>() != null)
+            {
+                ClearGhost();
+                return;
+            }
+
             // aim from the active camera
             Transform cam = PlayerCamera.Instance != null ? PlayerCamera.Instance.ActiveCameraTransform : null;
             if (cam == null) { ClearGhost(); return; }
 
             bool valid = TryFindSpot(cam, item.deployHoverHeight, out Vector3 pos);
+            Quaternion rot = PlacementRotation(item.deployablePrefab, pos, cam.forward);
             ShowGhost(item.deployablePrefab, pos, valid);
+            if (ghost != null) ghost.transform.rotation = rot;
 
             if (valid && InputManager.Instance != null && InputManager.Instance.PlacePressed)
             {
                 int hotbar = InventorySystem.Instance.SelectedHotbarIndex;
-                RpcDeploy(hotbar, pos);
+                RpcDeploy(hotbar, pos, cam.forward);
             }
         }
 
@@ -142,8 +151,16 @@ namespace FarmOS
         }
 
         // ── Server: deploy ───────────────────────────────────────────────
+        /// <summary>A pod turns its port toward a chest beside it; anything else faces the world axes.</summary>
+        private static Quaternion PlacementRotation(GameObject prefab, Vector3 pos, Vector3 forward)
+        {
+            if (prefab != null && prefab.GetComponent<ChargingDock>() != null)
+                return ChargingDock.PlacementRotation(pos, forward);
+            return Quaternion.identity;
+        }
+
         [ServerRpc]
-        private void RpcDeploy(int hotbarSlot, Vector3 pos)
+        private void RpcDeploy(int hotbarSlot, Vector3 pos, Vector3 lookForward)
         {
             PlayerInventory inv = GetComponent<PlayerInventory>();
             if (inv == null) return;
@@ -151,13 +168,15 @@ namespace FarmOS
             ItemStack stack = inv.GetSlot(hotbarSlot);
             ItemDefinition item = stack != null ? stack.item : null;
             if (item == null || item.deployablePrefab == null) return;
+            if (item.deployablePrefab.GetComponent<DroneController>() != null) return;   // drones go in pods
 
             // sanity: keep placement near the player
             if (Vector3.Distance(transform.position, pos) > placeRange + 12f) return;
 
             if (!inv.ServerConsume(hotbarSlot, 1)) return;
 
-            GameObject go = Instantiate(item.deployablePrefab, pos, Quaternion.identity);
+            GameObject go = Instantiate(item.deployablePrefab, pos,
+                                        PlacementRotation(item.deployablePrefab, pos, lookForward));
             NetworkObject nob = go.GetComponent<NetworkObject>();
             if (nob == null)
             {

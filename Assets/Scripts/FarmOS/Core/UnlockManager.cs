@@ -50,7 +50,7 @@ namespace FarmOS
             new UnlockDef
             {
                 Id = "harvest", Title = "Harvester Arm", Signature = "harvest() · crop() · ripe() · cargo() · unload()",
-                Description = "Farm with your drone. harvest() picks a ripe crop on the 2x2 tile under the drone into its cargo hold (returns how many items, 0 if nothing was ripe). crop() names what grows below, ripe() says if it's ready, cargo() counts what's in the hold, unload() empties it into a chest within 3 m. Farm tiles are 2 m wide, so move 2 to reach the next one.",
+                Description = "Farm with your drone. harvest() picks a ripe crop on the 2x2 tile under the drone into its cargo hold (returns how many items, 0 if nothing was ripe). crop() names what grows below, ripe() says if it's ready, cargo() counts what's in the hold, unload() empties it into the chest plugged into its pod (inside the pod only). Farm tiles are 2 m wide, so move 2 to reach the next one.",
                 Tier = 1, DefaultUnlocked = false
             },
         };
