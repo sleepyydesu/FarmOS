@@ -62,7 +62,7 @@ public static class DedicatedServerBootstrap
         nm.ServerManager.StartConnection(port);
     }
 
-    private static bool IsServerMode()
+    public static bool IsServerMode()
     {
         // A Dedicated Server build runs headless; a normal build opts in with -server.
         if (Application.isBatchMode) return true;

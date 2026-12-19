@@ -74,6 +74,7 @@ namespace FarmOS.OS
                     case "ide": CodeIDEApp.Open(this); break;
                     case "browser": BrowserApp.Open(this); break;
                     case "upgrades": UpgradesApp.Open(this); break;
+                    case "terminal": TerminalApp.Open(this); break;
                 }
             }
             finally { openingApp = null; }
@@ -132,7 +133,7 @@ namespace FarmOS.OS
                 foreach (FarmWindow w in windows)
                     if (w != null && !w.IsMinimized) { inUse = true; break; }
 
-            LaptopBattery.Tick(Time.unscaledDeltaTime, inUse);
+            LaptopBattery.Tick(Time.unscaledDeltaTime, inUse && GameRules.Bool(GameRules.LaptopBatteryDrain));
 
             if (Debug.isDebugBuild && Keyboard.current != null && Keyboard.current.f9Key.wasPressedThisFrame)
                 LaptopBattery.Set(LaptopBattery.IsDead ? 1f : 0f);   // dev: toggle full / empty

@@ -21,6 +21,8 @@ public class InputManager : MonoBehaviour
 
     // ?? One-frame events � true only the frame they fire ?????????????????????
     public bool InteractPressed { get; private set; }
+    /// <summary>Interact (F) held this frame: holding a button down by hand.</summary>
+    public bool InteractHeld { get; private set; }
     public bool ToggleCameraPressed { get; private set; }
     public bool ToggleLaptopPressed { get; private set; }
     public bool ToggleBuildPressed { get; private set; }
@@ -82,6 +84,7 @@ public class InputManager : MonoBehaviour
         JumpPressed = false;
         JumpHeld = false;
         InteractPressed = false;
+        InteractHeld = false;
         ToggleCameraPressed = false;
         ToggleLaptopPressed = false;
         ToggleBuildPressed = false;
@@ -125,6 +128,7 @@ public class InputManager : MonoBehaviour
         JumpPressed = actions.Player.Jump.WasPressedThisFrame();
         JumpHeld = actions.Player.Jump.IsPressed();
         InteractPressed = actions.Player.Interact.WasPressedThisFrame();
+        InteractHeld = actions.Player.Interact.IsPressed();
         ToggleCameraPressed = actions.Player.ToggleCamera.WasPressedThisFrame();
         ToggleLaptopPressed = actions.Player.ToggleLaptop.WasPressedThisFrame();
 

@@ -162,6 +162,7 @@ public class VehicleManager : NetworkBehaviour
 
         seat.ClearOccupant();
         ObserversApplySeatOccupant(seatNob, null);
+        ServerReleaseButtons(seat);
     }
 
     /// <summary>Server-side: kick the occupant out (seat destroyed, etc.).</summary>
@@ -173,6 +174,7 @@ public class VehicleManager : NetworkBehaviour
 
         seat.ClearOccupant();
         ObserversApplySeatOccupant(nob, null);
+        ServerReleaseButtons(seat);
     }
 
     [ObserversRpc(ExcludeServer = true)]
@@ -281,6 +283,88 @@ public class VehicleManager : NetworkBehaviour
     {
         if (engineNob != null && engineNob.TryGetComponent(out EngineBlock engine))
             engine.SetInternalFuelClient(value);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Switches & buttons
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>Client: a key or F went down (pressed = true) or came up (false) on a control.</summary>
+    public void RequestControl(ControlBlock control, bool pressed)
+    {
+        if (TryGetNob(control, out var nob)) RpcRequestControl(nob, pressed);
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcRequestControl(NetworkObject nob, bool pressed, NetworkConnection conn = null)
+    {
+        if (nob == null || !nob.TryGetComponent(out ControlBlock control)) return;
+        NetworkObject player = GetPlayerObject(conn);
+        if (player == null) return;
+
+        // From the seat it's wired to, or standing next to it.
+        bool seated = false;
+        foreach (VehiclePart p in control.connections)
+            if (p is DriverSeatBlock seat && seat.Occupant == player) { seated = true; break; }
+        bool near = Vector3.Distance(player.transform.position, control.transform.position) < 8f;
+        if (!seated && !near) return;
+
+        bool on = control.momentary ? pressed : pressed ? !control.IsOn : control.IsOn;
+        ServerSetControl(control, on);
+    }
+
+    /// <summary>Server: set a control and tell everyone.</summary>
+    [Server]
+    public void ServerSetControl(ControlBlock control, bool on)
+    {
+        if (control == null) return;
+        control.SetOn(on);
+        if (TryGetNob(control, out var nob)) ObserversApplyControl(nob, on);
+    }
+
+    /// <summary>Getting up lets go of every button the seat's keys were holding.</summary>
+    [Server]
+    private void ServerReleaseButtons(DriverSeatBlock seat)
+    {
+        if (seat == null) return;
+        foreach (VehiclePart p in seat.connections)
+            if (p is ControlBlock c && c.momentary && c.IsOn) ServerSetControl(c, false);
+    }
+
+    [ObserversRpc(ExcludeServer = true)]
+    private void ObserversApplyControl(NetworkObject nob, bool on)
+    {
+        if (nob != null && nob.TryGetComponent(out ControlBlock control)) control.SetOn(on);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Suspension stiffness (F-menu)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    public void RequestSetSuspension(SuspensionBlock suspension, int level)
+    {
+        if (TryGetNob(suspension, out var nob)) RpcRequestSetSuspension(nob, level);
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcRequestSetSuspension(NetworkObject nob, int level, NetworkConnection conn = null)
+    {
+        if (nob == null || !nob.TryGetComponent(out SuspensionBlock s)) return;
+        s.SetStiffnessLevel(level);
+        ObserversApplySuspension(nob, s.stiffnessLevel);
+    }
+
+    /// <summary>Server: tell every client a suspension's level (used after loading a save).</summary>
+    public void ServerSyncSuspension(SuspensionBlock s)
+    {
+        if (!IsServerInitialized || s == null) return;
+        if (TryGetNob(s, out var nob)) ObserversApplySuspension(nob, s.stiffnessLevel);
+    }
+
+    [ObserversRpc(ExcludeServer = true)]
+    private void ObserversApplySuspension(NetworkObject nob, int level)
+    {
+        if (nob != null && nob.TryGetComponent(out SuspensionBlock s)) s.SetStiffnessLevel(level);
     }
 
     // ══════════════════════════════════════════════════════════════════════════

@@ -70,6 +70,7 @@ public class BearingBlock : MountJointBlock
     private float freeSpinAngle;                 // visual angle when nothing is jointed
     private List<WheelBlock> mountedWheels = new();
     private float wheelRefreshTime;
+    private SawbladeBlock mountedSaw;            // a blade on the disc spins much faster than a windmill
 
     private Quaternion discInitialRot;
 
@@ -378,6 +379,7 @@ public class BearingBlock : MountJointBlock
     private void RefreshMountedWheels()
     {
         mountedWheels = FindMountChildWheels();
+        mountedSaw = ChildBlock as SawbladeBlock;
         wheelRefreshTime = Time.time + 1f;
     }
 
@@ -554,7 +556,8 @@ public class BearingBlock : MountJointBlock
 
     // ── Motor / drive ─────────────────────────────────────────────────────────
 
-    float SpinRateDeg => driveSpeedDeg > 0f ? driveSpeedDeg : maxMotorSpeed;
+    float SpinRateDeg => driveSpeedDeg > 0f ? driveSpeedDeg
+                       : mountedSaw != null ? mountedSaw.fullSpeed : maxMotorSpeed;
 
     void ApplyMotor(HingeJoint hinge)
     {

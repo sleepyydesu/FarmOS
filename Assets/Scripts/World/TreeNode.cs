@@ -12,8 +12,8 @@ using UnityEngine;
 public class TreeNode : HarvestableResource
 {
     [Header("Tree Settings")]
-    [Tooltip("Degrees the trunk tilts per non-lethal hit.")]
-    public float tiltPerHit = 12f;
+    [Tooltip("How far the trunk leans (degrees) just before the felling hit.")]
+    public float maxLean = 22f;
 
     [Tooltip("Seconds the felling fall animation takes.")]
     public float fallDuration = 0.6f;
@@ -46,7 +46,7 @@ public class TreeNode : HarvestableResource
     // After each non-lethal hit, tilt the trunk a little more
     protected override void OnStageChanged(int hits, int total)
     {
-        totalTilt += tiltPerHit;
+        totalTilt = maxLean * hits / Mathf.Max(1, total);   // from the share, so a tougher tree doesn't lie down early
         ApplyTilt(totalTilt);
     }
 

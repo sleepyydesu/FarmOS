@@ -31,8 +31,9 @@ public sealed class WorldSave
     /// v2 added <see cref="connections"/> — the Connector-tool wiring graph.
     /// v3 added <see cref="farmTiles"/> — tilled soil and the crops on it.
     /// v4 added <see cref="deployables"/> — drones (with their cargo) and charging docks.
+    /// v5 added <see cref="allowCheats"/>, <see cref="ops"/> and <see cref="gameRules"/>.
     /// </summary>
-    public const int Version = 4;
+    public const int Version = 5;
 
     // ── Identity / meta (written UNCOMPRESSED so the menu can list worlds) ────
     public string     worldName  = "New World";
@@ -82,6 +83,14 @@ public sealed class WorldSave
     // ── FarmOS laptop ─────────────────────────────────────────────────────────
     public List<string>   unlockIds = new();
     public List<SavedFile> files    = new();
+
+    // ── Admin (v5) ────────────────────────────────────────────────────────────
+    /// <summary>Whether world-changing Terminal commands may run. Worlds saved before v5 load with cheats off.</summary>
+    public bool allowCheats;
+    /// <summary>Players (by name) who may use the Terminal besides the host.</summary>
+    public List<string> ops = new();
+    /// <summary>GameRules.Serialize(): only rules that differ from their default.</summary>
+    public string gameRules = "";
 
     /// <summary>Total blocks across every construct — shown in the world list.</summary>
     public int BlockCount

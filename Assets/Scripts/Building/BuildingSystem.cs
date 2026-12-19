@@ -227,6 +227,11 @@ public class BuildingSystem : MonoBehaviour
         if (selectedPrefab.GetComponent<MountJointBlock>() != null)
             return GridSnap.GetMountRotation(info, Vector3.up, rotationStep);
 
+        // Sawblades lie flat on the bearing: axle (local +Y) straight out of the face.
+        // Switches and buttons too: their plate on the face, lever or cap sticking out.
+        if (selectedPrefab.GetComponent<SawbladeBlock>() != null || selectedPrefab.GetComponent<ControlBlock>() != null)
+            return GridSnap.GetMountRotation(info, Vector3.up, rotationStep);
+
         // Wheels: on a vertical face the AXLE (local X) points out of it; on a
         // top/bottom face the wheel stays upright. R spins it either way.
         if (selectedPrefab.GetComponent<WheelBlock>() != null)
@@ -585,6 +590,14 @@ public class BuildingSystem : MonoBehaviour
 
     void HandleDeletion()
     {
+        // With the potato cannon out, right-click aims. (Also drops a delete drag
+        // that was still going when the player switched to it.)
+        if (CombatToolController.CannonSelected)
+        {
+            if (isDeleteDragging) { isDeleteDragging = false; ghostPreview.ClearGhosts(); }
+            return;
+        }
+
         RaycastHit? blockHit = GetBlockHit();
         BaseBlock hitBlock = blockHit.HasValue ? GridSnap.FindBlock(blockHit.Value) : null;
 

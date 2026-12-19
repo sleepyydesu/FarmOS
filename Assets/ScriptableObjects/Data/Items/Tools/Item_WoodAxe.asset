@@ -13,16 +13,30 @@ MonoBehaviour:
   m_Name: Item_WoodAxe
   m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
   itemName: Wood Axe
-  description: A basic axe. Required to break tree stumps; also chops trunks faster
-    than fists.
-  icon: {fileID: 0}
+  description: Click to swing. Wrecks a bot in three hits. Fells a tree in ten swings
+    and is the only hand tool that clears stumps. For a lot of wood, build a saw.
+  icon: {fileID: 21300000, guid: d03f784a3af7b144b862aeb3c990f95d, type: 3}
   category: 0
   maxStack: 1
   weight: 2
-  heldPrefab: {fileID: 0}
+  heldPrefab: {fileID: 919132149155446097, guid: ccfbaf4aad5603442b1ea13749877007, type: 3}
   blockPrefab: {fileID: 0}
   blockWeight: 10
   buoyancy: 0
   blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 5
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
+  containsFluid: {fileID: 0}
+  fluidAmount: 20
   toolDurability: 120
   axeTier: 1
+  chopPower: 2
+  attackDamage: 35
+  attackInterval: 0.62
+  attackRange: 2.7
+  ammoItem: {fileID: 0}
+  projectileSpeed: 45
+  headshotMultiplier: 2

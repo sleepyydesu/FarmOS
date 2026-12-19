@@ -8,7 +8,8 @@
 //           server FixedUpdate feeds connected engines & steers wheels
 //   exit:   client E → RpcRequestExitSeat → observers clear occupant
 //
-// Controls: W/S is throttle to the wired engines, A/D steers, Space brakes.
+// Controls: W/S is throttle to the wired engines, A/D steers, Space brakes,
+// and the number keys work the switches and buttons wired to the seat.
 //   • W/S → every ENGINE wired to this seat, which spins the bearings wired to
 //     it. Wheels on those bearings drive the creation.
 //   • A/D → every BEARING wired to this seat (Scrap Mechanic style) turns to an
@@ -57,7 +58,18 @@ public class DriverSeatBlock : VehiclePart
 
     public override bool CanConnectTo(VehiclePart other) =>
         base.CanConnectTo(other) &&
-        (other is EngineBlock || other is BearingBlock);
+        (other is EngineBlock || other is BearingBlock || other is ControlBlock);
+
+    /// <summary>Most switches and buttons a seat's bar holds (keys 1 to 0).</summary>
+    public const int MaxControls = 10;
+
+    /// <summary>The switches and buttons wired to this seat, in the order they were wired.</summary>
+    public void GetControls(System.Collections.Generic.List<ControlBlock> into)
+    {
+        into.Clear();
+        foreach (VehiclePart c in connections)
+            if (c is ControlBlock ctl && into.Count < MaxControls) into.Add(ctl);
+    }
 
     // ── Called by VehicleManager on every machine ─────────────────────────────
 

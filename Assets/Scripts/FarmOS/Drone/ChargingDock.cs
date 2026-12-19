@@ -321,7 +321,7 @@ namespace FarmOS
         public void ServerRelease(DroneController drone)
         {
             if (drone != null && housed.Value == drone.NetworkObject) housed.Value = null;
-            if (Block != null) Block.pushing = false;
+            if (Block != null) { Block.pushing = false; Block.pushView = null; }
         }
 
         /// <summary>
@@ -330,19 +330,21 @@ namespace FarmOS
         /// pipe), or -1 with an error.
         /// </summary>
         [Server]
-        public int ServerUnload(DroneCargo hold, out string error)
+        public int ServerUnload(DroneCargo hold, int[] plan, out string error)
         {
             error = null;
             IItemContainer chest = PortContainer();
             if (chest != null)
             {
-                int moved = hold.MoveAllInto(chest);
-                if (hold.TotalItems > 0 && moved == 0) error = "That chest is full";
+                int wanted = DroneCargo.Total(plan);
+                int moved = hold.MoveInto(chest, plan);
+                if (wanted > 0 && moved == 0) error = "That chest is full";
                 return moved;
             }
             if (Block != null && Block.PortHasPipe)
             {
-                int queued = hold.TotalItems;
+                int queued = DroneCargo.Total(plan);
+                Block.pushView = hold.View(plan);
                 Block.pushing = queued > 0;
                 return queued;
             }

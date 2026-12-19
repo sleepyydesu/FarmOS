@@ -143,7 +143,7 @@ public class MainMenuManager : MonoBehaviour
         StartAfterWindowOpens(StartHost);
     }
 
-    private void StartNewWorld(string worldName, string seedText, Difficulty difficulty)
+    private void StartNewWorld(string worldName, string seedText, Difficulty difficulty, bool allowCheats)
     {
         WallpaperWorld.IsActive = false;
         int seed = ParseSeed(seedText);
@@ -151,7 +151,7 @@ public class MainMenuManager : MonoBehaviour
 
         // BeginNewWorld allocates the save slot AND pushes the seed/difficulty
         // through PendingWorldSettings, so WorldGenerator reads it exactly as before.
-        SaveManager.Ensure().BeginNewWorld(worldName, seed, difficulty);
+        SaveManager.Ensure().BeginNewWorld(worldName, seed, difficulty, null, allowCheats);
 
         EnterLoading(SaveManager.Instance != null ? SaveManager.Instance.ActiveWorldName : "World");
         StartAfterWindowOpens(StartHost);

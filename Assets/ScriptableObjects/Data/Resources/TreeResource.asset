@@ -17,4 +17,4 @@ MonoBehaviour:
   dropItem: {fileID: 11400000, guid: e50d4413c43e20c4493cb92fc613735a, type: 2}
   dropMinCount: 2
   dropMaxCount: 4
-  hitsToDestroy: 3
+  hitsToDestroy: 20

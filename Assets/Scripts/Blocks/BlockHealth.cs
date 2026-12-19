@@ -9,6 +9,7 @@
 // blocks locally. The server despawns the NetworkObject, which replicates to
 // all clients automatically.
 using System.Collections;
+using FishNet;
 using FishNet.Object;
 using UnityEngine;
 
@@ -38,18 +39,22 @@ public class BlockHealth : NetworkBehaviour
     /// <summary>
     /// Apply damage. Server only — clients call this via an RPC on the attacker.
     /// </summary>
-    public void TakeDamage(float damage)
+    /// <param name="dropItem">False = the block is destroyed outright (raids) instead of dropping as a prop.</param>
+    public void TakeDamage(float damage, bool dropItem = true)
     {
-        // Guard: only the server runs damage resolution
-        if (!IsServerInitialized) return;
+        // Guard: only the server runs damage resolution. Asked of FishNet directly,
+        // not through IsServerInitialized: BlockPlacer adds this component at
+        // runtime, so FishNet never registers it on the NetworkObject and every
+        // NetworkBehaviour property on it throws.
+        if (!InstanceFinder.IsServerStarted) return;
         if (IsIndestructible || damage <= 0f) return;
 
-        if (damage >= MaxDurability) { BreakBlock(); return; }
+        if (damage >= MaxDurability) { BreakBlock(dropItem); return; }
 
         accumulatedDamage += damage;
 
         float breakChance = Mathf.Clamp01(accumulatedDamage / MaxDurability);
-        if (Random.value < breakChance) { BreakBlock(); return; }
+        if (Random.value < breakChance) { BreakBlock(dropItem); return; }
 
         if (decayRoutine != null) StopCoroutine(decayRoutine);
         decayRoutine = StartCoroutine(DecayAfterDelay());
@@ -63,17 +68,17 @@ public class BlockHealth : NetworkBehaviour
         decayRoutine = null;
     }
 
-    private void BreakBlock()
+    private void BreakBlock(bool dropItem)
     {
         if (decayRoutine != null) { StopCoroutine(decayRoutine); decayRoutine = null; }
 
-        DropItem();
+        if (dropItem) DropItem();
 
         // Despawn via server → replicates removal to all clients
         if (BlockPlacer.Instance != null)
             BlockPlacer.Instance.RemoveBlock(block);
         else if (TryGetComponent<NetworkObject>(out var netObj))
-            ServerManager.Despawn(netObj);
+            InstanceFinder.ServerManager.Despawn(netObj);
         else
         {
             block.OnRemoved();
@@ -99,7 +104,7 @@ public class BlockHealth : NetworkBehaviour
 
         // Spawn so all clients see the dropped prop
         if (drop.TryGetComponent<NetworkObject>(out var netObj))
-            ServerManager.Spawn(netObj);
+            InstanceFinder.ServerManager.Spawn(netObj);
 
         Destroy(drop, 30f);
     }

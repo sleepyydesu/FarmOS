@@ -55,6 +55,8 @@ public class VehicleToolController : MonoBehaviour
     [Tooltip("Pumps.")]
     public Color pumpColor = new(0.95f, 0.85f, 0.3f);
     public Color suspensionColor = new(0.8f, 0.45f, 1f);
+    [Tooltip("Switches and buttons.")]
+    public Color controlColor = new(1f, 0.95f, 0.35f);
 
     [Header("Connection Points")]
     [Tooltip("Marker size (m) for each connection point.")]
@@ -314,6 +316,7 @@ public class VehicleToolController : MonoBehaviour
         FluidTankBlock => fluidColor,
         FluidPumpBlock => pumpColor,
         SuspensionBlock => suspensionColor,
+        ControlBlock => controlColor,
         _ => pointColor,
     };
 

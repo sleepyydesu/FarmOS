@@ -27,6 +27,7 @@ public class PlayerController : NetworkBehaviour
 
     // ── Seated (vehicle driver seat) ──────────────────────────────────────────
     public bool IsSeated => currentSeat != null;
+    public DriverSeatBlock CurrentSeat => currentSeat;
     private DriverSeatBlock currentSeat;
 
     // Movement is held off until the player has been snapped onto the generated
@@ -173,6 +174,11 @@ public class PlayerController : NetworkBehaviour
         if (!offlineMode && !IsOwner) return;
         if (!spawnGrounded) return;
         if (UICursorState.WantsPointer) return;   // any open window (chest, drone, laptop, pause...)
+        if (PlayerHealth.LocalKnockedOut)
+        {
+            if (!IsSeated) ApplyGravity();        // lie there until PlayerHealth wakes us up at the spawn point
+            return;
+        }
 
         if (IsSeated)
         {

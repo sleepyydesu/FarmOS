@@ -47,6 +47,7 @@ GameObject:
   - component: {fileID: 4588889476617258813}
   - component: {fileID: 8725317041361870439}
   - component: {fileID: 2898799256424214500}
+  - component: {fileID: 4577690916568261447}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -221,6 +222,8 @@ MonoBehaviour:
   zoomSpeed: 6
   maxDistance: 10
   minDistance: 1.5
+  aimFieldOfView: 45
+  aimTime: 0.14
 --- !u!114 &8725317041361870439
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -283,7 +286,26 @@ MonoBehaviour:
   _addedNetworkObject: {fileID: 7978301740338494287}
   _networkObjectCache: {fileID: 0}
   placeRange: 10
-  hoverHeight: 0.8
+--- !u!114 &4577690916568261447
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4837449565047032006}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 53eea0bc924f84341b8a7a6a5a2b2c39, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerHealth
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 7978301740338494287}
+  _networkObjectCache: {fileID: 0}
+  maxHealth: 100
+  regenDelay: 8
+  regenPerSecond: 6
+  respawnDelay: 3.5
+  wakeUpGrace: 8
 --- !u!1 &5504463174386830376
 GameObject:
   m_ObjectHideFlags: 0

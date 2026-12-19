@@ -124,6 +124,10 @@ public static class ItemIconGenerator
     /// </summary>
     static GameObject SourcePrefabFor(ItemDefinition item)
     {
+        // A bot capsule looks like the capsule, not like the bot that comes out.
+        if (item.deployablePrefab != null && item.deployablePrefab.GetComponent<RaidBot>() != null && item.heldPrefab != null)
+            return item.heldPrefab;
+
         // Some blocks and held items swap their placeholder for a Blender model
         // at runtime (FarmArt, named after the prefab). The prefab alone would
         // photograph the placeholder box, so use the model when there is one.

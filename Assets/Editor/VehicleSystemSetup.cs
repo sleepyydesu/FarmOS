@@ -115,6 +115,10 @@ public static class VehicleSystemSetup
     static GameObject BuildEnginePrefab() =>
         BuildPartPrefab("Engine", typeof(EngineBlock), root =>
         {
+            var col0 = root.AddComponent<BoxCollider>();
+            col0.size = Vector3.one;
+            if (VehicleUpgradeSetup.AddModel(root, "Engine") != null) return;     // Blender model (F:\Blender\FarmOS\Vehicle.blend)
+            Object.DestroyImmediate(col0);
             AddVisual(root, PrimitiveType.Cube, "Body",
                 Vector3.zero, Quaternion.identity,
                 new Vector3(0.95f, 0.8f, 0.95f), Mat("Vehicle_Engine", new Color(0.2f, 0.2f, 0.22f)));
@@ -158,6 +162,15 @@ public static class VehicleSystemSetup
         BuildPartPrefab("Suspension", typeof(SuspensionBlock), root =>
         {
             // Mounts on local -Y; the piston extends up (+Y) toward the sprung cell.
+            Transform model = VehicleUpgradeSetup.AddModel(root, "Suspension");
+            if (model != null)
+            {
+                var c = root.AddComponent<BoxCollider>();
+                c.size = new Vector3(0.8f, 0.95f, 0.8f);
+                c.isTrigger = true;
+                root.GetComponent<SuspensionBlock>().piston = model.Find("Piston");
+                return;
+            }
             AddVisual(root, PrimitiveType.Cylinder, "Barrel",
                 new Vector3(0f, -0.25f, 0f), Quaternion.identity,
                 new Vector3(0.5f, 0.25f, 0.5f), Mat("Vehicle_Suspension", new Color(0.2f, 0.65f, 0.25f)));

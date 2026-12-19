@@ -25,8 +25,11 @@
 //     Free-run deliberately does NOT push wheels - an unattended vehicle
 //     driving itself off a cliff is not a feature.
 //
-// POWER LEVEL 0 = OFF. Until there is a proper switch block, that is the way to
-// stop a free-running engine (F on the engine, pick 0).
+// POWER LEVEL 0 = OFF.
+//
+// SWITCHES AND BUTTONS: wire one (or more) to the engine and it only runs while
+// one of them is on - free-running or driven by a seat alike. That is how a
+// sawblade on a car gets its own on/off key in the seat's bar.
 //
 // FUEL: the engine has a small tank of its own, so a simple build needs no fluid
 // tank at all. Connected FLUID TANKS are the reserve and top the engine up as it
@@ -94,7 +97,7 @@ public class EngineBlock : VehiclePart
 
     public override bool CanConnectTo(VehiclePart other) =>
         base.CanConnectTo(other) &&
-        (other is BearingBlock || other is FluidTankBlock || other is DriverSeatBlock);
+        (other is BearingBlock || other is FluidTankBlock || other is DriverSeatBlock || other is ControlBlock);
 
     /// <summary>
     /// True when a driver seat is wired to this engine (directly or through a
@@ -119,6 +122,25 @@ public class EngineBlock : VehiclePart
     private bool hasSeatCached;
     private float seatCheckExpiry;
 
+    /// <summary>
+    /// False while switches/buttons are wired to this engine and none of them
+    /// is on. With no controls wired the engine is not gated at all.
+    /// </summary>
+    public bool ControlsAllow
+    {
+        get
+        {
+            bool any = false;
+            foreach (VehiclePart c in connections)
+            {
+                if (c is not ControlBlock ctl) continue;
+                if (ctl.IsOn) return true;
+                any = true;
+            }
+            return !any;
+        }
+    }
+
     // ==========================================================================
     //  Free-running (server)
     // ==========================================================================
@@ -131,7 +153,7 @@ public class EngineBlock : VehiclePart
         // it is the sole authority (including when it is empty and asking for 0).
         if (HasDriverSeat) return;
 
-        if (IsOff)
+        if (IsOff || !ControlsAllow)
         {
             HasFuel = internalFuel > 0f;
             foreach (var b in GetConnected<BearingBlock>())
@@ -159,7 +181,7 @@ public class EngineBlock : VehiclePart
         List<BearingBlock> bearings = GetConnected<BearingBlock>();
         if (bearings.Count == 0) return;
 
-        throttle = IsOff ? 0f : Mathf.Clamp(throttle, -1f, 1f);
+        throttle = IsOff || !ControlsAllow ? 0f : Mathf.Clamp(throttle, -1f, 1f);
 
         // -- Fuel --------------------------------------------------------------
         float wanted = Mathf.Abs(throttle) * fuelPerSecond * dt;

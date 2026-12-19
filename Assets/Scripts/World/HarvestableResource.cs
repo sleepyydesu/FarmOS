@@ -12,32 +12,49 @@ public abstract class HarvestableResource : MonoBehaviour
     // ── State ─────────────────────────────────────────────────────────────────
     protected int hitsTaken = 0;
     protected bool isDestroying = false;
+    private PlayerInventory dropsTo;
+    private Coroutine shake;
+    private Vector3 shakeOrigin;
 
     // ── Public API ────────────────────────────────────────────────────────────
 
-    /// <summary>Call this when the player hits the resource.</summary>
-    public void Hit()
+    /// <summary>True from the last hit until the object is gone (falling, crumbling).</summary>
+    public bool IsDestroying => isDestroying;
+
+    /// <summary>Hit points it takes to bring this down: a fist is 1, an axe its chopPower, a saw far more.</summary>
+    public virtual int HitsNeeded => definition != null ? Mathf.Max(1, definition.hitsToDestroy) : 1;
+
+    /// <summary>
+    /// Damage the resource on THIS machine. Players go through
+    /// CombatManager.RequestHarvest, which runs this on the server and then on
+    /// every client; call it directly only from there.
+    /// </summary>
+    /// <param name="power">How many hits this one counts as (an axe swing is worth more than a fist).</param>
+    /// <param name="toolTier">Axe tier doing the hitting, see ItemDefinition.axeTier.</param>
+    /// <param name="dropTo">Whose inventory gets the drops. Null = the host's.</param>
+    public void Hit(int power, int toolTier, PlayerInventory dropTo = null)
     {
         if (isDestroying || definition == null) return;
 
-        if (!CanHit())
+        if (!CanHitWith(toolTier))
         {
             OnHitRejected();
             return;
         }
 
-        hitsTaken++;
-        StopCoroutine(nameof(HitShake));
-        StartCoroutine(HitShake());
+        dropsTo = dropTo;
+        hitsTaken = Mathf.Min(hitsTaken + Mathf.Max(1, power), HitsNeeded);
+        if (shake != null) { StopCoroutine(shake); transform.localPosition = shakeOrigin; }
+        shake = StartCoroutine(HitShake());
 
-        if (hitsTaken >= definition.hitsToDestroy)
+        if (hitsTaken >= HitsNeeded)
         {
             isDestroying = true;
             OnDestroyResource();
         }
         else
         {
-            OnStageChanged(hitsTaken, definition.hitsToDestroy);
+            OnStageChanged(hitsTaken, HitsNeeded);
         }
     }
 
@@ -59,13 +76,13 @@ public abstract class HarvestableResource : MonoBehaviour
     {
         if (definition == null) return;
 
-        hitsTaken = Mathf.Clamp(hits, 0, definition.hitsToDestroy - 1);
-        if (hitsTaken > 0) OnStageChanged(hitsTaken, definition.hitsToDestroy);
+        hitsTaken = Mathf.Clamp(hits, 0, HitsNeeded - 1);
+        if (hitsTaken > 0) OnStageChanged(hitsTaken, HitsNeeded);
     }
 
     /// <summary>Normalized hit progress 0→1.</summary>
     public float HitProgress => definition != null
-        ? Mathf.Clamp01((float)hitsTaken / definition.hitsToDestroy)
+        ? Mathf.Clamp01((float)hitsTaken / HitsNeeded)
         : 0f;
 
     // ── Overridables ──────────────────────────────────────────────────────────
@@ -81,9 +98,12 @@ public abstract class HarvestableResource : MonoBehaviour
     /// minimum tool tier). Checked before anything else in Hit(). Defaults to
     /// always allowed — override to add a requirement.
     /// </summary>
-    protected virtual bool CanHit() => true;
+    public virtual bool CanHitWith(int toolTier) => true;
 
-    /// <summary>Called instead of registering a hit when CanHit() returns false. Override for feedback.</summary>
+    /// <summary>Feedback for a hit that can't count, without hitting.</summary>
+    public void RejectHit() => OnHitRejected();
+
+    /// <summary>Called instead of registering a hit when CanHitWith() returns false. Override for feedback.</summary>
     protected virtual void OnHitRejected() { }
 
     // ── Shared helpers ────────────────────────────────────────────────────────
@@ -106,10 +126,14 @@ public abstract class HarvestableResource : MonoBehaviour
 
         int count = Random.Range(definition.dropMinCount, definition.dropMaxCount + 1);
 
-        // Single-player / host: add directly to inventory
-        if (PlayerInventory.LocalInstance != null)
+        // Only the server hands out items; a guest's copy just disappears.
+        if (FishNet.InstanceFinder.IsClientOnlyStarted) return;
+
+        // Whoever chopped it, or the host if nobody in particular did.
+        PlayerInventory receiver = dropsTo != null ? dropsTo : PlayerInventory.LocalInstance;
+        if (receiver != null)
         {
-            PlayerInventory.LocalInstance.ServerAdd(definition.dropItem, count);
+            receiver.ServerAdd(definition.dropItem, count);
             return;
         }
 
@@ -136,7 +160,9 @@ public abstract class HarvestableResource : MonoBehaviour
     // Brief position shake on hit — runs as a coroutine so it doesn't block
     private IEnumerator HitShake()
     {
-        Vector3 origin = transform.localPosition;
+        // Remembered outside the coroutine: rapid hits (a sawblade) restart the
+        // shake mid-wobble, and starting from the wobble would walk the tree away.
+        Vector3 origin = shakeOrigin = transform.localPosition;
         float elapsed = 0f;
         const float duration = 0.18f;
         const float magnitude = 0.06f;
@@ -149,6 +175,7 @@ public abstract class HarvestableResource : MonoBehaviour
         }
 
         transform.localPosition = origin;
+        shake = null;
     }
 
     // ── Gizmos ────────────────────────────────────────────────────────────────

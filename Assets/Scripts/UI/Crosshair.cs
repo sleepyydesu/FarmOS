@@ -1,7 +1,10 @@
 // Scripts/UI/Crosshair.cs
 //
-// The dot in the middle of the screen, and a ring around it that fills while
+// The + in the middle of the screen, and a ring around it that fills while
 // you hold to do something slow (picking up a lift).
+//
+// Crosshair.Flash(top, bottom, seconds) tints the + for a moment: the top half
+// and the bottom half can differ (a headshot kill is red over gold).
 //
 // The look lives in Resources/UI/Crosshair.prefab, built by
 // FarmOS ▸ UI ▸ Build Crosshair and editable in the editor. It's parented to
@@ -17,8 +20,14 @@ public class Crosshair : MonoBehaviour
 {
     public static Crosshair Instance { get; private set; }
 
-    [Tooltip("The centre dot.")]
-    public Graphic dot;
+    [Tooltip("The bars of the +: the whole + in the bottom colour.")]
+    public Graphic[] bars;
+    [Tooltip("A copy of the bars, clipped to the top half, in the top colour.")]
+    public Graphic[] topBars;
+    [Tooltip("Everything that makes up the +, shadow included: hidden while a window is open.")]
+    public GameObject plus;
+    [Tooltip("The + jumps to this size when it flashes.")]
+    public float flashScale = 1.45f;
     [Tooltip("Faint full circle behind the progress ring.")]
     public Graphic ringTrack;
     [Tooltip("Image with Type = Filled (Radial 360): the progress itself.")]
@@ -26,6 +35,22 @@ public class Crosshair : MonoBehaviour
 
     [Tooltip("Ring grows from this scale to 1 as it appears.")]
     public float popScale = 0.75f;
+
+    private Color restColor = Color.white, flashTop, flashBottom;
+    private float flashUntil, flashLength = 1f;
+
+    /// <summary>Tint the + and fade back to normal.</summary>
+    public static void Flash(Color color, float seconds) => Flash(color, color, seconds);
+
+    /// <summary>Tint the top and bottom halves of the + and fade back to normal.</summary>
+    public static void Flash(Color top, Color bottom, float seconds)
+    {
+        if (Instance == null) return;
+        Instance.flashTop = top;
+        Instance.flashBottom = bottom;
+        Instance.flashLength = Mathf.Max(0.05f, seconds);
+        Instance.flashUntil = Time.unscaledTime + Instance.flashLength;
+    }
 
     static float reported = -1f;
     static int reportedFrame = -1;
@@ -53,6 +78,7 @@ public class Crosshair : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        if (bars != null && bars.Length > 0) restColor = bars[0].color;
         SetRing(0f, 0f);
     }
 
@@ -65,7 +91,15 @@ public class Crosshair : MonoBehaviour
     {
         // No crosshair over a window: the mouse is free then.
         bool uiOpen = InventorySystem.IsAnyInventoryOpen || PartMenuUI.IsOpen || PauseMenu.IsOpen;
-        if (dot != null) dot.enabled = !uiOpen;
+        if (plus != null)
+        {
+            if (plus.activeSelf == uiOpen) plus.SetActive(!uiOpen);
+            // Full colour for the first half, then back.
+            float flash = Mathf.Clamp01((flashUntil - Time.unscaledTime) / flashLength * 2f);
+            foreach (Graphic b in bars) if (b != null) b.color = Color.Lerp(restColor, flashBottom, flash);
+            if (topBars != null) foreach (Graphic b in topBars) if (b != null) b.color = Color.Lerp(restColor, flashTop, flash);
+            plus.transform.localScale = Vector3.one * Mathf.Lerp(1f, flashScale, flash * flash);
+        }
 
         // Ring: reported this frame (or last; Update order isn't fixed).
         bool active = !uiOpen && reportedFrame >= Time.frameCount - 1;

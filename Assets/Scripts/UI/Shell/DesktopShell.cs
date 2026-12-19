@@ -87,10 +87,12 @@ namespace FarmOS.Shell
         public Button ideIcon;
         public Button browserIcon;
         public Button upgradesIcon;
+        public Button terminalIcon;
         public Button gameSettingsIcon;
         public Graphic ideIndicator;
         public Graphic browserIndicator;
         public Graphic upgradesIndicator;
+        public Graphic terminalIndicator;
         public Graphic gameSettingsIndicator;
 
         [Header("Windows")]
@@ -102,7 +104,7 @@ namespace FarmOS.Shell
 
         // menu
         public event Action<string> PlayWorldRequested;
-        public event Action<string, string, Difficulty> CreateWorldRequested;
+        public event Action<string, string, Difficulty, bool> CreateWorldRequested;
         public event Action<string> JoinRequested;
         public event Action LogOutRequested;
         public event Action ShutDownRequested;
@@ -152,10 +154,11 @@ namespace FarmOS.Shell
             ideIcon.onClick.AddListener(() => AppRequested?.Invoke("ide"));
             browserIcon.onClick.AddListener(() => AppRequested?.Invoke("browser"));
             upgradesIcon.onClick.AddListener(() => AppRequested?.Invoke("upgrades"));
+            if (terminalIcon != null) terminalIcon.onClick.AddListener(() => AppRequested?.Invoke("terminal"));
 
             worldsWindow.PlayRequested += slot => PlayWorldRequested?.Invoke(slot);
             worldsWindow.NewWorldRequested += newWorldWindow.Open;
-            newWorldWindow.CreateRequested += (n, s, d) => CreateWorldRequested?.Invoke(n, s, d);
+            newWorldWindow.CreateRequested += (n, s, d, c) => CreateWorldRequested?.Invoke(n, s, d, c);
             multiplayerWindow.HostRequested += newWorldWindow.Open;
             multiplayerWindow.JoinRequested += ip => JoinRequested?.Invoke(ip);
 
@@ -366,6 +369,7 @@ namespace FarmOS.Shell
                 case "ide": return ideIcon.transform;
                 case "browser": return browserIcon.transform;
                 case "upgrades": return upgradesIcon.transform;
+                case "terminal" when terminalIcon != null: return terminalIcon.transform;
                 default: return gameDock.transform;
             }
         }
@@ -465,6 +469,7 @@ namespace FarmOS.Shell
                 ideIndicator.enabled          = IsAppOpen("ide");
                 browserIndicator.enabled      = IsAppOpen("browser");
                 upgradesIndicator.enabled     = IsAppOpen("upgrades");
+                if (terminalIndicator != null) terminalIndicator.enabled = IsAppOpen("terminal");
                 gameSettingsIndicator.enabled = settingsWindow.window.IsOpen;
                 UpdateBattery();
             }

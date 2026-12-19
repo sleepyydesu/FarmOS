@@ -744,6 +744,7 @@ GameObject:
   - component: {fileID: 772164597}
   - component: {fileID: 772164598}
   - component: {fileID: 772164599}
+  - component: {fileID: 772164600}
   m_Layer: 0
   m_Name: BuildingSystem
   m_TagString: Untagged
@@ -873,6 +874,7 @@ MonoBehaviour:
   portColor: {r: 0.2, g: 0.95, b: 0.85, a: 1}
   pumpColor: {r: 0.95, g: 0.85, b: 0.3, a: 1}
   suspensionColor: {r: 0.8, g: 0.45, b: 1, a: 1}
+  controlColor: {r: 1, g: 0.95, b: 0.35, a: 1}
   markerSize: 0.16
   pickRadius: 70
   liftRemoveHoldTime: 0.5
@@ -904,6 +906,7 @@ MonoBehaviour:
   interactMask:
     serializedVersion: 2
     m_Bits: 448
+  dronePickUpHold: 0.6
 --- !u!114 &772164598
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -929,6 +932,32 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FarmToolController
   reach: 7
+--- !u!114 &772164600
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 772164591}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ce8dfcee72613b34bb0e48f7a1e44e78, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CombatToolController
+  axePosition: {x: 0.34, y: -0.42, z: 0.62}
+  axeRotation: {x: 8, y: -14, z: -6}
+  axeScale: 0.85
+  cannonPosition: {x: 0.3, y: -0.31, z: 0.62}
+  cannonRotation: {x: 0, y: -3, z: 0}
+  cannonScale: 0.62
+  cannonSightHeight: 0.33
+  cannonAimDistance: 0.45
+  cannonAimDrop: 0.004
+  canisterPosition: {x: 0.3, y: -0.36, z: 0.58}
+  canisterRotation: {x: 4, y: -24, z: 0}
+  canisterScale: 0.9
+  pourReach: 4
+  thirdPersonPosition: {x: 0.52, y: 0.05, z: 0.35}
 --- !u!1 &785564116
 GameObject:
   m_ObjectHideFlags: 0
@@ -1182,6 +1211,7 @@ GameObject:
   - component: {fileID: 1072393140}
   - component: {fileID: 1072393139}
   - component: {fileID: 1072393138}
+  - component: {fileID: 1072393141}
   m_Layer: 0
   m_Name: WorldSync
   m_TagString: Untagged
@@ -1276,6 +1306,22 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1072393141
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1072393137}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ede9c9bf861711344acaa43b9f63a581, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CommandManager
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 1072393139}
+  _networkObjectCache: {fileID: 0}
+  clockSyncSeconds: 3
 --- !u!1 &1303904385
 GameObject:
   m_ObjectHideFlags: 0
@@ -1292,6 +1338,8 @@ GameObject:
   - component: {fileID: 1303904390}
   - component: {fileID: 1303904393}
   - component: {fileID: 1303904392}
+  - component: {fileID: 1303904395}
+  - component: {fileID: 1303904394}
   m_Layer: 0
   m_Name: BlockPlacer
   m_TagString: Untagged
@@ -1427,6 +1475,48 @@ MonoBehaviour:
   wetSoil: {r: 0.25, g: 0.17, b: 0.11, a: 1}
   bedHeight: 0.08
   bedInset: 0.06
+--- !u!114 &1303904394
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1303904385}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2679b7a3e73efaa4ba76e083ec6cbd40, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RaidManager
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 772164594}
+  _networkObjectCache: {fileID: 0}
+  botPrefab: {fileID: 2954709551677108646, guid: 024cef2ad268fb547933ce989bbafa69, type: 3}
+  nightsBetweenRaids: 3
+  minCropTiles: 4
+  warnAt: 0.7
+  startAt: 0.78
+  baseBots: 2
+  tilesPerExtraBot: 6
+  maxBots: 12
+  spawnDistanceMin: 42
+  spawnDistanceMax: 55
+  farmNearPlayer: 150
+  raidTimeLimit: 300
+--- !u!114 &1303904395
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1303904385}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d584328d1f6b29940b1b55562397fda7, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CombatManager
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 772164594}
+  _networkObjectCache: {fileID: 0}
 --- !u!1 &1375564778
 GameObject:
   m_ObjectHideFlags: 0

@@ -68,6 +68,7 @@ public static class SaveCodec
         WriteFarmOS(body, save);
         WriteFarm(body, save);
         WriteDeployables(body, save);
+        WriteAdmin(body, save);
 
         byte[] compressed = body.ToCompressed();
 
@@ -418,6 +419,23 @@ public static class SaveCodec
         }
     }
 
+    private static void WriteAdmin(SaveWriter w, WorldSave s)
+    {
+        w.Bool(s.allowCheats);
+        w.UVar((uint)s.ops.Count);
+        foreach (string op in s.ops) w.String(op);
+        w.String(s.gameRules ?? "");
+    }
+
+    private static void ReadAdmin(SaveReader r, WorldSave s)
+    {
+        s.allowCheats = r.Bool();
+        int n = (int)r.UVar();
+        s.ops = new List<string>(n);
+        for (int i = 0; i < n; i++) s.ops.Add(r.String());
+        s.gameRules = r.String();
+    }
+
     private static void WriteFarmOS(SaveWriter w, WorldSave s)
     {
         w.UVar((uint)s.unlockIds.Count);
@@ -515,6 +533,7 @@ public static class SaveCodec
         // v3: farmland. Appended last so every older section reads unchanged.
         if (version >= 3) ReadFarm(body, save);
         if (version >= 4) ReadDeployables(body, save);
+        if (version >= 5) ReadAdmin(body, save);
 
         return save;
     }

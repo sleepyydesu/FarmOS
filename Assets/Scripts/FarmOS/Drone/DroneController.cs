@@ -14,6 +14,7 @@ using System.Collections;
 using System.Collections.Generic;
 using FarmOS.Scripting;
 using FishNet;
+using FishNet.Connection;
 using FishNet.Object;
 using FishNet.Object.Synchronizing;
 using UnityEngine;
@@ -279,6 +280,9 @@ namespace FarmOS
             runtime.BindDeviceCall("ripe", "harvest");
             runtime.BindDeviceCall("cargo", "harvest");
             runtime.BindDeviceCall("unload", "harvest");
+            runtime.BindDeviceCall("unload_except", "harvest");
+            runtime.BindDeviceCall("count", "harvest");
+            runtime.BindDeviceCall("seeds", "harvest");
             runtime.BindDeviceCall("plant", "harvest");
             runtime.BindDeviceCall("block", null);        // free: knowing what's below is basic
 
@@ -517,16 +521,49 @@ namespace FarmOS
                             break;
                         }
 
-                    case "unload":
+                    case "count":
+                    case "seeds":
                         {
                             FarmManager fm = FarmManager.Instance;
                             NetworkObject nob = NetworkObject;
-                            if (fm == null || offlineMode || nob == null)
-                            { FailCall(call, "unload() needs the game world."); break; }
-                            if (!IsHome)
-                            { FailCall(call, "unload() only works inside the drone's pod. Call home() first."); break; }
+                            if (fm == null || offlineMode || nob == null) { Complete(call, 0.0); break; }
+                            if (call.Args.Length > 1)
+                            { FailCall(call, call.Name == "count" ? "count() takes at most 1 argument: what to count, e.g. count(\"wheat\")"
+                                                                  : "seeds() takes at most 1 argument: the crop, e.g. seeds(\"wheat\")"); break; }
+                            string what = call.Args.Length == 1 ? ItemSpec(call.Args[0], call.Name, call.Line) : "";
+                            fm.RequestDroneCount(nob, what, call.Name == "seeds", (n, err, cargo) =>
+                            {
+                                cargoCount = cargo;
+                                if (err != null) FailCall(call, err); else Complete(call, (double)n);
+                            });
+                            break;
+                        }
 
-                            fm.RequestDroneUnload(nob, (moved, err, cargo) =>
+                    case "unload":
+                    case "unload_except":
+                        {
+                            FarmManager fm = FarmManager.Instance;
+                            NetworkObject nob = NetworkObject;
+                            string fn = call.Name + "()";
+                            if (fm == null || offlineMode || nob == null)
+                            { FailCall(call, fn + " needs the game world."); break; }
+                            if (!IsHome)
+                            { FailCall(call, fn + " only works inside the drone's pod. Call home() first."); break; }
+
+                            bool except = call.Name == "unload_except";
+                            if (call.Args.Length > 2 || (except && call.Args.Length == 0))
+                            { FailCall(call, except ? "unload_except(what, keep) needs what to keep aboard, e.g. unload_except(\"seeds\") or unload_except(\"seeds\", 10)"
+                                                    : "unload() takes at most 2 arguments: what and how many, e.g. unload(\"wheat\", 10)"); break; }
+                            string what = call.Args.Length >= 1 ? ItemSpec(call.Args[0], call.Name, call.Line) : "";
+                            int amount = -1;     // unload: no cap; unload_except: keep all of them
+                            if (call.Args.Length == 2)
+                            {
+                                double n = PyInterpreter.AsNum(call.Args[1], call.Line);
+                                if (n < 0) { FailCall(call, $"{fn}: the amount can't be negative"); break; }
+                                amount = (int)n;
+                            }
+
+                            fm.RequestDroneUnload(nob, what, amount, except, (moved, err, cargo) =>
                             {
                                 cargoCount = cargo;
                                 if (err != null) FailCall(call, err);
@@ -542,6 +579,20 @@ namespace FarmOS
             }
             catch (PyError pe) { FailCall(call, pe.Message); }
             catch (Exception ex) { FailCall(call, "Drone error: " + ex.Message); }
+        }
+
+        /// <summary>A script's item argument: a name, a list of names, or None (everything).</summary>
+        private static string ItemSpec(object arg, string fn, int line)
+        {
+            if (arg == null) return "";
+            if (arg is string s) return s.Replace("|", " ");
+            if (arg is List<object> list)
+            {
+                var names = new List<string>();
+                foreach (object o in list) names.Add(PyInterpreter.AsStr(o, line).Replace("|", " "));
+                return string.Join("|", names);
+            }
+            throw new PyError($"{fn}(): expected an item name like \"wheat\" or a list of names, got {PyInterpreter.TypeName(arg)}", line);
         }
 
         private static readonly Dictionary<string, Vector3> Directions =
@@ -666,6 +717,47 @@ namespace FarmOS
             targetTilt = Quaternion.identity;
             flying = false;
         }
+
+        // ── Picked up by hand (hold right-click) ─────────────────────────
+
+        /// <summary>Client: put this drone in the backpack, its cargo too.</summary>
+        public void RequestPickUp() => RpcPickUp();
+
+        [ServerRpc(RequireOwnership = false)]
+        private void RpcPickUp(NetworkConnection conn = null)
+        {
+            PlayerInventory inv = null;
+            if (conn == null) inv = PlayerInventory.LocalInstance;
+            else foreach (NetworkObject nob in conn.Objects)
+                    if (nob != null && nob.TryGetComponent(out inv)) break;
+            if (inv == null || Vector3.Distance(inv.transform.position, transform.position) > 9f) return;
+            if (Owner.IsValid && Owner != conn) { TargetPickUpFailed(conn, "That drone belongs to another player"); return; }
+
+            ItemDefinition item = ChargingDock.DroneItem();
+            if (item == null) return;
+
+            // Cargo first, so nothing is lost with the drone.
+            DroneCargo hold = GetComponent<DroneCargo>();
+            if (hold != null)
+            {
+                for (int i = 0; i < hold.SlotCount; i++)
+                {
+                    ItemStack s = hold.GetSlot(i);
+                    if (s?.item == null || s.amount <= 0) continue;
+                    int left = inv.ServerAdd(s.item, s.amount);
+                    hold.SetSlot(i, left > 0 ? new ItemStack(s.item, left) : null);
+                }
+                if (hold.TotalItems > 0) { TargetPickUpFailed(conn, "No room for everything in its cargo hold"); return; }
+            }
+            if (!inv.ServerTryAdd(item, 1)) { TargetPickUpFailed(conn, "No room in your backpack for the drone"); return; }
+
+            ChargingDock pod = HomePod;
+            if (pod != null) pod.ServerRelease(this);
+            ServerManager.Despawn(NetworkObject);
+        }
+
+        [TargetRpc]
+        private void TargetPickUpFailed(NetworkConnection conn, string text) => CombatHUD.Toast(text);
 
         // ── Pod: leaving and coming home ─────────────────────────────────
 

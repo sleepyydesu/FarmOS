@@ -127,7 +127,7 @@ public class SaveManager : MonoBehaviour
 
     /// <summary>Called by the menu just before hosting a brand-new world.</summary>
     /// <param name="slotId">Fixed slot (the wallpaper world's "_wallpaper"); null = derive one from the name.</param>
-    public void BeginNewWorld(string worldName, int seed, Difficulty difficulty, string slotId = null)
+    public void BeginNewWorld(string worldName, int seed, Difficulty difficulty, string slotId = null, bool allowCheats = true)
     {
         ActiveWorldName    = string.IsNullOrWhiteSpace(worldName) ? "New World" : worldName.Trim();
         ActiveSlotId       = string.IsNullOrEmpty(slotId) ? SaveSlots.NewSlotId(ActiveWorldName) : slotId;
@@ -142,6 +142,7 @@ public class SaveManager : MonoBehaviour
         PlayerController.ClearRestoredSpawn();
 
         PendingWorldSettings.Set(seed, difficulty);
+        GameRules.ResetForNewWorld(allowCheats);
     }
 
     /// <summary>
@@ -166,6 +167,7 @@ public class SaveManager : MonoBehaviour
         // — the restore is a delta on top of a world generated from THIS seed,
         // so getting it wrong would rebuild the base on unfamiliar terrain.
         PendingWorldSettings.Set(save.seed, save.difficulty);
+        GameRules.LoadFrom(save);
         return true;
     }
 

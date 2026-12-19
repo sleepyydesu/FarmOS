@@ -13,16 +13,14 @@ public class StumpNode : HarvestableResource
              "1 = Wood Axe (or better).")]
     [Min(0)] public int requiredAxeTier = 1;
 
-    protected override bool CanHit()
-    {
-        var item = PlayerInventory.LocalInstance != null ? PlayerInventory.LocalInstance.SelectedItem : null;
-        int tier = item != null ? item.axeTier : 0;
-        return tier >= requiredAxeTier;
-    }
+    /// <summary>Half as tough as the trunk that stood on it (they share a ResourceDefinition).</summary>
+    public override int HitsNeeded => Mathf.Max(1, (base.HitsNeeded + 1) / 2);
+
+    public override bool CanHitWith(int toolTier) => toolTier >= requiredAxeTier;
 
     protected override void OnHitRejected()
     {
-        Debug.Log("[Stump] Need at least a Wood Axe to break this stump.");
+        CombatHUD.Toast("You need an axe for the stump");
     }
 
     protected override void OnDestroyResource()
