@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 81a33532b835d394f963212bcad4ce84, type: 3}
+  m_Name: Crop_Potato
+  m_EditorClassIdentifier: Assembly-CSharp::CropDefinition
+  cropName: Potato
+  stages: 4
+  secondsToGrow: 150
+  produce: {fileID: 11400000, guid: 71b3bec50c637164f8841bc2262d7f20, type: 2}
+  produceMin: 3
+  produceMax: 5
+  seedItem: {fileID: 11400000, guid: 71b3bec50c637164f8841bc2262d7f20, type: 2}
+  seedsMin: 0
+  seedsMax: 0
+  stagePrefabs: []
+  stemColor: {r: 0.22, g: 0.45, b: 0.13, a: 1}
+  ripeColor: {r: 0.72, g: 0.55, b: 0.32, a: 1}
+  ripeHeight: 0.4
+  plantsPerRow: 3

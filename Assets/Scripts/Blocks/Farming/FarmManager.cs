@@ -169,12 +169,28 @@ public class FarmManager : NetworkBehaviour
         RpcDroneCargo(drone, id);
     }
 
-    /// <summary>Drone unload. Callback gets (items moved, error or null, cargo count left).</summary>
-    public void RequestDroneUnload(NetworkObject drone, System.Action<int, string, int> done)
+    /// <summary>
+    /// Drone unload. <paramref name="what"/> names items ("" = all, '|' between
+    /// several); <paramref name="amount"/> caps them (-1 = no cap). With
+    /// <paramref name="except"/> it unloads everything else and keeps
+    /// <paramref name="amount"/> of the named items aboard (-1 = all of them).
+    /// Callback gets (items moved, error or null, cargo count left).
+    /// </summary>
+    public void RequestDroneUnload(NetworkObject drone, string what, int amount, bool except,
+                                   System.Action<int, string, int> done)
     {
         int id = nextRequestId++;
         pendingDrone[id] = done;
-        RpcDroneUnload(drone, id);
+        RpcDroneUnload(drone, what ?? "", amount, except, id);
+    }
+
+    /// <summary>Drone count(): items in the hold matching a name, or seeds(): items that plant a crop.</summary>
+    public void RequestDroneCount(NetworkObject drone, string what, bool seedsOfCrop,
+                                  System.Action<int, string, int> done)
+    {
+        int id = nextRequestId++;
+        pendingDrone[id] = done;
+        RpcDroneCount(drone, what ?? "", seedsOfCrop, id);
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -327,7 +343,7 @@ public class FarmManager : NetworkBehaviour
         {
             string what = string.IsNullOrEmpty(cropFilter) ? "seeds" : $"{cropFilter} seeds";
             ReplyDrone(conn, requestId, 0,
-                $"No {what} in the cargo hold — right-click the drone and put some in", hold.TotalItems);
+                $"No {what} in the cargo hold. Check first with seeds(), or press F on the drone and put some in", hold.TotalItems);
             return;
         }
 
@@ -352,11 +368,25 @@ public class FarmManager : NetworkBehaviour
     }
 
     [ServerRpc(RequireOwnership = false)]
-    private void RpcDroneUnload(NetworkObject drone, int requestId, NetworkConnection conn = null)
+    private void RpcDroneCount(NetworkObject drone, string what, bool seedsOfCrop, int requestId,
+                               NetworkConnection conn = null)
+    {
+        if (!DroneValid(drone, conn, out string err)) { ReplyDrone(conn, requestId, 0, err, 0); return; }
+        DroneCargo hold = drone.GetComponent<DroneCargo>();
+        var match = seedsOfCrop ? DroneCargo.SeedsFor(what, out err) : DroneCargo.Matcher(what, out err);
+        if (match == null) { ReplyDrone(conn, requestId, 0, err, hold.TotalItems); return; }
+        ReplyDrone(conn, requestId, hold.Count(match), null, hold.TotalItems);
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcDroneUnload(NetworkObject drone, string what, int amount, bool except, int requestId,
+                                NetworkConnection conn = null)
     {
         if (!DroneValid(drone, conn, out string err)) { ReplyDrone(conn, requestId, 0, err, 0); return; }
 
         DroneCargo hold = drone.GetComponent<DroneCargo>();
+        var match = DroneCargo.Matcher(what, out err);
+        if (match == null) { ReplyDrone(conn, requestId, 0, err, hold.TotalItems); return; }
         if (hold.TotalItems == 0) { ReplyDrone(conn, requestId, 0, null, 0); return; }
 
         // Only from inside the pod, through its port.
@@ -369,7 +399,9 @@ public class FarmManager : NetworkBehaviour
         }
         // Out through the port: into a chest/vault against it, or into the
         // item pipe joined to it (the pod then pushes until the hold is empty).
-        int moved = pod.ServerUnload(hold, out string error);
+        int[] plan = hold.Plan(match, amount, except);
+        if (DroneCargo.Total(plan) == 0) { ReplyDrone(conn, requestId, 0, null, hold.TotalItems); return; }   // nothing that matches: 0, not an error
+        int moved = pod.ServerUnload(hold, plan, out string error);
         ReplyDrone(conn, requestId, Mathf.Max(0, moved), error, hold.TotalItems);
     }
 
@@ -538,7 +570,7 @@ public class FarmManager : NetworkBehaviour
             ServerTile t = kv.Value;
             bool wasWet = t.wetSeconds > 0f;
 
-            if (t.crop != null && wasWet && t.growth < 1f)
+            if (t.crop != null && wasWet && t.growth < 1f && GameRules.Bool(GameRules.DoCropGrowth))
                 t.growth = Mathf.Min(1f, t.growth + dt / Mathf.Max(1f, t.crop.secondsToGrow));
 
             if (wasWet) t.wetSeconds = Mathf.Max(0f, t.wetSeconds - dt);
@@ -712,6 +744,64 @@ public class FarmManager : NetworkBehaviour
     // ══════════════════════════════════════════════════════════════════════════
     //  Helpers
     // ══════════════════════════════════════════════════════════════════════════
+
+    // ── For raids ─────────────────────────────────────────────────────────────
+
+    /// <summary>Is something planted on this tile (ripe or not)?</summary>
+    public bool ServerHasCrop(Vector2Int tile) => serverTiles.TryGetValue(tile, out ServerTile t) && t.crop != null;
+
+    /// <summary>
+    /// The planted tile closest to a point, within range. Tiles <paramref name="taken"/>
+    /// says are spoken for are only used when nothing else is left.
+    /// </summary>
+    public bool ServerNearestCrop(Vector3 from, float range, out Vector2Int best,
+                                  System.Func<Vector2Int, bool> taken = null)
+    {
+        best = default;
+        float bestSqr = float.MaxValue;
+        bool found = false;
+        const float TakenPenalty = 1e6f;
+        foreach (var kv in serverTiles)
+        {
+            if (kv.Value.crop == null) continue;
+            float dx = (kv.Key.x + 0.5f) * FarmGrid.TileSize - from.x;
+            float dz = (kv.Key.y + 0.5f) * FarmGrid.TileSize - from.z;
+            float d = dx * dx + dz * dz;
+            if (d > range * range) continue;
+            if (taken != null && d < bestSqr && taken(kv.Key)) d += TakenPenalty;
+            if (d >= bestSqr) continue;
+            bestSqr = d;
+            best = kv.Key;
+            found = true;
+        }
+        return found;
+    }
+
+    /// <summary>How many planted tiles are within range of a point, and the middle of them.</summary>
+    public int ServerCropsNear(Vector3 from, float range, out Vector3 centre)
+    {
+        int n = 0;
+        Vector2 sum = Vector2.zero;
+        foreach (var kv in serverTiles)
+        {
+            if (kv.Value.crop == null) continue;
+            var p = new Vector2((kv.Key.x + 0.5f) * FarmGrid.TileSize, (kv.Key.y + 0.5f) * FarmGrid.TileSize);
+            if ((p - new Vector2(from.x, from.z)).sqrMagnitude > range * range) continue;
+            sum += p;
+            n++;
+        }
+        if (n == 0) { centre = from; return 0; }
+        sum /= n;
+        centre = new Vector3(sum.x, FarmGrid.GroundHeight(sum.x, sum.y), sum.y);
+        return n;
+    }
+
+    /// <summary>A bot tears the crop out. Nothing is harvested; the soil stays tilled.</summary>
+    [Server]
+    public void ServerDestroyCrop(Vector2Int tile)
+    {
+        if (serverTiles.TryGetValue(tile, out ServerTile t) && t.crop != null) ClearCrop(tile, t);
+    }
 
     [Server]
     private void ClearCrop(Vector2Int tile, ServerTile t)

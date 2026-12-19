@@ -25,6 +25,11 @@ public static class BlockStateCodec
     // value). A file with no bits here predates this and keeps the default.
     private const int EngineLevelShift = 3;      // 3 bits
     private const int EngineLevelMask  = 0b111 << EngineLevelShift;
+    // Suspensions: stiffness level (1..10). 0 = a file from before levels: default.
+    private const int SuspensionShift = 3;      // 4 bits
+    private const int SuspensionMask  = 0b1111 << SuspensionShift;
+    // Switches: bit set = on.
+    private const int SwitchOnBit = 1 << 0;
     // Irrigation valves: bit set = CLOSED (open is the default, costs nothing).
     private const int ValveClosedBit = 1 << 0;
 
@@ -65,6 +70,14 @@ public static class BlockStateCodec
 
             case IrrigationValveBlock valve:
                 if (!valve.open) into.flags |= ValveClosedBit;
+                break;
+
+            case SuspensionBlock suspension:
+                into.flags |= (suspension.stiffnessLevel << SuspensionShift) & SuspensionMask;
+                break;
+
+            case ControlBlock control:
+                if (!control.momentary && control.IsOn) into.flags |= SwitchOnBit;
                 break;
 
             case FluidTankBlock tank:
@@ -165,6 +178,23 @@ public static class BlockStateCodec
                 FarmManager.Instance?.ServerNoteValve(valve);
                 break;
 
+            case SuspensionBlock suspension:
+                int level = (from.flags & SuspensionMask) >> SuspensionShift;
+                if (level > 0)
+                {
+                    suspension.SetStiffnessLevel(level);
+                    VehicleManager.Instance?.ServerSyncSuspension(suspension);
+                }
+                break;
+
+            case ControlBlock control:
+                if (!control.momentary && (from.flags & SwitchOnBit) != 0)
+                {
+                    if (VehicleManager.Instance != null) VehicleManager.Instance.ServerSetControl(control, true);
+                    else control.SetOn(true);
+                }
+                break;
+
             case EngineBlock engine:
                 int stored = (from.flags & EngineLevelMask) >> EngineLevelShift;
                 if (stored > 0)
@@ -204,7 +234,7 @@ public static class BlockStateCodec
     /// <summary>True when this block type has anything worth a payload.</summary>
     public static bool IsStateful(BaseBlock block) =>
         block is ChestBlock || block is StorageVaultBlock || block is VaultPortBlock || block is FluidTankBlock ||
-        block is EngineBlock || block is IrrigationValveBlock;
+        block is EngineBlock || block is IrrigationValveBlock || block is SuspensionBlock || block is ControlBlock;
 
     private static List<SavedStack> NewSlotList(int count)
     {

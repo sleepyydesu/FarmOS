@@ -57,29 +57,36 @@ public class PlayerInteraction : MonoBehaviour
         if (ContainerUI.LastClosedFrame == Time.frameCount ||
             PartMenuUI.LastClosedFrame == Time.frameCount) return;
 
+        if (PlayerHealth.LocalKnockedOut) return;
+
         // While driving, PlayerController owns the Interact key (it exits the seat).
         if (PlayerController.Instance != null && PlayerController.Instance.IsSeated) return;
 
         UpdateHover();
         UpdateAimedDrone();
 
-        // Right-click a drone → its window: status, battery, cargo hold.
-        if (AimedDrone != null && InputManager.Instance.RemovePressed)
+        // A drone: F opens its window (status, battery, cargo hold); holding
+        // right-click picks it up, cargo and all, so a drone that ran flat out
+        // in the field can be carried home.
+        // (Not with the potato cannon: there right-click aims.)
+        bool rightClick = InputManager.Instance.RemovePressed && !CombatToolController.CannonSelected;
+        if (AimedDrone != null)
         {
-            ContainerUI.Instance?.Open(AimedDrone);
-            return;
+            if (InputManager.Instance.InteractPressed) { ContainerUI.Instance?.Open(AimedDrone); return; }
+            if (HoldToPickUpDrone()) return;
         }
+        else droneHeld = null;
 
         // Right-click a pod holding a drone → put the drone in.
         // Right-click (or F) a pod otherwise → the pod window.
         ItemDefinition heldItem = InventorySystem.Instance != null ? InventorySystem.Instance.SelectedItem : null;
-        bool buildRemove = InputManager.Instance.RemovePressed && heldItem != null && heldItem.IsBlock;   // right-click with a block = remove it
-        if (AimedPod != null && !buildRemove && (InputManager.Instance.RemovePressed || InputManager.Instance.InteractPressed))
+        bool buildRemove = rightClick && heldItem != null && heldItem.IsBlock;   // right-click with a block = remove it
+        if (AimedPod != null && !buildRemove && (rightClick || InputManager.Instance.InteractPressed))
         {
             ItemDefinition held = heldItem;
             bool holdingDrone = held != null && held.deployablePrefab != null &&
                                 held.deployablePrefab.GetComponent<FarmOS.DroneController>() != null;
-            if (InputManager.Instance.RemovePressed && holdingDrone && AimedPod.IsEmpty)
+            if (rightClick && holdingDrone && AimedPod.IsEmpty)
                 AimedPod.RequestInsertFromHotbar(InventorySystem.Instance.SelectedHotbarIndex);
             else
                 ContainerUI.Instance?.Open(AimedPod);
@@ -88,6 +95,38 @@ public class PlayerInteraction : MonoBehaviour
 
         if (InputManager.Instance.InteractPressed)
             HandleInteract();
+    }
+
+    [Tooltip("Seconds of held right-click on a drone before it is picked up.")]
+    public float dronePickUpHold = 0.6f;
+    private FarmOS.DroneController droneHeld;
+    private float droneHeldSince;
+    private bool dronePickedUp;
+
+    /// <summary>Right-click held on the aimed drone: fill the crosshair ring, then pick it up once.</summary>
+    bool HoldToPickUpDrone()
+    {
+        if (!InputManager.Instance.RemoveHeld || CombatToolController.CannonSelected)
+        {
+            droneHeld = null;
+            return false;
+        }
+        if (droneHeld != AimedDrone)
+        {
+            droneHeld = AimedDrone;
+            droneHeldSince = Time.time;
+            dronePickedUp = false;
+        }
+        if (dronePickedUp) return true;
+
+        float progress = (Time.time - droneHeldSince) / Mathf.Max(0.05f, dronePickUpHold);
+        Crosshair.ReportProgress(progress);
+        if (progress >= 1f)
+        {
+            dronePickedUp = true;
+            AimedDrone.RequestPickUp();
+        }
+        return true;
     }
 
     void UpdateHover()
@@ -148,7 +187,9 @@ public class PlayerInteraction : MonoBehaviour
         HarvestableResource harvestable = HoveredObject.GetComponentInParent<HarvestableResource>();
         if (harvestable != null)
         {
-            harvestable.Hit();
+            int hotbar = InventorySystem.Instance != null ? InventorySystem.Instance.SelectedHotbarIndex : 0;
+            if (CombatManager.Instance != null) CombatManager.Instance.RequestHarvest(harvestable, hotbar, swing: false);
+            else harvestable.Hit(1, 0);
             return;
         }
 
@@ -193,6 +234,13 @@ public class PlayerInteraction : MonoBehaviour
             return true;
         }
 
+        // F on a switch flips it; F on a button holds it down while F is held.
+        if (block is ControlBlock control)
+        {
+            SeatControlsHUD.PressByHand(control);
+            return true;
+        }
+
         // F on a driver seat → sit down
         if (block is DriverSeatBlock seat)
         {
@@ -222,7 +270,7 @@ public class PlayerInteraction : MonoBehaviour
 
         // F on an engine, tank, port or pump → settings menu
         if (block is EngineBlock || block is FluidTankBlock ||
-            block is FluidPumpBlock)
+            block is FluidPumpBlock || block is SuspensionBlock)
         {
             PartMenuUI.Instance?.Open((VehiclePart)block);
             return true;

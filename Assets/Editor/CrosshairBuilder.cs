@@ -2,7 +2,7 @@
 //
 // FarmOS ▸ UI ▸ Build Crosshair
 //
-// Makes Resources/UI/Crosshair.prefab (dot + progress ring) and the ring
+// Makes Resources/UI/Crosshair.prefab (+ and progress ring) and the ring
 // sprite. Rerun to reset it; otherwise edit the prefab directly.
 using System.IO;
 using UnityEditor;
@@ -13,21 +13,42 @@ public static class CrosshairBuilder
 {
     const string PrefabPath = "Assets/Resources/UI/Crosshair.prefab";
     const string RingPath   = "Assets/Art/UI/Shell/Ring.png";
-    const string CirclePath = "Assets/Art/UI/Shell/Circle.png";
 
     [MenuItem("FarmOS/UI/Build Crosshair")]
     public static void Build()
     {
         Sprite ring   = RingSprite();
-        Sprite circle = AssetDatabase.LoadAssetAtPath<Sprite>(CirclePath);
 
         var root = new GameObject("Crosshair", typeof(RectTransform));
         var rt = (RectTransform)root.transform;
         rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
         rt.sizeDelta = new Vector2(64f, 64f);
 
-        Image shadow = Child(root.transform, "DotShadow", 9f, circle, new Color(0f, 0f, 0f, 0.45f));
-        Image dot    = Child(root.transform, "Dot", 5f, circle, new Color(1f, 1f, 1f, 0.92f));
+        // Shadows first, so neither bar's shadow falls on the other bar.
+        var plus = new GameObject("Plus", typeof(RectTransform));
+        plus.transform.SetParent(root.transform, false);
+        ((RectTransform)plus.transform).sizeDelta = new Vector2(20f, 20f);
+        var shade = new Color(0f, 0f, 0f, 0.5f);
+        var white = new Color(1f, 1f, 1f, 0.95f);
+        Bar(plus.transform, "ShadowH", 20f, 5f, shade);
+        Bar(plus.transform, "ShadowV", 5f, 20f, shade);
+        Image h = Bar(plus.transform, "Horizontal", 18f, 3f, white);
+        Image v = Bar(plus.transform, "Vertical", 3f, 18f, white);
+
+        // The top half again, clipped, so it can take a different colour.
+        var top = new GameObject("TopHalf", typeof(RectTransform), typeof(RectMask2D));
+        top.transform.SetParent(plus.transform, false);
+        var trt = (RectTransform)top.transform;
+        trt.anchorMin = new Vector2(0f, 0.5f); trt.anchorMax = Vector2.one;
+        trt.offsetMin = new Vector2(-2f, 0f); trt.offsetMax = new Vector2(2f, 2f);
+        Image th = Bar(top.transform, "Horizontal", 18f, 3f, white);
+        Image tv = Bar(top.transform, "Vertical", 3f, 18f, white);
+        foreach (Image b in new[] { th, tv })
+        {
+            var r = b.rectTransform;
+            r.anchorMin = r.anchorMax = new Vector2(0.5f, 0f);
+            r.anchoredPosition = Vector2.zero;
+        }
         Image track  = Child(root.transform, "RingTrack", 38f, ring, new Color(0f, 0f, 0f, 0.35f));
         Image fill   = Child(root.transform, "Ring", 38f, ring, new Color(1f, 1f, 1f, 0.95f));
         fill.type = Image.Type.Filled;
@@ -36,12 +57,10 @@ public static class CrosshairBuilder
         fill.fillClockwise = true;
         fill.fillAmount = 0f;
 
-        // The shadow follows the dot's visibility as a child of it.
-        shadow.transform.SetParent(dot.transform, true);
-        shadow.transform.SetAsFirstSibling();
-
         var c = root.AddComponent<Crosshair>();
-        c.dot = dot;
+        c.plus = plus;
+        c.bars = new Graphic[] { h, v };
+        c.topBars = new Graphic[] { th, tv };
         c.ringTrack = track;
         c.ring = fill;
 
@@ -50,6 +69,13 @@ public static class CrosshairBuilder
         Object.DestroyImmediate(root);
         AssetDatabase.SaveAssets();
         Debug.Log("[CrosshairBuilder] Built " + PrefabPath);
+    }
+
+    static Image Bar(Transform parent, string name, float width, float height, Color color)
+    {
+        Image img = Child(parent, name, width, null, color);
+        ((RectTransform)img.transform).sizeDelta = new Vector2(width, height);
+        return img;
     }
 
     static Image Child(Transform parent, string name, float size, Sprite sprite, Color color)

@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
+  m_Name: Item_TomatoSeeds
+  m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
+  itemName: Tomato Seeds
+  description: Plant on tilled soil and keep it watered. Ripe in about 3.5 minutes
+    of wet soil.
+  icon: {fileID: 21300000, guid: a8be9536368ce2e4d9c8cf62ce2d2645, type: 3}
+  category: 5
+  maxStack: 64
+  weight: 0.05
+  heldPrefab: {fileID: 919132149155446097, guid: c967fef541f024b4ca61cd838c88fe9a, type: 3}
+  blockPrefab: {fileID: 0}
+  blockWeight: 10
+  buoyancy: 0
+  blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 0
+  plantsCrop: {fileID: 11400000, guid: 6263712ed09e7474c9098cafaa5a25b4, type: 2}
+  wateringCanCapacity: 8
+  containsFluid: {fileID: 0}
+  fluidAmount: 20
+  toolDurability: 0
+  axeTier: 0
+  chopPower: 1
+  attackDamage: 0
+  attackInterval: 0.6
+  attackRange: 2.6
+  ammoItem: {fileID: 0}
+  projectileSpeed: 45
+  headshotMultiplier: 2

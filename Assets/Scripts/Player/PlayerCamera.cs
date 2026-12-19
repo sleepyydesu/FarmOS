@@ -28,6 +28,12 @@ public class PlayerCamera : MonoBehaviour
     [Tooltip("Closest third-person distance; pulling in past this snaps to first person.")]
     public float minDistance = 1.5f;
 
+    [Header("Aiming down sights")]
+    [Tooltip("Field of view while aiming.")]
+    [Range(10f, 60f)] public float aimFieldOfView = 45f;
+    [Tooltip("Seconds to raise or lower the weapon.")]
+    [Min(0.01f)] public float aimTime = 0.14f;
+
     // ── Runtime state ─────────────────────────────────────────────────────────
     public bool      IsFirstPerson { get; private set; } = true;
     public Transform ActiveCameraTransform => cam != null ? cam.transform : null;
@@ -37,6 +43,40 @@ public class PlayerCamera : MonoBehaviour
     private float     xRotation; // accumulated pitch (up/down)
     private float     yRotation; // accumulated yaw  (left/right)
     private bool      active;    // true only for the local player
+
+    // ── Aiming down sights ────────────────────────────────────────────────────
+
+    /// <summary>0 = hip, 1 = fully aimed. Eased; for the zoom, the mouse and the held model.</summary>
+    public float Aim01 { get; private set; }
+    public bool IsAiming { get; private set; }
+    private bool backToThirdPerson;
+    private float hipFieldOfView = 60f;
+
+    /// <summary>
+    /// Raise or lower the sights. From third person this goes through the
+    /// player's eyes and back out again afterwards.
+    /// </summary>
+    public void SetAiming(bool on)
+    {
+        if (on == IsAiming || !active) return;
+        IsAiming = on;
+        if (on)
+        {
+            backToThirdPerson = !IsFirstPerson;
+            if (backToThirdPerson) SetFirstPerson(true);
+        }
+        else if (backToThirdPerson)
+        {
+            backToThirdPerson = false;
+            SetFirstPerson(false);
+        }
+    }
+
+    private void UpdateAim()
+    {
+        Aim01 = Mathf.MoveTowards(Aim01, IsAiming ? 1f : 0f, Time.deltaTime / aimTime);
+        cam.fieldOfView = Mathf.Lerp(hipFieldOfView, aimFieldOfView, Mathf.SmoothStep(0f, 1f, Aim01));
+    }
 
     // ── Setup ─────────────────────────────────────────────────────────────────
 
@@ -89,17 +129,21 @@ public class PlayerCamera : MonoBehaviour
         // chest freed the cursor while the head kept turning.
         if (UICursorState.WantsPointer) return;
 
-        if (InputManager.Instance.ToggleCameraPressed)
-            SetFirstPerson(!IsFirstPerson);
+        if (!IsAiming)      // aiming owns the view until it's let go
+        {
+            if (InputManager.Instance.ToggleCameraPressed)
+                SetFirstPerson(!IsFirstPerson);
 
-        HandleCameraDistance();
+            HandleCameraDistance();
+        }
         HandleMouseLook();
     }
 
     void LateUpdate()
     {
-        if (!active || IsFirstPerson) return;
-        UpdateThirdPersonCamera();
+        if (!active) return;
+        UpdateAim();
+        if (!IsFirstPerson) UpdateThirdPersonCamera();
     }
 
     // ── Camera distance (X = back, C = closer) ────────────────────────────────
@@ -136,6 +180,7 @@ public class PlayerCamera : MonoBehaviour
     void HandleMouseLook()
     {
         Vector2 look = InputManager.Instance.LookInput * mouseSensitivity;
+        look *= cam.fieldOfView / hipFieldOfView;      // zoomed in, the same hand movement covers the same part of the screen
 
         yRotation += look.x;
         xRotation =  Mathf.Clamp(xRotation - look.y, maxLookDown, maxLookUp);
@@ -238,6 +283,8 @@ public class PlayerCamera : MonoBehaviour
             cam = camGo.AddComponent<Camera>();
             camGo.AddComponent<AudioListener>();
         }
+
+        hipFieldOfView = cam.fieldOfView;
 
         // Start disabled — Activate() enables it for the local player
         cam.enabled = false;

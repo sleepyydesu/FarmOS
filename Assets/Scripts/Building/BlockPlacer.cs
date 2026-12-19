@@ -360,8 +360,6 @@ public class BlockPlacer : NetworkBehaviour
         if (!obj.TryGetComponent<BlockHealth>(out var health))
             health = obj.AddComponent<BlockHealth>();
 
-        health.Initialise();
-
         if (obj.TryGetComponent<BaseBlock>(out var block) && block.definition == null)
         {
             block.definition = ItemRegistry.Instance?.ForBlockPrefab(prefab);
@@ -371,6 +369,10 @@ public class BlockPlacer : NetworkBehaviour
                                "and no registry entry pointing at it. Blocks placed from it CANNOT " +
                                "be saved — add its item to Assets/Resources/ItemRegistry.asset.");
         }
+
+        // After the back-fill: durability is read off the definition, and a block
+        // initialised without one counts as indestructible.
+        health.Initialise();
     }
 
     /// <summary>Server-side placement helper for tools and world generation.</summary>

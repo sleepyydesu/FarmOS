@@ -88,6 +88,15 @@ public class CreativeMode : NetworkBehaviour
         TargetSetCreative(conn, nowActive);
     }
 
+    /// <summary>Server: put a player in or out of creative (the gamemode command).</summary>
+    [Server]
+    public void ServerSetCreative(NetworkConnection conn, bool on)
+    {
+        if (conn == null) return;
+        if (on) active.Add(conn); else active.Remove(conn);
+        TargetSetCreative(conn, on);
+    }
+
     /// <summary>
     /// Hands the player a stack from the catalogue, onto their cursor.
     ///

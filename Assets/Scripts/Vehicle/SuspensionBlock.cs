@@ -36,6 +36,22 @@ public class SuspensionBlock : MountJointBlock
     [Tooltip("How far (m) the piston can compress/extend from rest.")]
     [Min(0.05f)] public float travel = 0.35f;
 
+    [Header("Stiffness (F-menu)")]
+    [Tooltip("1 = soft, 5 = the default, 10 = stiff. Scales the spring on top of the auto sizing.")]
+    [Range(MinLevel, MaxLevel)] public int stiffnessLevel = 5;
+    public const int MinLevel = 1;
+    public const int MaxLevel = 10;
+
+    /// <summary>Applied on the server via VehicleManager, mirrored to clients for the menu.</summary>
+    public void SetStiffnessLevel(int level)
+    {
+        stiffnessLevel = Mathf.Clamp(level, MinLevel, MaxLevel);
+        nextSpringRefresh = 0f;
+    }
+
+    /// <summary>Each level either side of 5 makes the spring about 28% stiffer or softer.</summary>
+    float LevelFactor => Mathf.Pow(1.28f, stiffnessLevel - 5);
+
     [Header("Visual (auto-found: child named 'Piston')")]
     public Transform piston;
 
@@ -109,7 +125,7 @@ public class SuspensionBlock : MountJointBlock
         if (cj == null) return;
         nextSpringRefresh = Time.time + 0.25f;
 
-        float k = stiffness, c = damping;
+        float k = stiffness * LevelFactor, c = damping * Mathf.Sqrt(LevelFactor);
 
         if (autoSpring)
         {
@@ -117,7 +133,8 @@ public class SuspensionBlock : MountJointBlock
             if (load > 0.01f)
             {
                 float g = Mathf.Abs(Physics.gravity.y);
-                k = load * g / Mathf.Max(0.01f, restSag * travel);
+                float sag = Mathf.Clamp(restSag / LevelFactor, 0.06f, 0.95f);
+                k = load * g / Mathf.Max(0.01f, sag * travel);
                 c = 2f * dampingRatio * Mathf.Sqrt(k * load);
             }
         }

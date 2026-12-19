@@ -139,6 +139,9 @@ public class InventoryUI : MonoBehaviour
         DontDestroyOnLoad(root);
 
         Crosshair.Ensure(root.transform);
+        CombatHUD.Ensure(root.transform);
+        SeatControlsHUD.Ensure(root.transform);
+        PartSettingsPanel.Ensure(root.transform);
 
         ItemInfoPanel.Create();
         return ui;
@@ -511,9 +514,17 @@ public class InventoryUI : MonoBehaviour
     }
 
     // ── Hotbar ────────────────────────────────────────────────────────────────
+    private RectTransform hotbarRoot;
+
+    /// <summary>Hidden while a seat's switches take over the number keys.</summary>
+    public void SetHotbarVisible(bool visible)
+    {
+        if (hotbarRoot != null && hotbarRoot.gameObject.activeSelf != visible) hotbarRoot.gameObject.SetActive(visible);
+    }
+
     private void BuildHotbar(RectTransform root)
     {
-        var hotbar = UIKit.Rect("Hotbar", root,
+        var hotbar = hotbarRoot = UIKit.Rect("Hotbar", root,
             new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
             new Vector2(GridW, CellH + 8f), new Vector2(0f, 22f));
         hotbar.pivot = new Vector2(0.5f, 0f);

@@ -35,7 +35,7 @@ public static class PlaceholderNatureBuilder
                                     "Rough stone gathered from rocks.", ItemCategory.Resource);
 
         // ── Resource definitions ──────────────────────────────────────────────
-        var treeDef = GetOrCreateDef("TreeResource", "Tree", wood,  3, 2, 4,
+        var treeDef = GetOrCreateDef("TreeResource", "Tree", wood, 20, 2, 4,
                                      new Color(0.20f, 0.80f, 0.25f));
         var rockDef = GetOrCreateDef("RockResource", "Rock", stone, 5, 2, 3,
                                      new Color(0.65f, 0.65f, 0.65f));

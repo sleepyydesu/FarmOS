@@ -551,6 +551,7 @@ public static class OSShellBuilder
         desk.ideIcon      = DockIcon(gameDock, "FarmIDE", "</>", out desk.ideIndicator, 18);
         desk.browserIcon  = DockIcon(gameDock, "FarmNet Browser", "NET", out desk.browserIndicator, 16);
         desk.upgradesIcon = DockIcon(gameDock, "Upgrades", "▲", out desk.upgradesIndicator);
+        desk.terminalIcon = DockIcon(gameDock, "Terminal", ">_", out desk.terminalIndicator, 18);
         RectTransform sep = R("Separator", gameDock);
         sep.sizeDelta = new Vector2(1f, 40f);
         Img(sep, new Color(1f, 1f, 1f, 0.14f), null, onSelf: true);
@@ -729,13 +730,55 @@ public static class OSShellBuilder
 
         FormLabel(c, "Mode", -258f);
         nw.modeText = Txt(c, "Mode", "Survival", 16, TextMain);
-        Place(nw.modeText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -284f), new Vector2(472f, 26f));
+        Place(nw.modeText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -284f), new Vector2(220f, 26f));
+        AddCheatsRow(c, nw);
 
         nw.createButton = Primary(c, "Create", "Create", new Vector2(140f, 40f));
         Place((RectTransform)nw.createButton.transform, new Vector2(1f, 0f), Vector2.zero, new Vector2(140f, 40f));
         nw.cancelButton = Secondary(c, "Cancel", "Cancel", new Vector2(110f, 40f));
         Place((RectTransform)nw.cancelButton.transform, new Vector2(1f, 0f), new Vector2(-152f, 0f), new Vector2(110f, 40f));
         return nw;
+    }
+
+    /// <summary>"Cheats  ‹ Off ›" beside the Mode row of the New world window.</summary>
+    private static void AddCheatsRow(Transform c, NewWorldWindow nw)
+    {
+        Text label = FormLabel(c, "Cheats", -258f);
+        Place(label.rectTransform, new Vector2(0f, 1f), new Vector2(252f, -258f), new Vector2(220f, 20f));
+        nw.cheatsCycler = Cycler(c, "Cheats", new Vector2(252f, -278f), 220f);
+    }
+
+    /// <summary>
+    /// Adds what the Terminal needs to the existing OSShell prefab — the dock
+    /// icon and the New world window's Cheats row — without rebuilding the rest.
+    /// Safe to run twice.
+    /// </summary>
+    [MenuItem("FarmOS/UI/Add Terminal To OS Shell")]
+    public static void AddTerminalToShellPrefab()
+    {
+        const string path = ShellPrefabFile;
+        GameObject root = PrefabUtility.LoadPrefabContents(path);
+        try
+        {
+            var desk = root.GetComponentInChildren<DesktopShell>(true);
+            if (desk.terminalIcon == null)
+            {
+                Transform gameDock = desk.gameDock.transform;
+                desk.terminalIcon = DockIcon(gameDock, "Terminal", ">_", out desk.terminalIndicator, 18);
+                desk.terminalIcon.transform.SetSiblingIndex(desk.upgradesIcon.transform.GetSiblingIndex() + 1);
+            }
+
+            var nw = root.GetComponentInChildren<NewWorldWindow>(true);
+            if (nw.cheatsCycler == null)
+            {
+                Transform c = nw.modeText.transform.parent;
+                Place(nw.modeText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -284f), new Vector2(220f, 26f));
+                AddCheatsRow(c, nw);
+            }
+            PrefabUtility.SaveAsPrefabAsset(root, path);
+            Debug.Log("[OSShellBuilder] Terminal dock icon and Cheats row are in the OS shell.");
+        }
+        finally { PrefabUtility.UnloadPrefabContents(root); }
     }
 
     private static SettingsWindow BuildSettingsWindow(Transform layer)
@@ -845,10 +888,11 @@ public static class OSShellBuilder
         return win;
     }
 
-    private static void FormLabel(Transform parent, string text, float y)
+    private static Text FormLabel(Transform parent, string text, float y)
     {
         Text t = Txt(parent, "Label_" + text, text, 13, TextMuted);
         Place(t.rectTransform, new Vector2(0f, 1f), new Vector2(0f, y), new Vector2(472f, 20f));
+        return t;
     }
 
     private static void SettingRow(RectTransform box, string label, int index, out ShellCycler cycler, out Text labelText)

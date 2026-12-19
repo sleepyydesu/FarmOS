@@ -403,6 +403,8 @@ public static class WorldCapture
         foreach (FarmOS.UnlockDef def in FarmOS.UnlockManager.Definitions)
             if (FarmOS.UnlockManager.IsUnlocked(def.Id)) save.unlockIds.Add(def.Id);
 
+        GameRules.WriteTo(save);
+
         save.files = new List<SavedFile>();
         CollectFiles(FarmOS.VirtualFileSystem.Instance, "/", save.files, 0);
     }

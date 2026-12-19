@@ -64,7 +64,10 @@ namespace FarmOS
             if (cam == null) { ClearGhost(); return; }
 
             bool valid = TryFindSpot(cam, item.deployHoverHeight, out Vector3 pos);
-            Quaternion rot = PlacementRotation(item.deployablePrefab, pos, cam.forward);
+            bool isBot = item.deployablePrefab.TryGetComponent(out RaidBot _);
+            if (isBot) valid &= RaidManager.Instance != null;
+            Quaternion rot = isBot ? Quaternion.Euler(0f, cam.eulerAngles.y + 180f, 0f)      // facing you
+                                   : PlacementRotation(item.deployablePrefab, pos, cam.forward);
             ShowGhost(item.deployablePrefab, pos, valid);
             if (ghost != null) ghost.transform.rotation = rot;
 
@@ -72,6 +75,8 @@ namespace FarmOS
             {
                 int hotbar = InventorySystem.Instance.SelectedHotbarIndex;
                 RpcDeploy(hotbar, pos, cam.forward);
+                if (isBot && CreativeMode.IsActiveLocally)
+                    CombatHUD.Toast("Bots ignore you in creative: press G to fight it");
             }
         }
 
@@ -115,7 +120,9 @@ namespace FarmOS
 
                 // Build the preview from the real prefab so a dock looks like a
                 // dock and a drone like a drone — visuals only, no physics/scripts.
-                ghost = Instantiate(prefab);
+                // (A raid bot's brain must not even wake up, so only its model is copied.)
+                Transform model = prefab.TryGetComponent(out RaidBot _) ? prefab.transform.Find("Model") : null;
+                ghost = Instantiate(model != null ? model.gameObject : prefab);
                 ghost.name = "DeployGhost";
                 foreach (var c in ghost.GetComponentsInChildren<Collider>()) Destroy(c);
                 foreach (var r in ghost.GetComponentsInChildren<Rigidbody>()) Destroy(r);
@@ -172,6 +179,17 @@ namespace FarmOS
 
             // sanity: keep placement near the player
             if (Vector3.Distance(transform.position, pos) > placeRange + 12f) return;
+
+            // Bot capsule: the raid system makes the bot (difficulty, no owner).
+            // Free in creative, like blocks.
+            if (item.deployablePrefab.TryGetComponent(out RaidBot _))
+            {
+                if (RaidManager.Instance == null) return;
+                bool free = CreativeMode.Instance != null && CreativeMode.Instance.IsCreative(Owner);
+                if (free || inv.ServerConsume(hotbarSlot, 1))
+                    RaidManager.Instance.ServerSpawnBot(pos, transform.position);
+                return;
+            }
 
             if (!inv.ServerConsume(hotbarSlot, 1)) return;
 

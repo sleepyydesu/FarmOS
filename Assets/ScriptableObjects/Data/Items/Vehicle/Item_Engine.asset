@@ -28,5 +28,14 @@ MonoBehaviour:
   toolBehaviour: 0
   plantsCrop: {fileID: 0}
   wateringCanCapacity: 8
+  containsFluid: {fileID: 0}
+  fluidAmount: 20
   toolDurability: 0
   axeTier: 0
+  chopPower: 1
+  attackDamage: 0
+  attackInterval: 0.6
+  attackRange: 2.6
+  ammoItem: {fileID: 0}
+  projectileSpeed: 45
+  headshotMultiplier: 2

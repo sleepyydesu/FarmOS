@@ -253,6 +253,7 @@ namespace FarmOS.OS.Apps
                 case "energy": return PageEnergy();
                 case "farming": return PageFarming();
                 case "drone-window": return PageDroneWindow();
+                case "defence": return PageDefence();
                 default: return PageHome();
             }
         }
@@ -267,6 +268,7 @@ namespace FarmOS.OS.Apps
             new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
             new LinkRow { Label = "Energy & batteries", Target = "energy" },
             new LinkRow { Label = "Farming, sprinklers and harvester drones", Target = "farming" },
+            new LinkRow { Label = "Bots, raids and defending the farm", Target = "defence" },
             new Note { Text = "Press Esc any time to go back to the game and watch your drone fly." },
         };
 
@@ -334,8 +336,8 @@ namespace FarmOS.OS.Apps
                     "MOVEMENT   move(dir, steps)   move(x, y, z)   home()\n" +
                     "SENSING    position()  scan()  block()  docked()\n" +
                     "FARMING    crop()  ripe()  harvest()  plant(crop)\n" +
-                    "POD        home()  charge()  unload()\n" +
-                    "CARGO      cargo()\n" +
+                    "POD        home()  charge()  unload(what, amount)  unload_except(what, keep)\n" +
+                    "CARGO      cargo()  count(what)  seeds(crop)\n" +
                     "STATUS     energy()  say(text)  print(...)  sleep(s)" },
                 new LinkRow { Label = "The drone pod & the drone window", Target = "drone-window" },
             };
@@ -356,7 +358,7 @@ namespace FarmOS.OS.Apps
                "Your offset from the pod's seat as a list [x, y, z], in metres.",
                "pos = position()\nprint(\"height:\", pos[1])");
             Fn(b, "block()",
-               "What is directly below the drone, as a short name: \"soil\" (tilled), \"wheat\"/\"carrot\" (a crop), \"ground\" (can be tilled), \"water\", \"tree\", \"rock\", \"ore\", \"dock\", \"drone\", the name of a placed block in lower case (e.g. \"chest\", \"sprinkler\"), or \"none\" if there's nothing within 100 m. Free — costs no energy.",
+               "What is directly below the drone, as a short name: \"soil\" (tilled), \"wheat\", \"potato\", ... (a crop), \"ground\" (can be tilled), \"water\", \"tree\", \"rock\", \"ore\", \"dock\", \"drone\", the name of a placed block in lower case (e.g. \"chest\", \"sprinkler\"), or \"none\" if there's nothing within 100 m. Free — costs no energy.",
                "below = block()\nif below == \"ground\":\n    say(\"needs tilling\")\nelif below == \"soil\":\n    plant(\"wheat\")");
             Fn(b, "scan()",
                "Distance in metres to whatever is straight below, or -1 if nothing within 100 m. Costs 0.5 energy. Use it for safe landings.",
@@ -376,16 +378,27 @@ namespace FarmOS.OS.Apps
                "Picks the ripe crop below into the cargo hold and returns how many items it got (the crop plus a seed or two). Returns 0 if nothing was ripe — not an error, so you can sweep a whole field. Stops with an error if the hold is full. Costs 1 energy.",
                "got = harvest()\nprint(\"picked\", got)", "harvest", "Harvester Arm");
             Fn(b, "plant(crop)",
-               "Plants seeds from the cargo hold on the empty tilled tile below. plant() uses whatever seeds come first; plant(\"wheat\") picks wheat seeds. Returns True if it planted, False if the tile isn't empty soil. Stops with an error if the hold has no (matching) seeds. Costs 0.5 energy.",
-               "if crop() == \"soil\":\n    plant(\"wheat\")", "harvest", "Harvester Arm");
+               "Plants seeds from the cargo hold on the empty tilled tile below. plant() uses whatever seeds come first; plant(\"wheat\") picks wheat seeds (plant(\"potato\") plants a potato, which is its own seed). Returns True if it planted, False if the tile isn't empty soil. Stops with an error if the hold has no matching seeds, so check with seeds() first when you aren't sure. Costs 0.5 energy.",
+               "if crop() == \"soil\" and seeds(\"wheat\") > 0:\n    plant(\"wheat\")", "harvest", "Harvester Arm");
 
             b.Add(new H1 { Text = "Cargo" });
             Fn(b, "cargo()",
                "How many items are in the cargo hold right now (it asks the server, so items you put in by hand count too). The hold has 10 slots.",
                "if cargo() > 50:\n    home()\n    unload()", "harvest", "Harvester Arm");
-            Fn(b, "unload()",
-               "Only inside the pod. Moves everything in the hold through the pod's orange port into the chest or storage vault built against it. Returns how many items moved. Stops with an error outside the pod or if nothing is plugged into the port.",
-               "home()\nunload()", "harvest", "Harvester Arm");
+            b.Add(new H2 { Text = "Naming items" });
+            b.Add(new P { Text = "count(), unload() and unload_except() take an item's name, written the way it shows in your backpack, in any case: \"wheat\", \"wheat seeds\", \"tomato\", \"potato\". Two group names work too: \"seeds\" is anything that plants a crop (potatoes included) and \"crops\" is everything else. Give a list to name several at once: [\"wheat\", \"carrot\"]. A name that no item has stops the script with an error, so a typo doesn't quietly unload nothing." });
+            Fn(b, "count(what)",
+               "How many of one thing are in the cargo hold. count() with nothing in the brackets counts everything, like cargo(). Free.",
+               "print(\"wheat aboard:\", count(\"wheat\"))\nif count(\"seeds\") == 0:\n    say(\"out of seeds!\")", "harvest", "Harvester Arm");
+            Fn(b, "seeds(crop)",
+               "How many seeds for a crop are in the hold: seeds(\"wheat\") counts Wheat Seeds, seeds(\"potato\") counts potatoes. seeds() with nothing in the brackets counts every kind of seed. Use it before plant() so a script that runs out of seeds carries on instead of stopping. Free.",
+               "for i in range(5):\n    if crop() == \"soil\" and seeds(\"wheat\") > 0:\n        plant(\"wheat\")\n    move(\"forward\", 2)", "harvest", "Harvester Arm");
+            Fn(b, "unload(what, amount)",
+               "Only inside the pod. Moves items through the pod's orange port into the chest or storage vault built against it, or into the item pipe joined to it. Both arguments are optional:\n  unload()  everything\n  unload(\"wheat\")  only wheat\n  unload(\"wheat\", 10)  at most 10 wheat\n  unload([\"wheat\", \"carrot\"])  wheat and carrots\n  unload(\"crops\")  everything except seeds\nReturns how many items it moved (into a pipe: how many it sent on their way). Returns 0 if nothing in the hold matches. Stops with an error outside the pod, if nothing is plugged into the port, or if the name isn't an item.",
+               "home()\nunload(\"wheat\")      # the wheat goes, the seeds stay for next time", "harvest", "Harvester Arm");
+            Fn(b, "unload_except(what, keep)",
+               "Only inside the pod. Unloads everything EXCEPT what you name. With a number, it keeps that many of them aboard and unloads the rest:\n  unload_except(\"seeds\")  everything but the seeds\n  unload_except(\"seeds\", 10)  everything, but keep 10 seeds\n  unload_except([\"wheat seeds\", \"potato\"], 8)  keep 8 of those, unload the rest\nReturns how many items it moved.",
+               "home()\nunload_except(\"seeds\", 12)   # keep enough to replant the field\ncharge()", "harvest", "Harvester Arm");
 
             b.Add(new H1 { Text = "Pod" });
             Fn(b, "charge()",
@@ -422,7 +435,8 @@ namespace FarmOS.OS.Apps
                 "    if ripe():\n" +
                 "        harvest()\n" +
                 "    if crop() == \"soil\":\n" +
-                "        plant(\"wheat\")\n\n" +
+                "        if seeds(\"wheat\") > 0:\n" +
+                "            plant(\"wheat\")\n\n" +
                 "for row in range(3):\n" +
                 "    for i in range(4):\n" +
                 "        tend()\n" +
@@ -431,7 +445,7 @@ namespace FarmOS.OS.Apps
                 "    move(\"right\", 2)\n" +
                 "    move(\"back\", 6)\n" +
                 "home()\n" +
-                "unload()\n" +
+                "unload_except(\"seeds\", 12)   # keep seeds for the next round\n" +
                 "charge()" });
 
             b.Add(new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" });
@@ -447,7 +461,8 @@ namespace FarmOS.OS.Apps
             new P { Text = "Right-click (or F) the pod to open its window: the drone slot (click it to take the drone out — its hold must be empty — or drop a drone from your cursor onto it), the drone's name (click and type to rename), whether a chest is plugged into the port, and below that the drone's read-out and cargo hold. An empty pod can be picked up from its window." },
             new P { Text = "The roof folds back like a convertible's whenever the drone leaves or comes home. A script's first move() opens it and climbs out; home() flies back in. charge() and unload() only work inside." },
             new H1 { Text = "The drone window" },
-            new P { Text = "Right-click a drone out in the field (from up to about 6 m away), or open its pod, to see:" },
+            new P { Text = "Press F on a drone out in the field (from up to about 6 m away), or open its pod, to see what it is doing. Hold right-click on a drone to pick it up: it goes into your backpack with everything in its cargo hold, which is how you rescue one that ran flat. Put it back in a pod to use it again." },
+            new P { Text = "The window shows:" },
             new CodeBlock { Text =
                 "BATTERY    charge, and whether it's in its pod / charging\n" +
                 "STATUS     idle, running <file>, finished, or stopped with an error\n" +
@@ -470,6 +485,9 @@ namespace FarmOS.OS.Apps
             new P { Text = "Hold a Hoe and aim at grass: a soil outline shows where the 2x2 m bed will go (green = OK, red = blocked, too steep or underwater). Click to till — hold the button and sweep to till a whole row. Neighbouring beds join into one field. Right-click soil with the hoe to turn it back into grass." },
             new P { Text = "Hold seeds and click a bare bed to plant. Then water it: click the bed with a Watering Can. Wet soil is dark, and crops ONLY grow while the soil is wet. One watering lasts about two minutes. When the can runs dry, aim it at a pond or the sea and click to refill." },
             new P { Text = "When a crop is ripe its heads turn golden. Press F on it to harvest — you get the crop and some seeds back." },
+            new H2 { Text = "Crops" },
+            new CodeBlock { Text = "CROP      PLANT WITH       RIPE AFTER (wet soil)   GIVES\nWheat     Wheat Seeds      3 min                   2-4 wheat + seeds\nCarrot    Carrot Seeds     2 min                   1-3 carrots + seeds\nPotato    a Potato         2.5 min                 3-5 potatoes\nTomato    Tomato Seeds     3.5 min                 3-6 tomatoes + seeds" },
+            new P { Text = "Potatoes have no seeds: you plant a potato to grow potatoes. They are also what the Potato Cannon shoots, so decide how many to fire and how many to put back in the ground." },
             new H2 { Text = "Irrigation" },
             new P { Text = "Three items. Irrigation Pipe: a glass water pipe that lies on the ground. Irrigation Valve: a pipe piece with an outlet on top. Sprinkler: place it ON TOP of a valve. Water always flows along the line; the valve feeds the sprinkler sitting on it. Press F on a valve to switch that sprinkler on or off (red knob along the pipe = on, across = off). Feed the line from a water tank: run Fluid Vacuum Pipe from the tank's Fluid Port (or a pump) and join irrigation pipe onto the end of it, or point irrigation pipe straight into the port. Where it meets vacuum pipe or a port it bends up to meet it." },
             new CodeBlock { Text = "                       [S]            [S]        <- sprinklers on top\n[Tank][Port]-----= = [Valve] = = = = [Valve] = =\n         vacuum   irrigation pipe along the seams between beds" },
@@ -482,6 +500,30 @@ namespace FarmOS.OS.Apps
             new CodeBlock { Text = "# harvest and replant a row of 5 tiles, then come back and unload\nfor i in range(5):\n    if ripe():\n        harvest()\n    if crop() == \"soil\":\n        plant(\"wheat\")\n    move(\"forward\", 2)\nmove(\"back\", 10)\nhome()\nunload()" },
             new LinkRow { Label = "Drone API reference — every function", Target = "drone-api" },
             new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
+        };
+
+        private List<Block> PageDefence() => new List<Block>
+        {
+            new H1 { Text = "Bots & raids" },
+            new P { Text = "Every third night, if at least four beds near you are planted, bots pick up your farm and come for it at sunset. You get a warning shortly before. They all walk in from one side, and a bigger farm draws more of them." },
+            new P { Text = "Bots go for the crops and rip them out bed by bed. Get close, or hit one, and it comes after you instead. Anything built in their way gets smashed: a wall buys time, it doesn't stop them. At zero health you're knocked out and wake up at the spawn point with everything you were carrying." },
+            new H1 { Text = "Fighting back" },
+            new H2 { Text = "Wood Axe" },
+            new P { Text = "Click to swing, hold to keep swinging. Three hits wreck a bot and each one knocks it back. It also chops wood: ten swings for a tree and five for its stump, which nothing else in your hands can clear. That gets the job done, but for a lot of wood you want a sawblade." },
+            new H2 { Text = "Potato Cannon" },
+            new P { Text = "Shoots the potatoes in your backpack, one per shot. A body shot does 20 damage, a HEADSHOT does double. A bot has 100 health: three to the head or five to the body. Potatoes drop a little over distance, so aim slightly high at far bots. Or hold right-click to look down the sights: it zooms in and allows for the drop, so the potato lands on the crosshair. The crosshair turns gold for a headshot and red for a kill." },
+            new H2 { Text = "Sawblade" },
+            new P { Text = "Goes on a Bearing. Wire an Engine to the bearing with the Connector and it spins up, cutting any bot that touches it. An engine with no driver seat wired runs by itself, which is what you want for a defence. Its own small tank runs dry in about half a minute: wire a Fluid Tank of diesel to it, or pour a Fuel Canister into the engine. The blade is solid, so things bump into it, but it goes straight through the trees it cuts." },
+            new H2 { Text = "Switches & buttons" },
+            new P { Text = "Wire a Switch or a Button to an engine and the engine only runs while it is on. Press F on it to work it by hand (hold F on a button). Wire it to a Driver Seat as well and, sitting in the seat, your hotbar turns into the seat's controls: keys 1 to 0, in the order you wired them. A switch flips on each press; a button is on while you hold its key. That is how a saw on a car gets its own on/off key." },
+            new CodeBlock { Text = "[Seat]--(wire)--[Switch]--(wire)--[Engine]--(wire)--[Bearing][Sawblade]   key 1 = saw on / off" },
+            new H2 { Text = "Fuel" },
+            new P { Text = "A Fuel Canister holds 20 L of diesel. Hold it and click a Fluid Tank (any block of it) or an Engine to pour it in. A tank holds one fluid at a time, so it has to be empty or already hold diesel." },
+            new H2 { Text = "Engine & suspension settings" },
+            new P { Text = "Press F on an engine or a suspension and drag the slider: engine power from OFF to MAX, suspension stiffness from 1 (soft) to MAX (stiff, 5 is the default). The engine window also shows its own fuel and whether it is waiting for a switch." },
+            new CodeBlock { Text = "[Fluid Tank]--[Engine]--(wire)--[Bearing][Sawblade]   always on\n\n[Driver Seat]--[Engine]--(wire)--[Bearing][Sawblade]  spins with W / S" },
+            new P { Text = "On the front of a car it fells trees: drive into one and it comes down in about a second, stump and all, and the log doesn't block you. The wood goes to the nearest player. The blade doesn't hurt players or blocks. It is a big one, as wide as two blocks and a bit, so give it room." },
+            new LinkRow { Label = "Farming: growing potatoes", Target = "farming" },
         };
 
         private List<Block> PageEnergy()

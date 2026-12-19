@@ -122,6 +122,9 @@ public class InventorySystem : MonoBehaviour
     {
         if (Keyboard.current == null) return;
 
+        // In a seat with switches wired to it, the number keys are the seat's.
+        if (SeatControlsHUD.Active) return;
+
         int pressed = ReadHotbarNumberPressed();
         if (pressed < 0) return;
 

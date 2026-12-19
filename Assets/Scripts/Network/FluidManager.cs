@@ -119,6 +119,68 @@ public class FluidManager : NetworkBehaviour
         ServerBroadcastTank(g);
     }
 
+    // ══════════════════════════════════════════════════════════════════════════
+    //  Fuel canister
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>Client: pour the canister in the hotbar slot into a tank (any block of it) or an engine.</summary>
+    public void RequestPourCanister(VehiclePart target, int hotbar)
+    {
+        if (TryGetNob(target, out var nob)) RpcPourCanister(nob, hotbar);
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RpcPourCanister(NetworkObject nob, int hotbar, NetworkConnection conn = null)
+    {
+        PlayerInventory inv = CombatLayers.PlayerComponent<PlayerInventory>(conn);
+        if (inv == null || nob == null || hotbar < 0 || hotbar >= PlayerInventory.HotbarSlots) return;
+        ItemDefinition can = inv.GetSlot(hotbar)?.item;
+        if (can == null || can.toolBehaviour != ToolBehaviour.FuelCanister || can.containsFluid == null) return;
+        if (Vector3.Distance(inv.transform.position, nob.transform.position) > 9f) return;
+
+        bool free = CreativeMode.Instance != null && CreativeMode.Instance.IsCreative(conn);
+        FluidDefinition fluid = can.containsFluid;
+        float amount = can.fluidAmount;
+        string message;
+
+        if (nob.TryGetComponent(out EngineBlock engine))
+        {
+            if (!fluid.isFuel) message = $"An engine can't burn {fluid.fluidName}";
+            else if (engine.internalFuelCapacity - engine.internalFuel < 0.05f) message = "The engine's own tank is full";
+            else
+            {
+                engine.AddInternalFuel(fluid.EnergyIn(amount));
+                if (!free) inv.ServerConsume(hotbar, 1);
+                VehicleManager.Instance?.ServerBroadcastEngineFuel(engine);
+                message = $"Poured {amount:0} L of {fluid.fluidName} into the engine";
+            }
+        }
+        else
+        {
+            FluidTankGroup g = ResolveGroup(nob);
+            if (g == null) return;
+
+            // One fluid per tank: it has to be empty or already hold this.
+            if (!g.Accepts(fluid))
+                message = $"This tank holds {g.Fluid.fluidName}. A tank holds one fluid at a time: drain it first";
+            else
+            {
+                float put = g.Insert(fluid, amount, simulate: false);
+                if (put < 0.05f) message = "That tank is full";
+                else
+                {
+                    if (!free) inv.ServerConsume(hotbar, 1);
+                    ServerBroadcastTank(g);
+                    message = $"Poured {put:0} L of {fluid.fluidName}" + (put < amount - 0.05f ? ". The tank is full now" : "");
+                }
+            }
+        }
+        TargetPourResult(conn, message);
+    }
+
+    [TargetRpc]
+    private void TargetPourResult(NetworkConnection conn, string message) => CombatHUD.Toast(message);
+
     private static FluidTankGroup ResolveGroup(NetworkObject nob)
     {
         if (nob == null) return null;

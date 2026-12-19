@@ -27,6 +27,9 @@ public class DronePodBlock : BaseBlock, IItemPipeEndpoint, IItemPortFaces
     /// <summary>Server: an unload() into a pipe is in progress.</summary>
     [System.NonSerialized] public bool pushing;
 
+    /// <summary>Server: during a filtered unload() into a pipe, what the pipe may take.</summary>
+    [System.NonSerialized] public IItemContainer pushView;
+
     // ── Port ─────────────────────────────────────────────────────────────
 
     /// <summary>The port's direction in construct cells.</summary>
@@ -59,7 +62,9 @@ public class DronePodBlock : BaseBlock, IItemPipeEndpoint, IItemPortFaces
         get
         {
             var d = Dock != null ? Dock.Housed : null;
-            return d != null ? d.GetComponent<DroneCargo>() : null;
+            if (d == null) return null;
+            if (pushing && pushView != null) return pushView;
+            return d.GetComponent<DroneCargo>();
         }
     }
 
@@ -95,6 +100,7 @@ public class DronePodBlock : BaseBlock, IItemPipeEndpoint, IItemPortFaces
             ItemPortArt.SetMode(port, sending ? ChestAccessBlock.AccessMode.Push : ChestAccessBlock.AccessMode.Auto);
         }
         if (pushing && !sending) pushing = false;   // hold empty (or drone gone): done
+        if (!pushing) pushView = null;
     }
 
     private bool shownSending;

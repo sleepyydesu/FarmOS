@@ -1,7 +1,7 @@
 // Scripts/Vehicle/PartMenuUI.cs
 //
-// Placeholder F-menu for vehicle parts (opened by PlayerInteraction):
-//   • Engine      → power level 0–5 (0 = OFF) + its onboard energy reserve
+// F-menu for vehicle parts (opened by PlayerInteraction):
+//   • Engine, Suspension → PartSettingsPanel (a real UI prefab with a level slider)
 //   • Fluid tank  → contents, size of the merged box, glass toggle, fill/drain
 //   • Fluid port  → flow mode, what it is bolted to, dock status
 //   • Fluid pump  → on/off and what it is currently drawing
@@ -18,6 +18,7 @@ public class PartMenuUI : MonoBehaviour
 
     private VehiclePart target;
     private int openedFrame;
+    private bool usesPanel;
 
     void Awake() => Instance = this;
 
@@ -26,6 +27,7 @@ public class PartMenuUI : MonoBehaviour
         if (part == null) return;
         target = part;
         openedFrame = Time.frameCount;
+        usesPanel = PartSettingsPanel.Instance != null && PartSettingsPanel.Instance.Show(part);
     }
 
     /// <summary>Frame the menu last closed (see ContainerUI.LastClosedFrame).</summary>
@@ -34,6 +36,8 @@ public class PartMenuUI : MonoBehaviour
     public void Close()
     {
         if (target != null) LastClosedFrame = Time.frameCount;
+        if (usesPanel) PartSettingsPanel.Instance?.Hide();
+        usesPanel = false;
         target = null;
     }
 
@@ -66,7 +70,7 @@ public class PartMenuUI : MonoBehaviour
 
     void OnGUI()
     {
-        if (target == null) return;
+        if (target == null || usesPanel) return;
 
         int w = 340;
         int h = target switch
