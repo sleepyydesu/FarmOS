@@ -280,7 +280,9 @@ public class FluidTankGroup : Multiblock, IFluidContainer
         if (!visualDirty) return;
         visualDirty = false;
 
-        if (Controller is FluidTankBlock c) c.RefreshShell();
+        // `is` only checks for C# null: a tank block destroyed while leaving the
+        // world still matches, and touching its transform throws.
+        if (Controller is FluidTankBlock c && c != null) c.RefreshShell();
     }
 
     public override void ServerTick(float dt)
