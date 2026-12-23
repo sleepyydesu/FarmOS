@@ -278,7 +278,7 @@ namespace FarmOS.OS.Apps
         {
             new H1 { Text = "Getting started" },
             new H2 { Text = "1. Open FarmIDE" },
-            new P { Text = "Open the FarmIDE app from the desktop or the FarmOS menu. On the left is your file tree — scripts live in the /scripts folder. Click hello.py to open it." },
+            new P { Text = "Press L to open your laptop, then click FarmIDE (</>) in the dock. On the left is your file tree — scripts live in the /scripts folder. Click hello.py to open it." },
             new H2 { Text = "2. Read the script" },
             new P { Text = "A script is just a list of instructions, run from top to bottom. This one prints a greeting, flies the drone up and forward, then brings it back." },
             new CodeBlock { Text = "print(\"Hello, farm!\")\nmove(\"up\", 2)\nmove(\"forward\", 3)\nmove(\"back\", 3)\nmove(\"down\", 2)" },

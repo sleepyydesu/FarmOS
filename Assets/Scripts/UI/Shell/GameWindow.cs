@@ -1,13 +1,11 @@
 // Scripts/UI/Shell/GameWindow.cs
-// The game, presented as an app window on the OS desktop.
+// The loading screen, and the game as a window while the laptop is open.
 //
-//   ENTERING A WORLD  The world loads behind a window on the desktop that shows
-//                     the FarmOS progress bar. Near the end the loading panel
-//                     fades, revealing the real game inside the window, and the
-//                     window zooms out to fill the screen.
-//   ESC               The reverse: the full-screen game shrinks into a framed,
-//                     slightly darker window with the desktop's top bar and dock
-//                     around it. Esc again (or a click on the game) zooms back.
+//   ENTERING A WORLD  The world loads behind a full-screen loading screen, which
+//                     then fades onto the running game.
+//   LAPTOP            The full-screen game shrinks into a framed, slightly darker
+//                     window with the laptop's top bar and dock around it. Closing
+//                     the laptop (or a click on the game) zooms back.
 //
 // HOW THE GAME GETS INTO THE WINDOW
 // It isn't a screenshot or a render texture. Every game camera's viewport
@@ -48,10 +46,10 @@ namespace FarmOS.Shell
         public RectTransform barFill;
         public Text statusLabel;
         public Text percentLabel;
+        public Text loadingTitle;
         public Text worldLabel;
 
         [Header("Geometry (px at 1920×1080: left, bottom, right, top)")]
-        public Vector4 loadingInset = new Vector4(360f, 190f, 360f, 170f);
         public Vector4 framedInset  = new Vector4(28f, 96f, 28f, 44f);
         public float headerHeight = 36f;
 
@@ -102,7 +100,7 @@ namespace FarmOS.Shell
         {
             StopAnim();
             Current = State.Loading;
-            titleText.text = title;
+            loadingTitle.text = title;
             worldLabel.text = subtitle ?? "";
             statusLabel.text = "Loading world…";
             sceneLoadPercent = shownProgress = 0f;
@@ -111,10 +109,11 @@ namespace FarmOS.Shell
             Subscribe();
 
             loadingGroup.alpha = 1f;
+            loadingGroup.blocksRaycasts = true;
             frameGroup.blocksRaycasts = true;
             viewportDim.color = new Color(0f, 0f, 0f, 0f);
             viewportDim.raycastTarget = false;
-            SetGeometry(loadingInset, 1f);   // the frame sits just under the window layer, dock and top bar (see builder)
+            SetGeometry(Vector4.zero, 0f);
 
             anim = StartCoroutine(CoOpen());
         }
@@ -125,13 +124,8 @@ namespace FarmOS.Shell
         private IEnumerator CoOpen()
         {
             frameGroup.alpha = 0f;
-            frame.localScale = Vector3.one * 0.94f;
-            yield return ShellAnim.Tween(0.2f, k =>
-            {
-                frameGroup.alpha = k;
-                float s = Mathf.Lerp(0.94f, 1f, k);
-                frame.localScale = new Vector3(s, s, 1f);
-            });
+            frame.localScale = Vector3.one;
+            yield return ShellAnim.Tween(0.2f, k => frameGroup.alpha = k);
             anim = null;
         }
 
@@ -143,7 +137,7 @@ namespace FarmOS.Shell
 
             float target = ResolveProgress(out string status, out bool ready);
             statusLabel.text = status;
-            if (ready && anim == null) anim = StartCoroutine(CoRevealAndZoom());
+            if (ready && anim == null) anim = StartCoroutine(CoReveal());
             Advance(target);
         }
 
@@ -171,29 +165,14 @@ namespace FarmOS.Shell
             return false;
         }
 
-        private IEnumerator CoRevealAndZoom()
+        private IEnumerator CoReveal()
         {
             Current = State.Revealing;
             Unsubscribe();
+            desktop.HideMenuScreen();
+            loadingGroup.blocksRaycasts = false;
+            yield return ShellAnim.Tween(revealSeconds, k => loadingGroup.alpha = 1f - k, ShellAnim.EaseInOut);
 
-            // 1. The loading panel and the desktop wallpaper fade; the real game
-            //    shows through, drawn inside the window.
-            SetBackdrop(true);
-            framedViewport = true;
-            ApplyViewportToCameras();
-            yield return ShellAnim.Tween(revealSeconds, k =>
-            {
-                loadingGroup.alpha = 1f - k;
-                desktop.SetMenuBackgroundAlpha(1f - k);
-            }, ShellAnim.EaseInOut);
-
-            // 2. Zoom: the window grows to fill the screen; the desktop's top bar
-            //    and dock fade away.
-            yield return Zoom(loadingInset, Vector4.zero, 1f, 0f, 0f, 0f, 1f, 0f);
-
-            framedViewport = false;
-            ResetCameras();
-            SetBackdrop(false);
             HideFrame();
             Current = State.Full;
             anim = null;
@@ -224,6 +203,7 @@ namespace FarmOS.Shell
         {
             Current = State.ZoomingOut;
             loadingGroup.alpha = 0f;
+            loadingGroup.blocksRaycasts = false;
             frameGroup.alpha = 1f;
             frameGroup.blocksRaycasts = true;
             frame.localScale = Vector3.one;
@@ -263,8 +243,6 @@ namespace FarmOS.Shell
             SetBackdrop(false);
             HideFrame();
             viewportDim.raycastTarget = false;
-            desktop.SetMenuBackgroundAlpha(1f);
-            desktop.SetChromeAlpha(1f);
             Current = State.Hidden;
         }
 

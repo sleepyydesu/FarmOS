@@ -1,54 +1,51 @@
 // Assets/Editor/OSShellBuilder.cs
 // FarmOS ▸ UI ▸ Build OS Shell
 //
-// Generates the boot screen, login, desktop and its windows as REAL scene
-// objects in MainMenu, wires every reference on the shell scripts and on
-// MainMenuManager, builds the world loading screen as a prefab
-// (Assets/Resources/UI/LoadingScreen.prefab), and saves the sprites it uses as
-// assets under Assets/Art/UI/Shell. After that, everything is edited in the
-// Inspector like any hand-made UI; this builder is only for the first build (or
-// starting over).
+// Generates Assets/Resources/UI/OSShell.prefab: boot and sign-in, main menu, its
+// boards (Worlds, New world, Play together, Settings), the loading screen, the
+// pause board and the laptop. After that, everything is edited in prefab mode like
+// any hand-made UI; this builder is only for starting over.
 //
-// Running it again replaces the "OS Shell" object and the loading-screen prefab
-// — manual edits to them are lost, so it asks first.
+// Running it again REPLACES the prefab, so it asks first.
 //
-// Look: minimal GNOME/Ubuntu. Neutral dark greys, one accent (FarmOS green) for
-// the main action in each place, thin black top bar, floating dock, windows with
-// a centred title and a round close button.
+// TWO LOOKS. Everything is the cartoon farm look (wood boards, paper, chunky
+// buttons; art in Assets/Art/UI/Farm) except the laptop's top bar, dock and
+// framed game, which are still the plain dark ones.
 using System.IO;
 using FarmOS.OS;
 using FarmOS.Shell;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.EventSystems;
-using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
 public static class OSShellBuilder
 {
+    private const string FarmDir         = "Assets/Art/UI/Farm";
     private const string SpriteDir       = "Assets/Art/UI/Shell";
     private const string PrefabDir       = "Assets/Resources/UI";
     private const string ShellPrefabFile = PrefabDir + "/OSShell.prefab";
-    private const string PrefabFile      = PrefabDir + "/LoadingScreen.prefab";
 
-    private static Sprite r2, r6, r10, r14, circle, wallpaper, personIcon, powerIcon, noBatteryIcon;
+    // ── Farm look ───────────────────────────────────────────────────────────
+    private static Font title, body;
+    private static Sprite farm, wood, paper, paperRow, field, pill, track, fill, rope, codeBox;
 
-    // ── Palette ─────────────────────────────────────────────────────────────
-    private static readonly Color Bg          = FarmUI.Hex("#1C1F20");   // boot, login, loading
-    private static readonly Color Surface     = FarmUI.Hex("#2C3032");   // avatar, login field, round buttons
+    private static readonly Color Ink      = FarmUI.Hex("#4A2A14");
+    private static readonly Color InkSoft  = FarmUI.Hex("#7A5230");
+    private static readonly Color Gold     = FarmUI.Hex("#FFD23F");
+    private static readonly Color Good     = FarmUI.Hex("#2F6B14");
+    private static readonly Color Bad      = FarmUI.Hex("#A82A17");
+    private static readonly Color RowLine  = FarmUI.Hex("#A87843");
+    private static readonly Color Sky      = FarmUI.Hex("#7CC8F2");
+    private static readonly Color Shade    = new Color(0.15f, 0.086f, 0.04f, 0.5f);
+    private static readonly Color DropEdge = new Color(0.157f, 0.078f, 0.031f, 0.34f);
+
+    // ── Laptop look ─────────────────────────────────────────────────────────
+    private static Sprite r2, r6, r10, r14, circle, noBatteryIcon;
     private static readonly Color TopBarBg    = new Color(0f, 0f, 0f, 0.92f);
     private static readonly Color DockBg      = new Color(0.07f, 0.08f, 0.08f, 0.78f);
     private static readonly Color WindowBg    = FarmUI.Hex("#242729");
     private static readonly Color HeaderBg    = FarmUI.Hex("#2B2E30");
-    private static readonly Color RowBg       = FarmUI.Hex("#303436");
-    private static readonly Color FieldBg     = FarmUI.Hex("#1A1D1E");
-    private static readonly Color SecondaryBg = FarmUI.Hex("#3A3E41");
-    private static readonly Color Separator   = new Color(1f, 1f, 1f, 0.07f);
-    private static readonly Color CardGlass   = new Color(0f, 0f, 0f, 0.45f);
     private static readonly Color TextMain    = FarmUI.Hex("#EDEFF0");
-    private static readonly Color TextMuted   = FarmUI.Hex("#9AA3A8");
-    private static readonly Color OnAccent    = FarmUI.Hex("#0E1A12");
 
     [MenuItem("FarmOS/UI/Build OS Shell")]
     private static void BuildFromMenu() => Build(confirmReplace: true);
@@ -56,271 +53,176 @@ public static class OSShellBuilder
     public static void Build(bool confirmReplace)
     {
         if (confirmReplace && File.Exists(ShellPrefabFile) && !EditorUtility.DisplayDialog("Rebuild OS Shell?",
-                "This replaces the OSShell and LoadingScreen prefabs. Any edits you made to them will be lost.",
-                "Rebuild", "Cancel"))
+                "This replaces the OSShell prefab. Any edits you made to it will be lost.", "Rebuild", "Cancel"))
             return;
 
-        LoadSprites();
+        LoadArt();
         Directory.CreateDirectory(PrefabDir);
 
-        // The shell is a prefab that OSShell.Ensure() creates once and keeps for
-        // the whole run (menu → world → menu). Edit it in prefab mode.
+        // OSShell.Ensure() creates the prefab once and keeps it for the whole run.
         GameObject rootGo = NewCanvas("OSShell", 250);   // above the HUD and inventory (50)
         var os = rootGo.AddComponent<OSShell>();
         os.desktop = BuildDesktop(rootGo.transform);
         os.boot = BuildBoot(rootGo.transform);           // after desktop = drawn on top
         os.noBatteryIcon = noBatteryIcon;
-
-        // Prefab layout: desktop visible so it can be worked on; the boot layer
-        // is switched on by BootScreen.RunBoot at runtime.
-        os.boot.gameObject.SetActive(false);
+        os.boot.gameObject.SetActive(false);             // switched on by BootScreen.RunBoot
 
         PrefabUtility.SaveAsPrefabAsset(rootGo, ShellPrefabFile);
         Object.DestroyImmediate(rootGo);
 
-        RemoveOldSceneShell();
-
         Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(ShellPrefabFile);
-        Debug.Log("[OSShellBuilder] Built OSShell and LoadingScreen prefabs in " + PrefabDir);
-    }
-
-    /// <summary>The shell used to live in the MainMenu scene; it's a prefab now.</summary>
-    private static void RemoveOldSceneShell()
-    {
-        var scene = EditorSceneManager.GetActiveScene();
-        GameObject old = GameObject.Find("OS Shell");
-        if (old == null) return;
-        Undo.DestroyObjectImmediate(old);
-        EditorSceneManager.MarkSceneDirty(scene);
-        Debug.Log("[OSShellBuilder] Removed the old in-scene \"OS Shell\" from " + scene.name + ". Save the scene.");
-    }
-
-    private static GameObject NewCanvas(string name, int sortingOrder)
-    {
-        var go = new GameObject(name, typeof(RectTransform), typeof(Canvas),
-                                typeof(CanvasScaler), typeof(GraphicRaycaster));
-        var canvas = go.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = sortingOrder;
-        var scaler = go.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;
-        return go;
+        Debug.Log("[OSShellBuilder] Built " + ShellPrefabFile);
     }
 
     // ══════════════════════════════════════════════════════════════════════
-    //  Boot + login
+    //  Boot + sign-in
     // ══════════════════════════════════════════════════════════════════════
 
     private static BootScreen BuildBoot(Transform root)
     {
         RectTransform rt = Stretch(R("Boot", root));
-        Img(rt, Bg, null, raycast: true, onSelf: true);
+        Img(rt, Sky, null, raycast: true, onSelf: true);
+        FarmPicture(rt, out _);
         var boot = rt.gameObject.AddComponent<BootScreen>();
         boot.group = rt.gameObject.AddComponent<CanvasGroup>();
+        boot.logoCenterPosition = new Vector2(0f, 90f);
+        boot.logoBottomPosition = new Vector2(0f, 340f);   // slides UP, above the sign-in board
+        boot.logoBottomScale = 0.82f;
 
-        RectTransform logo = Place(R("Logo", rt), new Vector2(0.5f, 0.5f), boot.logoCenterPosition, new Vector2(900f, 170f));
+        RectTransform logo = Sign(rt, new Vector2(0.5f, 0.5f), boot.logoCenterPosition, false);
         boot.logo = logo;
         boot.logoGroup = logo.gameObject.AddComponent<CanvasGroup>();
-        Text logoText = Txt(logo, "Text", LogoRichText(), 112, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Stretch(logoText.rectTransform);
 
-        RectTransform prog = Place(R("Progress", rt), new Vector2(0.5f, 0.5f), new Vector2(0f, -70f), new Vector2(440f, 60f));
+        RectTransform prog = Place(R("Progress", rt), new Vector2(0.5f, 0.5f), new Vector2(0f, -90f), new Vector2(560f, 100f));
         boot.progressGroup = prog.gameObject.AddComponent<CanvasGroup>();
-        boot.progressFill = ProgressBar(prog, out Text status);
-        boot.statusText = status;
+        boot.progressFill = Bar(prog, new Vector2(0.5f, 1f), Vector2.zero, new Vector2(560f, 48f), out _);
+        boot.statusText = Title(prog, "Status", "Loading…", 28, 3.5f, Color.white);
+        Place(boot.statusText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -62f), new Vector2(900f, 36f));
 
         boot.loginCard = BuildLoginCard(rt);
         boot.loginCard.gameObject.SetActive(false);
-        BuildLoginTopBar(rt, boot);
+
+        RectTransform bar = TopStrip(rt, "LoginTopBar", 110f);
+        boot.topBarGroup = bar.gameObject.AddComponent<CanvasGroup>();
+        boot.topBarGroup.alpha = 0f;
+        boot.powerButton = Chunky(bar, "Quit", "Quit", "Cream", 26, small: true);
+        Place((RectTransform)boot.powerButton.transform, Vector2.one, new Vector2(-48f, -36f), new Vector2(140f, 62f));
         return boot;
     }
 
-    /// <summary>Thin track + fill along the top of <paramref name="parent"/>, status line under it.</summary>
-    private static RectTransform ProgressBar(RectTransform parent, out Text status)
-    {
-        RectTransform track = R("Track", parent);
-        track.anchorMin = new Vector2(0f, 1f); track.anchorMax = Vector2.one; track.pivot = new Vector2(0.5f, 1f);
-        track.offsetMin = new Vector2(0f, -4f); track.offsetMax = Vector2.zero;
-        Img(track, new Color(1f, 1f, 1f, 0.12f), r2, onSelf: true);
-
-        RectTransform fill = R("Fill", track);
-        fill.anchorMin = Vector2.zero; fill.anchorMax = new Vector2(0.35f, 1f);
-        fill.offsetMin = fill.offsetMax = Vector2.zero;
-        Img(fill, FarmUI.Accent, r2, onSelf: true);
-
-        status = Txt(parent, "Status", "Loading…", 19, TextMuted, TextAnchor.MiddleCenter);
-        status.rectTransform.anchorMin = new Vector2(0f, 1f); status.rectTransform.anchorMax = Vector2.one;
-        status.rectTransform.pivot = new Vector2(0.5f, 1f);
-        status.rectTransform.offsetMin = new Vector2(-100f, -42f); status.rectTransform.offsetMax = new Vector2(100f, -16f);
-        return fill;
-    }
-
-    /// <summary>Minimal, Ubuntu-style: no card, just the avatar and one field at a time.</summary>
+    /// <summary>One field at a time on a small board (see LoginCard for the steps).</summary>
     private static LoginCard BuildLoginCard(Transform parent)
     {
-        RectTransform rt = Place(R("LoginCard", parent), new Vector2(0.5f, 0.5f), new Vector2(0f, 90f), new Vector2(520f, 320f));
+        RectTransform rt = Place(R("LoginCard", parent), new Vector2(0.5f, 0.5f), new Vector2(0f, -100f), new Vector2(660f, 540f));
         var card = rt.gameObject.AddComponent<LoginCard>();
         card.group = rt.gameObject.AddComponent<CanvasGroup>();
+        Board(rt);
+        RectTransform sheet = Stretch(R("Paper", rt), 28f);
+        sheet.offsetMin = new Vector2(28f, 36f);
+        Img(sheet, Color.white, paper, onSelf: true);
 
-        Avatar(rt, "Avatar", new Vector2(0.5f, 1f), Vector2.zero, 100f);
+        RectTransform avatar = Place(R("Avatar", rt), new Vector2(0.5f, 1f), new Vector2(0f, -52f), new Vector2(104f, 104f));
+        Img(avatar, Color.white, Icon("Farmer"), onSelf: true);
 
-        card.usernameLabel = Txt(rt, "UsernameLabel", "sleepyy", 20, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(card.usernameLabel.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -114f), new Vector2(400f, 28f));
+        card.usernameLabel = Body(rt, "UsernameLabel", "sleepyy", 22, Ink, TextAnchor.MiddleCenter);
+        Place(card.usernameLabel.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -162f), new Vector2(560f, 30f));
         card.usernameLabel.gameObject.SetActive(false);
 
         RectTransform form = Stretch(R("Form", rt));
         card.formGroup = form.gameObject.AddComponent<CanvasGroup>();
 
-        Vector2 fieldPos = new Vector2(0f, -156f), fieldSize = new Vector2(300f, 44f);
-        card.usernameFocusRing = FocusRing(form, "UsernameFocus", fieldPos, fieldSize);
-        card.usernameField = Field(form, "Username", "Email", bg: Surface);   // email step; reused for the username when creating an account
-        Place((RectTransform)card.usernameField.transform, new Vector2(0.5f, 1f), fieldPos, fieldSize);
+        Vector2 pos = new Vector2(0f, -202f), size = new Vector2(400f, 62f);
+        card.usernameFocusRing = FocusRing(form, "UsernameFocus", pos, size);
+        card.usernameField = Input(form, "Username", "Email");   // email step; reused for the username
+        Place((RectTransform)card.usernameField.transform, new Vector2(0.5f, 1f), pos, size);
 
-        card.passwordFocusRing = FocusRing(form, "PasswordFocus", fieldPos, fieldSize);
-        card.passwordField = Field(form, "Password", "Password", password: true, bg: Surface);
-        Place((RectTransform)card.passwordField.transform, new Vector2(0.5f, 1f), fieldPos, fieldSize);
+        card.passwordFocusRing = FocusRing(form, "PasswordFocus", pos, size);
+        card.passwordField = Input(form, "Password", "Password", password: true);
+        Place((RectTransform)card.passwordField.transform, new Vector2(0.5f, 1f), pos, size);
         card.passwordField.gameObject.SetActive(false);
 
-        card.backButton = Btn(form, "Back", "‹", 26, Surface, TextMain, circle, out _);
-        Place((RectTransform)card.backButton.transform, new Vector2(0.5f, 1f), new Vector2(-180f, -160f), new Vector2(36f, 36f));
+        card.backButton = IconButton(form, "Back", "Left", "Cream");
+        Place((RectTransform)card.backButton.transform, new Vector2(0.5f, 1f), new Vector2(-244f, -204f), new Vector2(60f, 60f));
         card.backButton.gameObject.SetActive(false);
+        card.nextButton = IconButton(form, "Next", "Right", "Green");
+        Place((RectTransform)card.nextButton.transform, new Vector2(0.5f, 1f), new Vector2(244f, -204f), new Vector2(60f, 60f));
 
-        card.nextButton = Btn(form, "Next", "›", 26, Surface, TextMain, circle, out _);
-        Place((RectTransform)card.nextButton.transform, new Vector2(0.5f, 1f), new Vector2(180f, -160f), new Vector2(36f, 36f));
+        card.guestButton = Chunky(form, "ContinueAsGuest", "Continue as guest", "Orange", 28, small: true);
+        Place((RectTransform)card.guestButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -332f), new Vector2(330f, 66f));
 
-        card.guestButton = Ghost(form, "ContinueAsGuest", "Continue as guest", 15, TextMuted, out _);
-        Place((RectTransform)card.guestButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -250f), new Vector2(220f, 32f));
+        card.modeButton = Link(form, "CreateAccount", "Create an account", new Vector2(0f, -416f), out card.modeLabel);
 
-        card.modeButton = Ghost(form, "CreateAccount", "Create an account", 15, FarmUI.Accent, out Text modeLabel);
-        card.modeLabel = modeLabel;
-        Place((RectTransform)card.modeButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -284f), new Vector2(260f, 30f));
-
-        card.errorText = Txt(rt, "Error", "", 15, FarmUI.Red, TextAnchor.MiddleCenter);
-        Place(card.errorText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -212f), new Vector2(400f, 24f));
-
-        card.busyText = Txt(rt, "Busy", "Signing in…", 16, TextMuted, TextAnchor.MiddleCenter);
-        Place(card.busyText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -212f), new Vector2(400f, 24f));
+        card.errorColor = Bad;
+        card.infoColor = Good;
+        card.errorText = Body(rt, "Error", "", 20, Bad, TextAnchor.MiddleCenter);
+        Place(card.errorText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -272f), new Vector2(560f, 50f));
+        card.errorText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        card.busyText = Body(rt, "Busy", "Signing in…", 22, Ink, TextAnchor.MiddleCenter);
+        Place(card.busyText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -272f), new Vector2(560f, 50f));
         card.busyText.gameObject.SetActive(false);
 
-        BuildPasswordReset(card, form, fieldPos);
+        BuildPasswordReset(card, form, pos);
         return card;
     }
 
-    // ── Forgot password: link, code boxes, resend ───────────────────────────
-
     /// <summary>
-    /// "Forgot password?" (password step), the row of 8 code boxes with one
-    /// invisible field over them that takes the typing, and "Send a new code".
-    /// Shares the field row's position, so only one of field / boxes shows.
+    /// "Forgot password?" (password step), the row of 8 code boxes with one invisible
+    /// field over them that takes the typing, and "Send a new code". Shares the field
+    /// row's position, so only one of field / boxes shows.
     /// </summary>
-    private static void BuildPasswordReset(LoginCard card, Transform form, Vector2 fieldPos)
+    private static void BuildPasswordReset(LoginCard card, Transform form, Vector2 pos)
     {
         const int Digits = 8;
-        const float BoxW = 34f, Gap = 6f, BoxH = 44f;
-        float rowW = Digits * BoxW + (Digits - 1) * Gap;
+        const float BoxW = 46f, Gap = 6f, BoxH = 60f;
 
-        card.forgotButton = Ghost(form, "ForgotPassword", "Forgot password?", 15, FarmUI.Accent, out _);
-        Place((RectTransform)card.forgotButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -284f), new Vector2(260f, 30f));
+        card.forgotButton = Link(form, "ForgotPassword", "Forgot password?", new Vector2(0f, -416f), out _);
         card.forgotButton.gameObject.SetActive(false);
-
-        card.resendButton = Ghost(form, "ResendCode", "Send a new code", 15, FarmUI.Accent, out _);
-        Place((RectTransform)card.resendButton.transform, new Vector2(0.5f, 1f), new Vector2(0f, -284f), new Vector2(260f, 30f));
+        card.resendButton = Link(form, "ResendCode", "Send a new code", new Vector2(0f, -416f), out _);
         card.resendButton.gameObject.SetActive(false);
 
-        RectTransform row = Place(R("CodeRow", form), new Vector2(0.5f, 1f), fieldPos, new Vector2(rowW, BoxH));
+        RectTransform row = Place(R("CodeRow", form), new Vector2(0.5f, 1f), pos, new Vector2(Digits * BoxW + (Digits - 1) * Gap, BoxH));
         card.codeRow = row;
         card.codeBoxes = new Image[Digits];
         card.codeDigits = new Text[Digits];
-        card.codeBoxColor = Surface;
-        card.codeBoxActive = FarmUI.Accent;
+        card.codeBoxColor = RowLine;
+        card.codeBoxActive = FarmUI.Hex("#F08A00");
 
         for (int i = 0; i < Digits; i++)
         {
-            RectTransform box = R($"Box{i + 1}", row);
-            box.anchorMin = box.anchorMax = new Vector2(0f, 0.5f);
-            box.pivot = new Vector2(0f, 0.5f);
-            box.anchoredPosition = new Vector2(i * (BoxW + Gap), 0f);
-            box.sizeDelta = new Vector2(BoxW, BoxH);
-            card.codeBoxes[i] = Img(box, Surface, r6, onSelf: true);
-
-            // The digit sits on a dark inner face so the box colour reads as an outline.
-            RectTransform face = Stretch(R("Face", box), 2f);
-            Img(face, FieldBg, r6, onSelf: true);
-            Text digit = Txt(face, "Digit", "", 22, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-            Stretch(digit.rectTransform);
-            card.codeDigits[i] = digit;
+            RectTransform box = Place(R($"Box{i + 1}", row), new Vector2(0f, 0.5f), new Vector2(i * (BoxW + Gap), 0f), new Vector2(BoxW, BoxH));
+            card.codeBoxes[i] = Img(box, RowLine, codeBox, onSelf: true);
+            RectTransform face = Stretch(R("Face", box), 4f);   // the box colour reads as an outline
+            Img(face, Color.white, codeBox, onSelf: true);
+            card.codeDigits[i] = Title(face, "Digit", "", 32, 0f, Ink);
+            Stretch(card.codeDigits[i].rectTransform);
         }
 
-        // One invisible field over the whole row takes the typing.
+        var none = new Color(0f, 0f, 0f, 0f);
         RectTransform input = Stretch(R("CodeInput", row));
-        Image hit = Img(input, new Color(0f, 0f, 0f, 0f), null, raycast: true, onSelf: true);
-        Text hidden = Txt(input, "Text", "", 16, new Color(0f, 0f, 0f, 0f));
+        Image hit = Img(input, none, null, raycast: true, onSelf: true);
+        Text hidden = Body(input, "Text", "", 16, none);
         Stretch(hidden.rectTransform);
         hidden.supportRichText = false;
-        var field = input.gameObject.AddComponent<InputField>();
-        field.targetGraphic = hit;
-        field.textComponent = hidden;
-        field.contentType = InputField.ContentType.IntegerNumber;
-        field.lineType = InputField.LineType.SingleLine;
-        field.characterLimit = Digits;
-        field.caretColor = new Color(0f, 0f, 0f, 0f);
-        field.selectionColor = new Color(0f, 0f, 0f, 0f);
-        ColorBlock c = field.colors;
-        c.normalColor = c.highlightedColor = c.pressedColor = c.selectedColor = Color.white;
-        field.colors = c;
-        card.codeInput = field;
-
+        var f = input.gameObject.AddComponent<InputField>();
+        f.targetGraphic = hit;
+        f.transition = Selectable.Transition.None;
+        f.textComponent = hidden;
+        f.contentType = InputField.ContentType.IntegerNumber;
+        f.lineType = InputField.LineType.SingleLine;
+        f.characterLimit = Digits;
+        f.customCaretColor = true;
+        f.caretColor = none;
+        f.selectionColor = none;
+        card.codeInput = f;
         row.gameObject.SetActive(false);
-    }
-
-    /// <summary>
-    /// Adds the forgot-password pieces to the EXISTING shell prefab, leaving
-    /// everything else in it (and any edits made to it) alone.
-    /// </summary>
-    [MenuItem("FarmOS/UI/Add Password Reset To Login Card")]
-    private static void AddPasswordResetToPrefab()
-    {
-        LoadSprites();
-        GameObject root = PrefabUtility.LoadPrefabContents(ShellPrefabFile);
-        try
-        {
-            LoginCard card = root.GetComponentInChildren<LoginCard>(true);
-            if (card == null) { Debug.LogError("[OSShellBuilder] No LoginCard in " + ShellPrefabFile); return; }
-            if (card.HasResetUI) { Debug.Log("[OSShellBuilder] The login card already has the password reset UI."); return; }
-
-            Transform form = card.formGroup.transform;
-            Vector2 fieldPos = ((RectTransform)card.usernameField.transform).anchoredPosition;
-            BuildPasswordReset(card, form, fieldPos);
-
-            // The busy/error lines are siblings of the form, so keep the new
-            // pieces under the form (dimmed with it while busy).
-            PrefabUtility.SaveAsPrefabAsset(root, ShellPrefabFile);
-            Debug.Log("[OSShellBuilder] Added Forgot password, code boxes and Send a new code to the login card.");
-        }
-        finally { PrefabUtility.UnloadPrefabContents(root); }
     }
 
     private static Graphic FocusRing(Transform parent, string name, Vector2 pos, Vector2 size)
     {
-        RectTransform ring = Place(R(name, parent), new Vector2(0.5f, 1f), pos + new Vector2(0f, 2f), size + new Vector2(4f, 4f));
-        Image img = Img(ring, FarmUI.Accent, r6, onSelf: true);
+        RectTransform ring = Place(R(name, parent), new Vector2(0.5f, 1f), pos + new Vector2(0f, 5f), size + new Vector2(10f, 10f));
+        Image img = Img(ring, FarmUI.Hex("#F6A62B"), codeBox, onSelf: true);
         img.enabled = false;
         return img;
-    }
-
-    private static void BuildLoginTopBar(RectTransform boot, BootScreen bs)
-    {
-        RectTransform bar = TopStrip(boot, "LoginTopBar", 36f);
-        bs.topBarGroup = bar.gameObject.AddComponent<CanvasGroup>();
-        bs.topBarGroup.alpha = 0f;
-
-        bs.topBarClock = Txt(bar, "Clock", "Dec 7  21:25", 16, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(bs.topBarClock.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(240f, 28f));
-
-        bs.powerButton = IconButton(bar, "Power", powerIcon);
-        Place((RectTransform)bs.powerButton.transform, new Vector2(1f, 0.5f), new Vector2(-10f, 0f), new Vector2(34f, 28f));
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -333,43 +235,122 @@ public static class OSShellBuilder
         var desk = rt.gameObject.AddComponent<DesktopShell>();
         desk.group = rt.gameObject.AddComponent<CanvasGroup>();
 
-        // Menu mode background. The player-built wallpaper world renders here
-        // later; until then it's the FarmOS gradient.
-        RectTransform wall = Stretch(R("Wallpaper", rt));
-        desk.wallpaperImage = Img(wall, Color.white, wallpaper, onSelf: true);
-        desk.wallpaper = wall.gameObject;
-
-        BuildContinue(rt, desk);
-        desk.continueGroup = desk.continueWidget.gameObject.AddComponent<CanvasGroup>();
-
-        // The game as a window: loading + zoom in, Esc zoom out. Under the app
-        // windows, the dock and the top bar.
+        BuildMenuScreen(rt, desk);
         desk.gameWindow = BuildGameWindow(rt, desk);
 
-        // Shell windows AND the laptop apps' windows (FarmDesktop puts them here).
+        // Laptop: app windows, dock, top bar.
         RectTransform windows = Stretch(R("Windows", rt));
         windows.offsetMin = new Vector2(0f, 84f);    // above the dock
         windows.offsetMax = new Vector2(0f, -32f);   // below the top bar
         desk.windowLayer = windows;
-        desk.worldsWindow      = BuildWorldsWindow(windows);
-        desk.newWorldWindow    = BuildNewWorldWindow(windows);
-        desk.settingsWindow    = BuildSettingsWindow(windows);
-        desk.multiplayerWindow = BuildMultiplayerWindow(windows);
-
-        BuildDocks(rt, desk);     // above windows, like macOS
+        desk.windowLayerGroup = windows.gameObject.AddComponent<CanvasGroup>();
+        BuildDock(rt, desk);
         BuildTopBar(rt, desk);
-        BuildSystemMenu(rt, desk);
 
-        desk.topBarGroup   = rt.Find("TopBar").gameObject.AddComponent<CanvasGroup>();
-        desk.menuDockGroup = desk.menuDock.AddComponent<CanvasGroup>();
-        desk.gameDockGroup = desk.gameDock.AddComponent<CanvasGroup>();
+        desk.pauseBoard = BuildPauseBoard(rt);
+        BuildBoards(rt, desk);                       // over the pause board, for its Settings
         return desk;
     }
 
+    private static void BuildMenuScreen(Transform parent, DesktopShell desk)
+    {
+        RectTransform rt = Stretch(R("MainMenu", parent));
+        desk.menuScreen = rt.gameObject;
+        Img(rt, Sky, null, raycast: true, onSelf: true);
+        desk.wallpaperImage = FarmPicture(rt, out desk.wallpaperFitter);
+
+        Sign(rt, new Vector2(0f, 1f), new Vector2(96f, -52f), true);
+
+        // Continue
+        Button go = Chunky(rt, "Continue", null, "Green", 0);
+        Place((RectTransform)go.transform, new Vector2(0f, 1f), new Vector2(96f, -306f), new Vector2(520f, 148f));
+        ButtonIcon(go, "Play", 34f, 66f, 6f);
+        var cont = go.gameObject.AddComponent<ContinueWidget>();
+        cont.button = go;
+        cont.titleText = Title(go.transform, "Title", "Continue", 54, 5f, Color.white, TextAnchor.MiddleLeft);
+        Place(cont.titleText.rectTransform, new Vector2(0f, 1f), new Vector2(124f, -20f), new Vector2(370f, 60f));
+        cont.detailText = Body(go.transform, "Detail", "Green Valley, 6h 32m played", 23, FarmUI.Hex("#17350A"));
+        Place(cont.detailText.rectTransform, new Vector2(0f, 1f), new Vector2(122f, -84f), new Vector2(372f, 32f));
+        FitText(cont.detailText, 15);
+        desk.continueWidget = cont;
+
+        desk.worldsButton = Chunky(rt, "Worlds", "Worlds", "Orange", 42, inset: 112f);
+        Place((RectTransform)desk.worldsButton.transform, new Vector2(0f, 1f), new Vector2(96f, -476f), new Vector2(520f, 98f));
+        ButtonIcon(desk.worldsButton, "Globe", 34f, 52f, 5f);
+        desk.togetherButton = Chunky(rt, "PlayTogether", "Play together", "Blue", 42, inset: 112f);
+        Place((RectTransform)desk.togetherButton.transform, new Vector2(0f, 1f), new Vector2(96f, -596f), new Vector2(520f, 98f));
+        ButtonIcon(desk.togetherButton, "People", 34f, 52f, 5f);
+        desk.settingsButton = Chunky(rt, "Settings", "Settings", "Cream", 34);
+        Place((RectTransform)desk.settingsButton.transform, new Vector2(0f, 1f), new Vector2(96f, -716f), new Vector2(249f, 88f));
+        desk.quitGameButton = Chunky(rt, "Quit", "Quit", "Cream", 34);
+        Place((RectTransform)desk.quitGameButton.transform, new Vector2(0f, 1f), new Vector2(367f, -716f), new Vector2(249f, 88f));
+
+        // Account
+        RectTransform acc = Place(R("Account", rt), Vector2.one, new Vector2(-56f, -48f), new Vector2(350f, 88f));
+        Img(acc, Color.white, pill, onSelf: true);
+        Drop(acc.gameObject, 8f);
+        RectTransform face = Place(R("Avatar", acc), new Vector2(0f, 0.5f), new Vector2(15f, 2f), new Vector2(58f, 58f));
+        Img(face, Color.white, Icon("Farmer"), onSelf: true);
+        desk.accountName = Title(acc, "Name", "Sleepyy", 30, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(desk.accountName.rectTransform, new Vector2(0f, 1f), new Vector2(88f, -13f), new Vector2(236f, 34f));
+        FitText(desk.accountName, 18);
+        desk.accountStatus = Body(acc, "Status", "Worlds synced", 19, Good);
+        Place(desk.accountStatus.rectTransform, new Vector2(0f, 1f), new Vector2(88f, -46f), new Vector2(240f, 24f));
+        desk.accountButton = Chunky(rt, "AccountButton", "Log out", "Cream", 24, small: true);
+        Place((RectTransform)desk.accountButton.transform, Vector2.one, new Vector2(-56f, -152f), new Vector2(150f, 58f));
+        desk.accountButtonLabel = desk.accountButton.GetComponentInChildren<Text>();
+
+        desk.wallpaperButton = Chunky(rt, "EditBackground", "Edit background", "Cream", 26, small: true, inset: 72f);
+        Place((RectTransform)desk.wallpaperButton.transform, new Vector2(1f, 0f), new Vector2(-56f, 52f), new Vector2(296f, 68f));
+        ButtonIcon(desk.wallpaperButton, "Brush", 20f, 40f, 3f);
+    }
+
+    private static PauseBoard BuildPauseBoard(Transform parent)
+    {
+        RectTransform rt = Stretch(R("PauseBoard", parent));
+        Img(rt, Shade, null, raycast: true, onSelf: true);
+        var pb = rt.gameObject.AddComponent<PauseBoard>();
+        pb.group = rt.gameObject.AddComponent<CanvasGroup>();
+
+        RectTransform board = Place(R("Board", rt), new Vector2(0.5f, 0.5f), new Vector2(0f, 14f), new Vector2(620f, 800f));
+        Board(board);
+        pb.board = board;
+
+        RectTransform plate = R("TitlePlate", board);
+        plate.anchorMin = plate.anchorMax = new Vector2(0.5f, 1f);
+        plate.pivot = new Vector2(0.5f, 0.5f);
+        plate.anchoredPosition = new Vector2(0f, -8f);
+        plate.sizeDelta = new Vector2(420f, 122f);
+        Img(plate, Color.white, ButtonSprite("Red", false), onSelf: true);
+        Drop(plate.gameObject, 8f);
+        pb.titleText = Title(plate, "Title", "Paused", 66, 6.5f, Color.white);
+        Stretch(pb.titleText.rectTransform).offsetMin = new Vector2(0f, 10f);
+
+        float y = -104f;
+        Button Row(string name, string label, string colour, float h, int size)
+        {
+            Button b = Chunky(board, name, label, colour, size);
+            Place((RectTransform)b.transform, new Vector2(0.5f, 1f), new Vector2(0f, y), new Vector2(520f, h));
+            y -= h + 22f;
+            return b;
+        }
+        pb.resumeButton      = Row("Resume", "Resume", "Green", 116f, 50);
+        pb.saveButton        = Row("Save", "Save world", "Orange", 94f, 40);
+        pb.laptopButton      = Row("Laptop", "Open laptop", "Blue", 94f, 40);
+        pb.settingsButton    = Row("Settings", "Settings", "Cream", 88f, 36);
+        pb.saveAndQuitButton = Row("SaveAndQuit", "Save and quit", "Cream", 88f, 36);
+        pb.quitButton        = Link(board, "QuitWithoutSaving", "Quit without saving", new Vector2(0f, y), out pb.quitLabel);
+
+        pb.statusText = Title(rt, "Status", "Green Valley", 28, 3.5f, Color.white);
+        Place(pb.statusText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -432f), new Vector2(1200f, 40f));
+        rt.gameObject.SetActive(false);
+        return pb;
+    }
+
     /// <summary>
-    /// A window frame (header with the world name) around a transparent
-    /// viewport. GameWindow points the game cameras at the viewport, so the
-    /// world renders inside it; the loading panel covers it while loading.
+    /// The loading screen, and the frame the game shrinks into while the laptop is
+    /// open. GameWindow points the game cameras at the viewport, so the world really
+    /// is drawn in there.
     /// </summary>
     private static GameWindow BuildGameWindow(Transform parent, DesktopShell desk)
     {
@@ -380,84 +361,76 @@ public static class OSShellBuilder
         gw.frameGroup = frame.gameObject.AddComponent<CanvasGroup>();
         gw.frameGroup.alpha = 0f;
         gw.frameGroup.blocksRaycasts = false;
-        frame.offsetMin = new Vector2(gw.loadingInset.x, gw.loadingInset.y);
-        frame.offsetMax = new Vector2(-gw.loadingInset.z, -gw.loadingInset.w);
 
-        // Header
-        RectTransform header = R("HeaderBar", frame);
-        header.anchorMin = new Vector2(0f, 1f); header.anchorMax = Vector2.one; header.pivot = new Vector2(0.5f, 1f);
-        header.offsetMin = new Vector2(0f, -gw.headerHeight); header.offsetMax = Vector2.zero;
-        Image hb = Img(header, HeaderBg, r14, raycast: true, onSelf: true);
-        Elevate(hb.gameObject);
+        RectTransform header = TopStrip(frame, "HeaderBar", gw.headerHeight);
+        Elevate(Img(header, HeaderBg, r14, raycast: true, onSelf: true).gameObject);
         RectTransform square = R("SquareBottom", header);
         square.anchorMin = Vector2.zero; square.anchorMax = new Vector2(1f, 0f); square.pivot = new Vector2(0.5f, 0f);
         square.offsetMin = Vector2.zero; square.offsetMax = new Vector2(0f, 14f);
         Img(square, HeaderBg, null, onSelf: true);
         gw.header = header;
         gw.headerGroup = header.gameObject.AddComponent<CanvasGroup>();
-        gw.titleText = Txt(header, "Title", "Island of Bolts", 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
+        gw.titleText = Txt(header, "Title", "World", 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
         Place(gw.titleText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(600f, 24f));
 
-        // Viewport: transparent; the game is rendered here.
         RectTransform viewport = Stretch(R("Viewport", frame));
-        viewport.offsetMax = new Vector2(0f, -gw.headerHeight);
         gw.viewport = viewport;
         gw.viewportDim = Img(viewport, new Color(0f, 0f, 0f, 0f), null, onSelf: true);
         gw.viewportButton = viewport.gameObject.AddComponent<Button>();
         gw.viewportButton.transition = Selectable.Transition.None;
 
-        // Loading panel over the viewport
+        // Loading screen
         RectTransform loading = Stretch(R("Loading", viewport));
-        Img(loading, Bg, null, onSelf: true);
+        Img(loading, Sky, null, raycast: true, onSelf: true);   // also keeps clicks off the menu behind it
         gw.loadingGroup = loading.gameObject.AddComponent<CanvasGroup>();
-        gw.loadingGroup.blocksRaycasts = false;
+        FarmPicture(loading, out _);
+        Sign(loading, new Vector2(0.5f, 1f), new Vector2(0f, -52f), true);
 
-        RectTransform logo = Place(R("Logo", loading), new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(700f, 110f));
-        Text logoText = Txt(logo, "Text", LogoRichText(), 76, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Stretch(logoText.rectTransform);
-
-        RectTransform prog = Place(R("Progress", loading), new Vector2(0.5f, 0.5f), new Vector2(0f, -36f), new Vector2(360f, 60f));
-        gw.barFill = ProgressBar(prog, out gw.statusLabel);
-        gw.statusLabel.text = "Loading world…";
-        gw.statusLabel.fontSize = 17;
-
-        gw.percentLabel = Txt(prog, "Percent", "0%", 13, TextMuted, TextAnchor.MiddleLeft);
-        gw.percentLabel.rectTransform.anchorMin = gw.percentLabel.rectTransform.anchorMax = new Vector2(1f, 1f);
-        gw.percentLabel.rectTransform.pivot = new Vector2(0f, 0.5f);
-        gw.percentLabel.rectTransform.anchoredPosition = new Vector2(12f, -2f);
-        gw.percentLabel.rectTransform.sizeDelta = new Vector2(60f, 20f);
-
-        gw.worldLabel = Txt(loading, "Subtitle", "1,840 blocks to rebuild", 14, TextMuted, TextAnchor.MiddleCenter);
-        Place(gw.worldLabel.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 28f), new Vector2(700f, 22f));
-
+        RectTransform board = Place(R("Board", loading), new Vector2(0.5f, 0f), new Vector2(0f, 96f), new Vector2(900f, 236f));
+        Board(board);
+        gw.loadingTitle = Title(board, "World", "Green Valley", 46, 4.5f, Color.white);
+        Place(gw.loadingTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -26f), new Vector2(820f, 56f));
+        FitText(gw.loadingTitle, 24);
+        gw.barFill = Bar(board, new Vector2(0.5f, 1f), new Vector2(0f, -96f), new Vector2(820f, 54f), out gw.percentLabel);
+        Color dark = FarmUI.Hex("#3A1E0C");
+        gw.statusLabel = Body(board, "Status", "Loading world…", 23, dark);
+        Place(gw.statusLabel.rectTransform, new Vector2(0f, 1f), new Vector2(46f, -162f), new Vector2(480f, 32f));
+        gw.worldLabel = Body(board, "Detail", "1,840 blocks to rebuild", 23, dark, TextAnchor.MiddleRight);
+        Place(gw.worldLabel.rectTransform, Vector2.one, new Vector2(-46f, -162f), new Vector2(400f, 32f));
         return gw;
     }
+
+    // ── Laptop: top bar and dock ────────────────────────────────────────────
 
     private static void BuildTopBar(Transform parent, DesktopShell desk)
     {
         RectTransform bar = TopStrip(parent, "TopBar", 32f);
         Img(bar, TopBarBg, null, raycast: true, onSelf: true);
+        desk.topBarGroup = bar.gameObject.AddComponent<CanvasGroup>();
 
         Text brand = Txt(bar, "Brand", LogoRichText(), 15, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
         Place(brand.rectTransform, new Vector2(0f, 0.5f), new Vector2(16f, 0f), new Vector2(160f, 24f));
-
         desk.clockText = Txt(bar, "Clock", "Dec 7  22:18", 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
         Place(desk.clockText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(240f, 24f));
-
-        // Menu mode: sync state. Game mode: laptop battery (same spot).
-        desk.syncText = Txt(bar, "SyncStatus", "Synced", 13, TextMuted, TextAnchor.MiddleRight);
-        Place(desk.syncText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-54f, 0f), new Vector2(200f, 24f));
         BuildBattery(bar, desk);
+        bar.gameObject.SetActive(false);
+    }
 
-        desk.systemMenuButton = IconButton(bar, "Power", powerIcon);
-        Place((RectTransform)desk.systemMenuButton.transform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(36f, 26f));
+    private static void BuildDock(Transform parent, DesktopShell desk)
+    {
+        RectTransform dock = NewDock(parent, "Dock");
+        desk.gameDockGroup = dock.gameObject.AddComponent<CanvasGroup>();
+        desk.ideIcon      = DockIcon(dock, "FarmIDE", "</>", out desk.ideIndicator, 18);
+        desk.browserIcon  = DockIcon(dock, "FarmNet Browser", "NET", out desk.browserIndicator, 16);
+        desk.upgradesIcon = DockIcon(dock, "Upgrades", "▲", out desk.upgradesIndicator);
+        desk.terminalIcon = DockIcon(dock, "Terminal", ">_", out desk.terminalIndicator, 18);
+        dock.gameObject.SetActive(false);
     }
 
     /// <summary>macOS-style battery: "87%" then an outlined cell with a fill and a nub.</summary>
     private static void BuildBattery(Transform bar, DesktopShell desk)
     {
-        RectTransform root = Place(R("Battery", bar), new Vector2(1f, 0.5f), new Vector2(-54f, 0f), new Vector2(160f, 24f));
-        desk.batteryRoot = root.gameObject;
+        RectTransform root = Place(R("Battery", bar), new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(160f, 24f));
 
         RectTransform body = Place(R("Body", root), new Vector2(1f, 0.5f), new Vector2(-4f, 0f), new Vector2(26f, 13f));
         Img(body, TextMain, r2, onSelf: true);
@@ -475,88 +448,6 @@ public static class OSShellBuilder
 
         desk.batteryText = Txt(root, "Percent", "80%", 13, TextMain, TextAnchor.MiddleRight);
         Place(desk.batteryText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-38f, 0f), new Vector2(120f, 20f));
-
-        root.gameObject.SetActive(false);
-    }
-
-    private static void BuildSystemMenu(Transform parent, DesktopShell desk)
-    {
-        RectTransform blocker = Stretch(R("SystemMenuBlocker", parent));
-        Img(blocker, new Color(0f, 0f, 0f, 0f), null, raycast: true, onSelf: true);
-        var b = blocker.gameObject.AddComponent<Button>();
-        b.transition = Selectable.Transition.None;
-        desk.systemMenuBlocker = b;
-        blocker.gameObject.SetActive(false);
-
-        RectTransform menu = Place(R("SystemMenu", parent), Vector2.one, new Vector2(-8f, -38f), new Vector2(300f, desk.systemMenuHeightMenu));
-        Image bg = Img(menu, WindowBg, r14, raycast: true, onSelf: true);
-        Elevate(bg.gameObject);
-        desk.systemMenu = menu;
-
-        Avatar(menu, "Avatar", new Vector2(0f, 1f), new Vector2(16f, -16f), 44f);
-        desk.systemMenuName = Txt(menu, "Name", "Guest", 16, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
-        Place(desk.systemMenuName.rectTransform, new Vector2(0f, 1f), new Vector2(72f, -18f), new Vector2(210f, 22f));
-        desk.systemMenuHint = Txt(menu, "Hint", "Worlds stay on this PC", 13, TextMuted);
-        Place(desk.systemMenuHint.rectTransform, new Vector2(0f, 1f), new Vector2(72f, -40f), new Vector2(210f, 18f));
-
-        Divider(menu, -76f, 12f);
-
-        // Menu mode
-        RectTransform menuRows = Stretch(R("MenuRows", menu));
-        desk.menuModeRows = menuRows.gameObject;
-        desk.logOutButton = MenuRow(menuRows, "LogOut", "Log out", 0, TextMain, out desk.logOutLabel);
-        desk.shutDownButton = MenuRow(menuRows, "ShutDown", "Shut down…", 1, TextMain, out _);
-
-        // Game mode
-        RectTransform gameRows = Stretch(R("GameRows", menu));
-        desk.gameModeRows = gameRows.gameObject;
-        desk.saveButton = MenuRow(gameRows, "Save", "Save world", 0, TextMain, out _);
-        desk.saveAndQuitButton = MenuRow(gameRows, "SaveAndQuit", "Save and quit to desktop", 1, TextMain, out _);
-        desk.quitButton = MenuRow(gameRows, "QuitWithoutSaving", "Quit without saving", 2, FarmUI.Red, out _);
-        desk.systemStatusText = Txt(gameRows, "Status", "", 13, TextMuted);
-        Place(desk.systemStatusText.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -228f), new Vector2(260f, 36f));
-        desk.systemStatusText.horizontalOverflow = HorizontalWrapMode.Wrap;
-        gameRows.gameObject.SetActive(false);
-
-        menu.gameObject.SetActive(false);
-    }
-
-    private static Button MenuRow(Transform parent, string name, string label, int index, Color color, out Text labelText)
-    {
-        Button btn = Ghost(parent, name, label, 15, color, out labelText);
-        Place((RectTransform)btn.transform, new Vector2(0f, 1f), new Vector2(8f, -86f - index * 46f), new Vector2(284f, 40f));
-        LeftAlign(labelText, 14f);
-        return btn;
-    }
-
-    /// <summary>
-    /// Two macOS-style docks along the bottom; DesktopShell shows the one for
-    /// the current mode. Pinned apps, a dot under the ones that are open, and a
-    /// name above the icon on hover.
-    /// </summary>
-    private static void BuildDocks(Transform parent, DesktopShell desk)
-    {
-        RectTransform menuDock = NewDock(parent, "MenuDock");
-        desk.menuDock = menuDock.gameObject;
-        desk.worldsIcon      = DockIcon(menuDock, "Worlds", "►", out desk.worldsIndicator);
-        desk.multiplayerIcon = DockIcon(menuDock, "Multiplayer", "↔", out desk.multiplayerIndicator);
-        desk.settingsIcon    = DockIcon(menuDock, "Settings", "≡", out desk.settingsIndicator);
-        RectTransform menuSep = R("Separator", menuDock);
-        menuSep.sizeDelta = new Vector2(1f, 40f);
-        Img(menuSep, new Color(1f, 1f, 1f, 0.14f), null, onSelf: true);
-        desk.wallpaperIcon   = DockIcon(menuDock, "Wallpaper", "□", out _);
-
-        RectTransform gameDock = NewDock(parent, "GameDock");
-        desk.gameDock = gameDock.gameObject;
-        desk.ideIcon      = DockIcon(gameDock, "FarmIDE", "</>", out desk.ideIndicator, 18);
-        desk.browserIcon  = DockIcon(gameDock, "FarmNet Browser", "NET", out desk.browserIndicator, 16);
-        desk.upgradesIcon = DockIcon(gameDock, "Upgrades", "▲", out desk.upgradesIndicator);
-        desk.terminalIcon = DockIcon(gameDock, "Terminal", ">_", out desk.terminalIndicator, 18);
-        RectTransform sep = R("Separator", gameDock);
-        sep.sizeDelta = new Vector2(1f, 40f);
-        Img(sep, new Color(1f, 1f, 1f, 0.14f), null, onSelf: true);
-        desk.gameSettingsIcon = DockIcon(gameDock, "Settings", "≡", out desk.gameSettingsIndicator);
-        gameDock.gameObject.SetActive(false);
     }
 
     private static RectTransform NewDock(Transform parent, string name)
@@ -606,72 +497,57 @@ public static class OSShellBuilder
         return btn;
     }
 
-    private static void BuildContinue(Transform parent, DesktopShell desk)
+    // ══════════════════════════════════════════════════════════════════════
+    //  Boards
+    // ══════════════════════════════════════════════════════════════════════
+
+    private static void BuildBoards(Transform parent, DesktopShell desk)
     {
-        RectTransform rt = Place(R("ContinueWidget", parent), new Vector2(0.5f, 0.5f), new Vector2(0f, 20f), new Vector2(560f, 210f));
-        Img(rt, CardGlass, r14, raycast: true, onSelf: true);
-        var w = rt.gameObject.AddComponent<ContinueWidget>();
-        desk.continueWidget = w;
+        RectTransform layer = Stretch(R("Boards", parent));
+        desk.boardLayer = layer;
 
-        RectTransform resume = Stretch(R("Resume", rt));
-        w.resumeRoot = resume.gameObject;
-        Text cap = Txt(resume, "Caption", "Continue", 14, TextMuted);
-        Place(cap.rectTransform, new Vector2(0f, 1f), new Vector2(32f, -26f), new Vector2(300f, 20f));
-        w.worldNameText = Txt(resume, "WorldName", "Island of Bolts", 32, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
-        Place(w.worldNameText.rectTransform, new Vector2(0f, 1f), new Vector2(32f, -50f), new Vector2(496f, 42f));
-        w.detailText = Txt(resume, "Details", "6h 32m played  ·  Normal  ·  last saved 7 Dec, 20:40", 15, TextMuted);
-        Place(w.detailText.rectTransform, new Vector2(0f, 1f), new Vector2(32f, -96f), new Vector2(496f, 22f));
-        w.resumeButton = Primary(resume, "ResumeButton", "Resume", new Vector2(200f, 46f));
-        Place((RectTransform)w.resumeButton.transform, Vector2.zero, new Vector2(32f, 30f), new Vector2(200f, 46f));
-        w.allWorldsButton = Secondary(resume, "AllWorldsButton", "All worlds", new Vector2(160f, 46f));
-        Place((RectTransform)w.allWorldsButton.transform, Vector2.zero, new Vector2(244f, 30f), new Vector2(160f, 46f));
+        RectTransform shade = Stretch(R("Shade", layer));
+        Img(shade, Shade, null, raycast: true, onSelf: true);
+        desk.boardShade = shade.gameObject.AddComponent<CanvasGroup>();
+        ShellAnim.SetVisible(desk.boardShade, false);
+        desk.boardShadeButton = shade.gameObject.AddComponent<Button>();
+        desk.boardShadeButton.transition = Selectable.Transition.None;
 
-        RectTransform empty = Stretch(R("Empty", rt));
-        w.emptyRoot = empty.gameObject;
-        Text t = Txt(empty, "Title", "Start your first world", 28, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
-        Place(t.rectTransform, new Vector2(0f, 1f), new Vector2(32f, -30f), new Vector2(496f, 36f));
-        Text body = Txt(empty, "Body", "Build machines, write their code, and keep your farm alive through the raids.",
-                        16, TextMuted, TextAnchor.UpperLeft);
-        body.horizontalOverflow = HorizontalWrapMode.Wrap;
-        Place(body.rectTransform, new Vector2(0f, 1f), new Vector2(32f, -76f), new Vector2(496f, 48f));
-        w.firstWorldButton = Primary(empty, "NewWorldButton", "New world", new Vector2(200f, 46f));
-        Place((RectTransform)w.firstWorldButton.transform, Vector2.zero, new Vector2(32f, 30f), new Vector2(200f, 46f));
-        empty.gameObject.SetActive(false);
+        desk.worldsWindow      = BuildWorldsWindow(layer);
+        desk.newWorldWindow    = BuildNewWorldWindow(layer);
+        desk.settingsWindow    = BuildSettingsWindow(layer);
+        desk.multiplayerWindow = BuildMultiplayerWindow(layer);
     }
-
-    // ══════════════════════════════════════════════════════════════════════
-    //  Windows
-    // ══════════════════════════════════════════════════════════════════════
 
     private static WorldsWindow BuildWorldsWindow(Transform layer)
     {
-        ShellWindow win = Window(layer, "WorldsWindow", "Worlds", new Vector2(760f, 580f), out RectTransform c);
+        ShellWindow win = Window(layer, "WorldsWindow", "Worlds", new Vector2(1040f, 800f), out RectTransform c, footer: 98f);
         var ww = win.gameObject.AddComponent<WorldsWindow>();
         ww.window = win;
 
-        ww.statusText = Txt(c, "Status", "", 14, FarmUI.Amber);
-        Place(ww.statusText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(520f, 38f));
-
-        ww.newWorldButton = Primary(c, "NewWorld", "New world", new Vector2(150f, 38f));
-        Place((RectTransform)ww.newWorldButton.transform, Vector2.one, Vector2.zero, new Vector2(150f, 38f));
+        ww.newWorldButton = Chunky(win.transform, "NewWorld", "New world", "Green", 32);
+        Place((RectTransform)ww.newWorldButton.transform, new Vector2(1f, 0f), new Vector2(-36f, 34f), new Vector2(250f, 78f));
+        ww.statusText = Body(win.transform, "Status", "", 21, FarmUI.Hex("#3A1E0C"));
+        Place(ww.statusText.rectTransform, Vector2.zero, new Vector2(44f, 38f), new Vector2(690f, 66f));
+        ww.statusText.horizontalOverflow = HorizontalWrapMode.Wrap;
 
         RectTransform list = Stretch(R("List", c));
-        list.offsetMax = new Vector2(0f, -54f);
-        Img(list, new Color(0f, 0f, 0f, 0f), null, raycast: true, onSelf: true);
+        var none = new Color(0f, 0f, 0f, 0f);
+        Img(list, none, null, raycast: true, onSelf: true);
         var scroll = list.gameObject.AddComponent<ScrollRect>();
         scroll.horizontal = false;
         scroll.movementType = ScrollRect.MovementType.Clamped;
-        scroll.scrollSensitivity = 30f;
+        scroll.scrollSensitivity = 40f;
 
         RectTransform viewport = Stretch(R("Viewport", list));
         viewport.gameObject.AddComponent<RectMask2D>();
-        Img(viewport, new Color(0f, 0f, 0f, 0f), null, raycast: true, onSelf: true);
+        Img(viewport, none, null, raycast: true, onSelf: true);
 
         RectTransform content = R("Content", viewport);
         content.anchorMin = new Vector2(0f, 1f); content.anchorMax = Vector2.one; content.pivot = new Vector2(0.5f, 1f);
         content.offsetMin = content.offsetMax = Vector2.zero;
         var vlg = content.gameObject.AddComponent<VerticalLayoutGroup>();
-        vlg.spacing = 6f;
+        vlg.spacing = 12f;
         vlg.childControlWidth = vlg.childControlHeight = true;
         vlg.childForceExpandWidth = true;
         vlg.childForceExpandHeight = false;
@@ -683,7 +559,7 @@ public static class OSShellBuilder
         ww.rowTemplate = BuildWorldRow(content);
         ww.rowTemplate.gameObject.SetActive(false);
 
-        Text empty = Txt(list, "EmptyState", "No worlds yet. Create one to get started.", 16, TextMuted, TextAnchor.MiddleCenter);
+        Text empty = Title(list, "EmptyState", "No worlds yet. Make your first one!", 30, 0f, InkSoft);
         Stretch(empty.rectTransform);
         ww.emptyState = empty.gameObject;
         empty.gameObject.SetActive(false);
@@ -693,274 +569,416 @@ public static class OSShellBuilder
     private static WorldRow BuildWorldRow(Transform content)
     {
         RectTransform rt = R("WorldRowTemplate", content);
-        rt.gameObject.AddComponent<LayoutElement>().preferredHeight = 72f;
-        Image bg = Img(rt, RowBg, r10, raycast: true, onSelf: true);
+        rt.gameObject.AddComponent<LayoutElement>().preferredHeight = 112f;
+        Image bg = Img(rt, Color.white, paperRow, raycast: true, onSelf: true);
         var row = rt.gameObject.AddComponent<WorldRow>();
-        row.openButton = AddTint(rt.gameObject.AddComponent<Button>(), bg);
+        row.openButton = Tint(rt.gameObject.AddComponent<Button>(), bg);
 
-        row.nameText = Txt(rt, "Name", "World name", 17, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
-        Place(row.nameText.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(440f, 24f));
-        row.detailText = Txt(rt, "Details", "7 Dec 2026, 20:40   ·   6h 32m   ·   1840 blocks   ·   12.4 KB", 13, TextMuted);
-        Place(row.detailText.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -42f), new Vector2(520f, 18f));
-        row.seedText = Txt(rt, "Seed", "Seed 12345  ·  Normal", 12, TextMuted, TextAnchor.MiddleRight);
-        Place(row.seedText.rectTransform, Vector2.one, new Vector2(-18f, -14f), new Vector2(220f, 18f));
+        row.nameText = Title(rt, "Name", "World name", 32, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(row.nameText.rectTransform, new Vector2(0f, 1f), new Vector2(26f, -16f), new Vector2(520f, 40f));
+        FitText(row.nameText, 20);
+        row.detailText = Body(rt, "Details", "7 Dec 2026, 20:40   ·   6h 32m   ·   1840 blocks   ·   12.4 KB", 20, InkSoft);
+        Place(row.detailText.rectTransform, new Vector2(0f, 1f), new Vector2(26f, -62f), new Vector2(700f, 28f));
+        row.seedText = Body(rt, "Seed", "Seed 12345  ·  Normal", 18, InkSoft, TextAnchor.MiddleRight);
+        Place(row.seedText.rectTransform, Vector2.one, new Vector2(-24f, -18f), new Vector2(320f, 26f));
 
-        row.deleteButton = Btn(rt, "Delete", "Delete", 13, SecondaryBg, FarmUI.Red, r6, out Text del);
-        Place((RectTransform)row.deleteButton.transform, new Vector2(1f, 0f), new Vector2(-14f, 12f), new Vector2(84f, 28f));
-        row.deleteLabel = del;
+        row.deleteButton = Chunky(rt, "Delete", "Delete", "Red", 22, small: true);
+        Place((RectTransform)row.deleteButton.transform, new Vector2(1f, 0f), new Vector2(-20f, 14f), new Vector2(124f, 50f));
+        row.deleteLabel = row.deleteButton.GetComponentInChildren<Text>();
         return row;
     }
 
     private static NewWorldWindow BuildNewWorldWindow(Transform layer)
     {
-        ShellWindow win = Window(layer, "NewWorldWindow", "New world", new Vector2(520f, 500f), out RectTransform c);
+        ShellWindow win = Window(layer, "NewWorldWindow", "New world", new Vector2(760f, 730f), out RectTransform c, footer: 98f);
         var nw = win.gameObject.AddComponent<NewWorldWindow>();
         nw.window = win;
+        const float W = 640f, Half = 310f;
 
-        FormLabel(c, "World name", 0f);
-        nw.nameField = Field(c, "NameField", "New World");
-        Place((RectTransform)nw.nameField.transform, new Vector2(0f, 1f), new Vector2(0f, -26f), new Vector2(472f, 42f));
+        FormLabel(c, "World name", 0f, 0f);
+        nw.nameField = Input(c, "NameField", "New World");
+        Place((RectTransform)nw.nameField.transform, new Vector2(0f, 1f), new Vector2(0f, -34f), new Vector2(W, 60f));
 
-        FormLabel(c, "Seed", -86f);
-        nw.seedField = Field(c, "SeedField", "Random, or type any word");
-        Place((RectTransform)nw.seedField.transform, new Vector2(0f, 1f), new Vector2(0f, -112f), new Vector2(472f, 42f));
+        FormLabel(c, "Seed", 0f, -112f);
+        nw.seedField = Input(c, "SeedField", "Random, or type any word");
+        Place((RectTransform)nw.seedField.transform, new Vector2(0f, 1f), new Vector2(0f, -146f), new Vector2(W, 60f));
 
-        FormLabel(c, "Difficulty", -172f);
-        nw.difficultyCycler = Cycler(c, "Difficulty", new Vector2(0f, -198f), 472f);
+        FormLabel(c, "Difficulty", 0f, -224f);
+        nw.difficultyCycler = Cycler(c, "Difficulty", new Vector2(0f, 1f), new Vector2(0f, -258f), W);
 
-        FormLabel(c, "Mode", -258f);
-        nw.modeText = Txt(c, "Mode", "Survival", 16, TextMain);
-        Place(nw.modeText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -284f), new Vector2(220f, 26f));
-        AddCheatsRow(c, nw);
+        FormLabel(c, "Mode", 0f, -336f);
+        nw.modeText = Title(c, "Mode", "Survival", 28, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(nw.modeText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -372f), new Vector2(Half, 56f));
+        FormLabel(c, "Cheats", W - Half, -336f);
+        nw.cheatsCycler = Cycler(c, "Cheats", new Vector2(0f, 1f), new Vector2(W - Half, -370f), Half);
 
-        nw.createButton = Primary(c, "Create", "Create", new Vector2(140f, 40f));
-        Place((RectTransform)nw.createButton.transform, new Vector2(1f, 0f), Vector2.zero, new Vector2(140f, 40f));
-        nw.cancelButton = Secondary(c, "Cancel", "Cancel", new Vector2(110f, 40f));
-        Place((RectTransform)nw.cancelButton.transform, new Vector2(1f, 0f), new Vector2(-152f, 0f), new Vector2(110f, 40f));
+        nw.createButton = Chunky(win.transform, "Create", "Create", "Green", 34);
+        Place((RectTransform)nw.createButton.transform, new Vector2(1f, 0f), new Vector2(-36f, 34f), new Vector2(230f, 78f));
+        nw.cancelButton = Chunky(win.transform, "Cancel", "Cancel", "Cream", 30);
+        Place((RectTransform)nw.cancelButton.transform, new Vector2(1f, 0f), new Vector2(-288f, 34f), new Vector2(190f, 78f));
         return nw;
-    }
-
-    /// <summary>"Cheats  ‹ Off ›" beside the Mode row of the New world window.</summary>
-    private static void AddCheatsRow(Transform c, NewWorldWindow nw)
-    {
-        Text label = FormLabel(c, "Cheats", -258f);
-        Place(label.rectTransform, new Vector2(0f, 1f), new Vector2(252f, -258f), new Vector2(220f, 20f));
-        nw.cheatsCycler = Cycler(c, "Cheats", new Vector2(252f, -278f), 220f);
-    }
-
-    /// <summary>
-    /// Adds what the Terminal needs to the existing OSShell prefab — the dock
-    /// icon and the New world window's Cheats row — without rebuilding the rest.
-    /// Safe to run twice.
-    /// </summary>
-    [MenuItem("FarmOS/UI/Add Terminal To OS Shell")]
-    public static void AddTerminalToShellPrefab()
-    {
-        const string path = ShellPrefabFile;
-        GameObject root = PrefabUtility.LoadPrefabContents(path);
-        try
-        {
-            var desk = root.GetComponentInChildren<DesktopShell>(true);
-            if (desk.terminalIcon == null)
-            {
-                Transform gameDock = desk.gameDock.transform;
-                desk.terminalIcon = DockIcon(gameDock, "Terminal", ">_", out desk.terminalIndicator, 18);
-                desk.terminalIcon.transform.SetSiblingIndex(desk.upgradesIcon.transform.GetSiblingIndex() + 1);
-            }
-
-            var nw = root.GetComponentInChildren<NewWorldWindow>(true);
-            if (nw.cheatsCycler == null)
-            {
-                Transform c = nw.modeText.transform.parent;
-                Place(nw.modeText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -284f), new Vector2(220f, 26f));
-                AddCheatsRow(c, nw);
-            }
-            PrefabUtility.SaveAsPrefabAsset(root, path);
-            Debug.Log("[OSShellBuilder] Terminal dock icon and Cheats row are in the OS shell.");
-        }
-        finally { PrefabUtility.UnloadPrefabContents(root); }
     }
 
     private static SettingsWindow BuildSettingsWindow(Transform layer)
     {
-        ShellWindow win = Window(layer, "SettingsWindow", "Settings", new Vector2(560f, 300f), out RectTransform c);
+        ShellWindow win = Window(layer, "SettingsWindow", "Settings", new Vector2(860f, 420f), out RectTransform c);
         var sw = win.gameObject.AddComponent<SettingsWindow>();
         sw.window = win;
+        sw.heightNormal = 420f;
+        sw.heightWallpaper = 628f;
 
-        // GNOME "boxed list": one rounded group, rows split by hairlines.
-        RectTransform box = Place(R("Group", c), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(512f, 194f));
-        box.anchorMin = new Vector2(0f, 1f); box.anchorMax = Vector2.one; box.pivot = new Vector2(0.5f, 1f);
-        box.offsetMin = new Vector2(0f, -194f); box.offsetMax = Vector2.zero;
-        Img(box, RowBg, r10, onSelf: true);
-
-        SettingRow(box, "Foliage quality", 0, out sw.foliageCycler, out _);
-        SettingRow(box, "Autosave", 1, out sw.autosaveCycler, out sw.autosaveLabel);
-        SettingRow(box, "Mouse sensitivity", 2, out sw.sensitivityCycler, out _);
-        Divider(box, -64f, 0f);
-        Divider(box, -129f, 0f);
+        SettingRow(c, "Foliage quality", 0f, out sw.foliageCycler, out _);
+        SettingRow(c, "Autosave", -78f, out sw.autosaveCycler, out sw.autosaveLabel);
+        SettingRow(c, "Mouse sensitivity", -156f, out sw.sensitivityCycler, out _);
 
         // Wallpaper world only: where the (stationary) sun is.
-        RectTransform wp = R("WallpaperSun", c);
-        wp.anchorMin = new Vector2(0f, 1f); wp.anchorMax = Vector2.one; wp.pivot = new Vector2(0.5f, 1f);
-        wp.offsetMin = new Vector2(0f, -360f); wp.offsetMax = new Vector2(0f, -210f);
+        RectTransform wp = TopStrip(c, "WallpaperSun", 200f);
+        wp.anchoredPosition = new Vector2(0f, -244f);
         sw.wallpaperGroup = wp.gameObject;
-        Text cap = Txt(wp, "Caption", "Wallpaper world", 13, TextMuted);
-        Place(cap.rectTransform, new Vector2(0f, 1f), new Vector2(2f, -2f), new Vector2(300f, 20f));
-        RectTransform box2 = R("Group", wp);
-        box2.anchorMin = new Vector2(0f, 1f); box2.anchorMax = Vector2.one; box2.pivot = new Vector2(0.5f, 1f);
-        box2.offsetMin = new Vector2(0f, -158f); box2.offsetMax = new Vector2(0f, -28f);
-        Img(box2, RowBg, r10, onSelf: true);
-        SettingRow(box2, "Time of day", 0, out sw.timeOfDayCycler, out _);
-        SettingRow(box2, "Sun direction", 1, out sw.sunDirectionCycler, out _);
-        Divider(box2, -64f, 0f);
+        FormLabel(wp, "Background world", 0f, 0f);
+        SettingRow(wp, "Time of day", -40f, out sw.timeOfDayCycler, out _);
+        SettingRow(wp, "Sun direction", -118f, out sw.sunDirectionCycler, out _);
         wp.gameObject.SetActive(false);
         return sw;
     }
 
     private static MultiplayerWindow BuildMultiplayerWindow(Transform layer)
     {
-        ShellWindow win = Window(layer, "MultiplayerWindow", "Multiplayer", new Vector2(540f, 400f), out RectTransform c);
+        ShellWindow win = Window(layer, "MultiplayerWindow", "Play together", new Vector2(820f, 600f), out RectTransform c);
         var mw = win.gameObject.AddComponent<MultiplayerWindow>();
         mw.window = win;
 
-        Text h1 = Txt(c, "HostTitle", "Host a game", 17, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
-        Place(h1.rectTransform, new Vector2(0f, 1f), Vector2.zero, new Vector2(490f, 24f));
-        Text hb = Txt(c, "HostBody", "Start a new world. Friends on your network can join on port 7777.",
-                      14, TextMuted, TextAnchor.UpperLeft);
+        Text h1 = Title(c, "HostTitle", "Host a game", 32, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(h1.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(700f, 38f));
+        Text hb = Body(c, "HostBody", "Start a new world. Friends on your network can join on port 7777.", 21, InkSoft, TextAnchor.UpperLeft);
         hb.horizontalOverflow = HorizontalWrapMode.Wrap;
-        Place(hb.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -30f), new Vector2(490f, 40f));
-        mw.hostButton = Primary(c, "Host", "Host new world", new Vector2(180f, 40f));
-        Place((RectTransform)mw.hostButton.transform, new Vector2(0f, 1f), new Vector2(0f, -76f), new Vector2(180f, 40f));
+        Place(hb.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -44f), new Vector2(700f, 60f));
+        mw.hostButton = Chunky(c, "Host", "Host new world", "Green", 30);
+        Place((RectTransform)mw.hostButton.transform, new Vector2(0f, 1f), new Vector2(0f, -88f), new Vector2(300f, 78f));
 
-        Divider(c, -140f, 0f);
+        RectTransform line = TopStrip(c, "Line", 4f);
+        line.anchoredPosition = new Vector2(0f, -194f);
+        Img(line, FarmUI.Hex("#E2C48C"), null, onSelf: true);
 
-        Text h2 = Txt(c, "JoinTitle", "Join a game", 17, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
-        Place(h2.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -160f), new Vector2(490f, 24f));
-        mw.ipField = Field(c, "IpField", "Host IP address (127.0.0.1)");
-        Place((RectTransform)mw.ipField.transform, new Vector2(0f, 1f), new Vector2(0f, -194f), new Vector2(360f, 42f));
-        mw.joinButton = Secondary(c, "Join", "Connect", new Vector2(120f, 42f));
-        Place((RectTransform)mw.joinButton.transform, new Vector2(0f, 1f), new Vector2(372f, -194f), new Vector2(120f, 42f));
-
-        mw.statusText = Txt(c, "Status", "", 14, FarmUI.Amber);
-        Place(mw.statusText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -252f), new Vector2(490f, 22f));
+        Text h2 = Title(c, "JoinTitle", "Join a game", 32, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(h2.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -220f), new Vector2(700f, 38f));
+        mw.ipField = Input(c, "IpField", "Host IP address (127.0.0.1)");
+        Place((RectTransform)mw.ipField.transform, new Vector2(0f, 1f), new Vector2(0f, -270f), new Vector2(500f, 62f));
+        mw.joinButton = Chunky(c, "Join", "Join", "Blue", 30, small: true);
+        Place((RectTransform)mw.joinButton.transform, new Vector2(0f, 1f), new Vector2(516f, -270f), new Vector2(184f, 64f));
+        mw.statusText = Body(c, "Status", "", 21, Bad);
+        Place(mw.statusText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -346f), new Vector2(700f, 30f));
         return mw;
     }
 
-    /// <summary>GNOME-style window: header the same family as the body, centred title, round close button.</summary>
-    private static ShellWindow Window(Transform layer, string name, string title, Vector2 size, out RectTransform content)
+    /// <summary>A wooden board with a title, a red close button and a sheet of paper for the content.</summary>
+    private static ShellWindow Window(Transform layer, string name, string titleLabel, Vector2 size,
+                                      out RectTransform content, float footer = 0f)
     {
-        RectTransform rt = Place(R(name, layer), new Vector2(0.5f, 0.5f), new Vector2(0f, 0f), size);
-        Image bg = Img(rt, WindowBg, r14, raycast: true, onSelf: true);
-        Elevate(bg.gameObject);
-        var outline = rt.gameObject.AddComponent<Outline>();
-        outline.effectColor = new Color(1f, 1f, 1f, 0.06f);
-        outline.effectDistance = new Vector2(1f, -1f);
-
+        RectTransform rt = Place(R(name, layer), new Vector2(0.5f, 0.5f), Vector2.zero, size);
+        Board(rt);
         var win = rt.gameObject.AddComponent<ShellWindow>();
         win.group = rt.gameObject.AddComponent<CanvasGroup>();
 
-        RectTransform bar = R("HeaderBar", rt);
-        bar.anchorMin = new Vector2(0f, 1f); bar.anchorMax = Vector2.one; bar.pivot = new Vector2(0.5f, 1f);
-        bar.offsetMin = new Vector2(0f, -48f); bar.offsetMax = Vector2.zero;
-        Img(bar, HeaderBg, r14, raycast: true, onSelf: true);
-        RectTransform square = R("SquareBottom", bar);   // hide the header's lower rounded corners
-        square.anchorMin = Vector2.zero; square.anchorMax = new Vector2(1f, 0f); square.pivot = new Vector2(0.5f, 0f);
-        square.offsetMin = Vector2.zero; square.offsetMax = new Vector2(0f, 14f);
-        Img(square, HeaderBg, null, onSelf: true);
-        RectTransform line = R("HeaderLine", bar);
-        line.anchorMin = Vector2.zero; line.anchorMax = new Vector2(1f, 0f); line.pivot = new Vector2(0.5f, 0f);
-        line.offsetMin = Vector2.zero; line.offsetMax = new Vector2(0f, 1f);
-        Img(line, new Color(0f, 0f, 0f, 0.35f), null, onSelf: true);
-        bar.gameObject.AddComponent<ShellWindowDrag>().window = rt;
+        win.titleText = Title(rt, "Title", titleLabel, 50, 5f, Color.white, TextAnchor.MiddleLeft);
+        Place(win.titleText.rectTransform, new Vector2(0f, 1f), new Vector2(42f, -24f), new Vector2(600f, 60f));
 
-        win.titleText = Txt(bar, "Title", title, 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(win.titleText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(400f, 24f));
+        win.closeButton = IconButton(rt, "Close", "Cross", "Red", 38f);
+        var x = (RectTransform)win.closeButton.transform;
+        x.anchorMin = x.anchorMax = Vector2.one;
+        x.pivot = new Vector2(0.5f, 0.5f);
+        x.anchoredPosition = new Vector2(-22f, -22f);
+        x.sizeDelta = new Vector2(78f, 78f);
 
-        win.closeButton = Btn(bar, "Close", "×", 18, SecondaryBg, TextMain, circle, out _);
-        Place((RectTransform)win.closeButton.transform, new Vector2(1f, 0.5f), new Vector2(-12f, 0f), new Vector2(26f, 26f));
-
-        content = Stretch(R("Content", rt));
-        content.offsetMin = new Vector2(24f, 24f);
-        content.offsetMax = new Vector2(-24f, -72f);
+        RectTransform sheet = Stretch(R("Paper", rt));
+        sheet.offsetMin = new Vector2(30f, 38f + footer);
+        sheet.offsetMax = new Vector2(-30f, -98f);
+        Img(sheet, Color.white, paper, onSelf: true);
+        content = Stretch(R("Content", sheet));
+        content.offsetMin = new Vector2(30f, 20f);
+        content.offsetMax = new Vector2(-30f, -26f);
+        x.SetAsLastSibling();
 
         win.group.alpha = 0f;
         rt.gameObject.SetActive(false);
         return win;
     }
 
-    private static Text FormLabel(Transform parent, string text, float y)
+    private static void FormLabel(Transform parent, string text, float x, float y)
     {
-        Text t = Txt(parent, "Label_" + text, text, 13, TextMuted);
-        Place(t.rectTransform, new Vector2(0f, 1f), new Vector2(0f, y), new Vector2(472f, 20f));
-        return t;
+        Text t = Body(parent, "Label_" + text, text, 21, InkSoft);
+        Place(t.rectTransform, new Vector2(0f, 1f), new Vector2(x, y), new Vector2(400f, 28f));
     }
 
-    private static void SettingRow(RectTransform box, string label, int index, out ShellCycler cycler, out Text labelText)
+    private static void SettingRow(RectTransform box, string label, float y, out ShellCycler cycler, out Text labelText)
     {
-        const float rowH = 65f;
-        float y = -index * rowH;
-        labelText = Txt(box, "Label_" + label, label, 15, TextMain);
-        Place(labelText.rectTransform, new Vector2(0f, 1f), new Vector2(18f, y - 20f), new Vector2(220f, 24f));
-        cycler = Cycler(box, label, new Vector2(-12f, y - 12f), 240f, rightAligned: true);
+        labelText = Title(box, "Label_" + label, label, 28, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(labelText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, y - 12f), new Vector2(390f, 40f));
+        cycler = Cycler(box, label, Vector2.one, new Vector2(0f, y), 350f);
     }
 
-    private static ShellCycler Cycler(Transform parent, string name, Vector2 pos, float width, bool rightAligned = false)
+    private static ShellCycler Cycler(Transform parent, string name, Vector2 anchor, Vector2 pos, float width)
     {
-        RectTransform rt = Place(R("Cycler_" + name, parent),
-                                 rightAligned ? Vector2.one : new Vector2(0f, 1f), pos, new Vector2(width, 40f));
+        RectTransform rt = Place(R("Cycler_" + name, parent), anchor, pos, new Vector2(width, 62f));
         var cy = rt.gameObject.AddComponent<ShellCycler>();
-        Img(rt, FieldBg, r6, onSelf: true);
+        RectTransform mid = Stretch(R("Back", rt));
+        mid.offsetMin = new Vector2(30f, 3f); mid.offsetMax = new Vector2(-30f, -3f);
+        Img(mid, Color.white, paperRow, onSelf: true);
 
-        cy.previousButton = Ghost(rt, "Previous", "‹", 24, TextMain, out _);
-        Place((RectTransform)cy.previousButton.transform, new Vector2(0f, 0.5f), new Vector2(4f, 0f), new Vector2(34f, 32f));
-        cy.nextButton = Ghost(rt, "Next", "›", 24, TextMain, out _);
-        Place((RectTransform)cy.nextButton.transform, new Vector2(1f, 0.5f), new Vector2(-4f, 0f), new Vector2(34f, 32f));
-        cy.valueText = Txt(rt, "Value", "Normal", 15, TextMain, TextAnchor.MiddleCenter);
+        cy.previousButton = IconButton(rt, "Previous", "Left", "Orange");
+        Place((RectTransform)cy.previousButton.transform, new Vector2(0f, 0.5f), Vector2.zero, new Vector2(60f, 60f));
+        cy.nextButton = IconButton(rt, "Next", "Right", "Orange");
+        Place((RectTransform)cy.nextButton.transform, new Vector2(1f, 0.5f), Vector2.zero, new Vector2(60f, 60f));
+        cy.valueText = Title(rt, "Value", "Normal", 26, 0f, Ink);
         Stretch(cy.valueText.rectTransform);
-        cy.valueText.rectTransform.offsetMin = new Vector2(42f, 0f);
-        cy.valueText.rectTransform.offsetMax = new Vector2(-42f, 0f);
+        cy.valueText.rectTransform.offsetMin = new Vector2(64f, 0f);
+        cy.valueText.rectTransform.offsetMax = new Vector2(-64f, 0f);
         return cy;
     }
 
     // ══════════════════════════════════════════════════════════════════════
-    //  Loading screen prefab
+    //  Farm look: pieces
     // ══════════════════════════════════════════════════════════════════════
 
-    private static void BuildLoadingScreenPrefab()
+    /// <summary>The farm picture, always covering its parent whatever the screen shape.</summary>
+    private static Image FarmPicture(Transform parent, out AspectRatioFitter fitter)
     {
-        Directory.CreateDirectory(PrefabDir);
-
-        GameObject go = NewCanvas("LoadingScreen", 300);   // above the OS shell (250)
-        var ls = go.AddComponent<LoadingScreenController>();
-        ls.group = go.AddComponent<CanvasGroup>();
-
-        RectTransform bg = Stretch(R("Background", go.transform));
-        Img(bg, Bg, null, raycast: true, onSelf: true);
-
-        RectTransform logo = Place(R("Logo", go.transform), new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(900f, 170f));
-        Text logoText = Txt(logo, "Text", LogoRichText(), 112, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Stretch(logoText.rectTransform);
-
-        RectTransform prog = Place(R("Progress", go.transform), new Vector2(0.5f, 0.5f), new Vector2(0f, -70f), new Vector2(440f, 60f));
-        ls.barFill = ProgressBar(prog, out ls.statusLabel);
-        ls.statusLabel.text = "Loading world…";
-
-        ls.percentLabel = Txt(prog, "Percent", "0%", 14, TextMuted, TextAnchor.MiddleLeft);
-        ls.percentLabel.rectTransform.anchorMin = ls.percentLabel.rectTransform.anchorMax = new Vector2(1f, 1f);
-        ls.percentLabel.rectTransform.pivot = new Vector2(0f, 0.5f);
-        ls.percentLabel.rectTransform.anchoredPosition = new Vector2(14f, -2f);
-        ls.percentLabel.rectTransform.sizeDelta = new Vector2(60f, 20f);
-
-        ls.worldLabel = Txt(go.transform, "World", "Island of Bolts  ·  1,840 blocks to rebuild", 15, TextMuted, TextAnchor.MiddleCenter);
-        Place(ls.worldLabel.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 60f), new Vector2(800f, 24f));
-
-        PrefabUtility.SaveAsPrefabAsset(go, PrefabFile);
-        Object.DestroyImmediate(go);
+        RectTransform rt = Stretch(R("Background", parent));
+        Image img = Img(rt, Color.white, farm, onSelf: true);
+        fitter = rt.gameObject.AddComponent<AspectRatioFitter>();
+        fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+        fitter.aspectRatio = 16f / 9f;
+        return img;
     }
+
+    /// <summary>The wooden FarmOS sign, on ropes when it hangs from the top of the screen.</summary>
+    private static RectTransform Sign(Transform parent, Vector2 anchor, Vector2 pos, bool hanging)
+    {
+        RectTransform rt = Place(R("Sign", parent), anchor, pos, new Vector2(520f, 190f));
+        if (hanging)
+            foreach (float x in new[] { 92f, 414f })
+            {
+                RectTransform rp = Place(R("Rope", rt), new Vector2(0f, 1f), new Vector2(x, 74f), new Vector2(14f, 86f));
+                Img(rp, Color.white, rope, onSelf: true);
+            }
+        RectTransform plank = Stretch(R("Plank", rt));
+        Board(plank);
+        Text t = Title(plank, "Text", "FarmOS", 128, 8.5f, Gold);
+        t.GetComponent<TextOutline>().drop = 8f;
+        Stretch(t.rectTransform).offsetMin = new Vector2(0f, 16f);
+        return rt;
+    }
+
+    private static void Board(RectTransform rt)
+    {
+        Img(rt, Color.white, wood, raycast: true, onSelf: true);
+        Drop(rt.gameObject, 12f);
+    }
+
+    private static RectTransform Bar(Transform parent, Vector2 anchor, Vector2 pos, Vector2 size, out Text percent)
+    {
+        RectTransform rt = Place(R("Bar", parent), anchor, pos, size);
+        Img(rt, Color.white, track, onSelf: true);
+        RectTransform area = Stretch(R("Area", rt), 8f);
+        RectTransform f = R("Fill", area);
+        f.anchorMin = Vector2.zero; f.anchorMax = new Vector2(0.35f, 1f);
+        f.offsetMin = f.offsetMax = Vector2.zero;
+        Img(f, Color.white, fill, onSelf: true);
+        percent = Title(rt, "Percent", "", 28, 3.5f, Color.white);
+        Stretch(percent.rectTransform);
+        return f;
+    }
+
+    private static Sprite ButtonSprite(string colour, bool small) => Farm((small ? "BtnSmall" : "Btn") + colour, small ? 38 : 58);
+    private static Sprite Icon(string name) => Farm("Icon" + name, 0);
+
+    /// <summary>A chunky button. Light ones get dark text, the coloured ones white text with an outline.</summary>
+    private static Button Chunky(Transform parent, string name, string label, string colour, int size,
+                                 bool small = false, float inset = -1f)
+    {
+        RectTransform rt = R(name, parent);
+        Image img = Img(rt, Color.white, ButtonSprite(colour, small), raycast: true, onSelf: true);
+        Drop(rt.gameObject, small ? 6f : 9f);
+        Button b = Tint(rt.gameObject.AddComponent<Button>(), img);
+        rt.gameObject.AddComponent<ButtonBounce>();
+        if (label == null) return b;
+
+        bool light = colour == "Cream";
+        Text t = Title(rt, "Label", label, size, light ? 0f : Mathf.Max(3f, size * 0.1f), light ? Ink : Color.white,
+                       inset >= 0f ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter);
+        Stretch(t.rectTransform);
+        t.rectTransform.offsetMin = new Vector2(Mathf.Max(0f, inset), small ? 6f : 9f);   // centred on the face, not the lip
+        return b;
+    }
+
+    private static Button IconButton(Transform parent, string name, string icon, string colour, float size = 30f)
+    {
+        Button b = Chunky(parent, name, null, colour, 0, small: true);
+        RectTransform i = Place(R("Icon", b.transform), new Vector2(0.5f, 0.5f), new Vector2(0f, 3f), new Vector2(size, size));
+        Img(i, Color.white, Icon(icon), onSelf: true);
+        return b;
+    }
+
+    private static void ButtonIcon(Button b, string icon, float x, float size, float lift)
+    {
+        RectTransform i = Place(R("Icon", b.transform), new Vector2(0f, 0.5f), new Vector2(x, lift), new Vector2(size, size));
+        Img(i, Color.white, Icon(icon), onSelf: true);
+    }
+
+    /// <summary>An underlined text button.</summary>
+    private static Button Link(Transform parent, string name, string label, Vector2 pos, out Text text)
+    {
+        RectTransform rt = Place(R(name, parent), new Vector2(0.5f, 1f), pos, new Vector2(460f, 46f));
+        Img(rt, new Color(0f, 0f, 0f, 0f), null, raycast: true, onSelf: true);
+        text = Body(rt, "Label", label, 24, FarmUI.Hex("#3A1E0C"), TextAnchor.MiddleCenter);
+        Stretch(text.rectTransform);
+        var b = rt.gameObject.AddComponent<Button>();
+        b.targetGraphic = text;
+        ColorBlock c = b.colors;
+        c.highlightedColor = c.pressedColor = new Color(1f, 1f, 1f, 0.65f);
+        c.selectedColor = Color.white;
+        b.colors = c;
+        rt.gameObject.AddComponent<ButtonBounce>();
+        return b;
+    }
+
+    private static InputField Input(Transform parent, string name, string placeholder, bool password = false)
+    {
+        RectTransform rt = R(name, parent);
+        Image bg = Img(rt, Color.white, field, raycast: true, onSelf: true);
+        RectTransform area = Stretch(R("TextArea", rt));
+        area.offsetMin = new Vector2(20f, 6f);
+        area.offsetMax = new Vector2(-20f, -8f);
+        area.gameObject.AddComponent<RectMask2D>();
+
+        Text ph = Body(area, "Placeholder", placeholder, 24, FarmUI.Hex("#8A6A45"));
+        Stretch(ph.rectTransform);
+        Text txt = Body(area, "Text", "", 24, Ink);
+        Stretch(txt.rectTransform);
+        txt.supportRichText = false;
+
+        var f = rt.gameObject.AddComponent<InputField>();
+        f.targetGraphic = bg;
+        f.transition = Selectable.Transition.None;
+        f.textComponent = txt;
+        f.placeholder = ph;
+        f.customCaretColor = true;
+        f.caretColor = Ink;
+        f.caretWidth = 3;
+        f.selectionColor = new Color(0.96f, 0.65f, 0.17f, 0.45f);
+        f.lineType = InputField.LineType.SingleLine;
+        if (password)
+        {
+            f.contentType = InputField.ContentType.Password;
+            f.asteriskChar = '•';
+        }
+        return f;
+    }
+
+    private static Text Title(Transform parent, string name, string text, int size, float outline, Color color,
+                              TextAnchor anchor = TextAnchor.MiddleCenter)
+    {
+        Text t = Txt(parent, name, text, size, color, anchor);
+        t.font = title;
+        if (outline > 0f)
+        {
+            var o = t.gameObject.AddComponent<TextOutline>();
+            o.color = Ink;
+            o.width = outline;
+        }
+        return t;
+    }
+
+    private static Text Body(Transform parent, string name, string text, int size, Color color,
+                             TextAnchor anchor = TextAnchor.MiddleLeft)
+    {
+        Text t = Txt(parent, name, text, size, color, anchor);
+        t.font = body;
+        return t;
+    }
+
+    /// <summary>For text a player types: shrinks to its box instead of running out of it.</summary>
+    private static void FitText(Text t, int min)
+    {
+        t.resizeTextForBestFit = true;
+        t.resizeTextMinSize = min;
+        t.resizeTextMaxSize = t.fontSize;
+        t.horizontalOverflow = HorizontalWrapMode.Wrap;
+        t.verticalOverflow = VerticalWrapMode.Truncate;
+    }
+
+    /// <summary>The hard shadow under boards and buttons.</summary>
+    private static void Drop(GameObject go, float distance)
+    {
+        var s = go.AddComponent<Shadow>();
+        s.effectColor = DropEdge;
+        s.effectDistance = new Vector2(0f, -distance);
+    }
+
+    private static Button Tint(Button b, Graphic target)
+    {
+        b.targetGraphic = target;
+        ColorBlock c = b.colors;
+        c.normalColor = c.selectedColor = Color.white;
+        c.highlightedColor = Color.white;
+        c.pressedColor = new Color(0.9f, 0.88f, 0.85f, 1f);
+        c.disabledColor = new Color(0.75f, 0.72f, 0.68f, 0.8f);
+        c.fadeDuration = 0.06f;
+        b.colors = c;
+        return b;
+    }
+
+    private static void LoadArt()
+    {
+        title = AssetDatabase.LoadAssetAtPath<Font>(FarmDir + "/LilitaOne-Regular.ttf");
+        body  = AssetDatabase.LoadAssetAtPath<Font>(FarmDir + "/Nunito-ExtraBold.ttf");
+        farm     = ImportSprite(FarmDir + "/FarmBackground.jpg", 0);
+        wood     = Farm("Wood", 72);
+        paper    = Farm("Paper", 52);
+        paperRow = Farm("PaperRow", 40);
+        field    = Farm("Field", 40);
+        pill     = Farm("Pill", 84);
+        track    = Farm("Track", 42);
+        fill     = Farm("Fill", 28);
+        rope     = Farm("Rope", 16);
+        codeBox  = Farm("CodeBox", 28);
+
+        Directory.CreateDirectory(SpriteDir);
+        r2     = RoundedSprite("Rounded2", 2);
+        r6     = RoundedSprite("Rounded6", 6);
+        r10    = RoundedSprite("Rounded10", 10);
+        r14    = RoundedSprite("Rounded14", 14);
+        circle = CircleSprite("Circle", 128);
+        // No battery: battery outline + nub, struck through.
+        noBatteryIcon = IconSprite("NoBatteryIcon", 128, (x, y) =>
+        {
+            float b = RectStroke(x, y, 14f, 38f, 102f, 90f, 8f);
+            float nub = x >= 104f && x <= 114f && y >= 54f && y <= 74f ? 1f : 0f;
+            float slash = Segment(x, y, new Vector2(18f, 18f), new Vector2(110f, 110f), 9f);
+            return Mathf.Max(Mathf.Max(b, nub), slash);
+        });
+    }
+
+    /// <summary>Farm art is drawn at twice its on-screen size, so it stays sharp at 1440p and 4K.</summary>
+    private static Sprite Farm(string name, int border) => ImportSprite($"{FarmDir}/{name}.png", border, 200f);
 
     // ══════════════════════════════════════════════════════════════════════
     //  Element helpers
     // ══════════════════════════════════════════════════════════════════════
+
+    private static GameObject NewCanvas(string name, int sortingOrder)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Canvas),
+                                typeof(CanvasScaler), typeof(GraphicRaycaster));
+        var canvas = go.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = sortingOrder;
+        var scaler = go.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
+        return go;
+    }
 
     private static string LogoRichText()
     {
@@ -1001,22 +1019,6 @@ public static class OSShellBuilder
         return bar;
     }
 
-    private static void Divider(Transform parent, float y, float inset)
-    {
-        RectTransform div = R("Divider", parent);
-        div.anchorMin = new Vector2(0f, 1f); div.anchorMax = Vector2.one; div.pivot = new Vector2(0.5f, 1f);
-        div.offsetMin = new Vector2(inset, y - 1f); div.offsetMax = new Vector2(-inset, y);
-        Img(div, Separator, null, onSelf: true);
-    }
-
-    private static void Avatar(Transform parent, string name, Vector2 anchor, Vector2 pos, float size)
-    {
-        RectTransform avatar = Place(R(name, parent), anchor, pos, new Vector2(size, size));
-        Img(avatar, Surface, circle, onSelf: true);
-        RectTransform person = Stretch(R("PersonIcon", avatar), size * 0.25f);
-        Img(person, TextMain, personIcon, onSelf: true);
-    }
-
     private static Image Img(Transform t, Color color, Sprite sprite, bool raycast = false, bool onSelf = false)
     {
         GameObject go = onSelf ? t.gameObject : R("Image", t).gameObject;
@@ -1048,45 +1050,6 @@ public static class OSShellBuilder
         return t;
     }
 
-    private static Button AddTint(Button btn, Graphic target)
-    {
-        btn.targetGraphic = target;
-        ColorBlock c = btn.colors;
-        c.normalColor = Color.white;
-        c.highlightedColor = new Color(1.18f, 1.18f, 1.18f, 1f);
-        c.pressedColor = new Color(0.88f, 0.88f, 0.88f, 1f);
-        c.selectedColor = Color.white;
-        c.fadeDuration = 0.08f;
-        btn.colors = c;
-        return btn;
-    }
-
-    private static Button Btn(Transform parent, string name, string label, int size, Color bg, Color fg,
-                              Sprite sprite, out Text labelText, FontStyle style = FontStyle.Normal)
-    {
-        RectTransform rt = R(name, parent);
-        Image img = Img(rt, bg, sprite, raycast: true, onSelf: true);
-        Button btn = AddTint(rt.gameObject.AddComponent<Button>(), img);
-        labelText = Txt(rt, "Label", label, size, fg, TextAnchor.MiddleCenter, style);
-        Stretch(labelText.rectTransform);
-        return btn;
-    }
-
-    /// <summary>The one green button in a place (GNOME's "suggested action").</summary>
-    private static Button Primary(Transform parent, string name, string label, Vector2 size)
-    {
-        Button b = Btn(parent, name, label, 15, FarmUI.Accent, OnAccent, r6, out _, FontStyle.Bold);
-        ((RectTransform)b.transform).sizeDelta = size;
-        return b;
-    }
-
-    private static Button Secondary(Transform parent, string name, string label, Vector2 size)
-    {
-        Button b = Btn(parent, name, label, 15, SecondaryBg, TextMain, r6, out _);
-        ((RectTransform)b.transform).sizeDelta = size;
-        return b;
-    }
-
     /// <summary>Transparent button that shows a faint highlight on hover.</summary>
     private static Button Ghost(Transform parent, string name, string label, int size, Color fg, out Text labelText)
     {
@@ -1107,118 +1070,11 @@ public static class OSShellBuilder
         return btn;
     }
 
-    private static Button IconButton(Transform parent, string name, Sprite icon)
-    {
-        Button b = Ghost(parent, name, "", 1, Color.clear, out Text unused);
-        Object.DestroyImmediate(unused.gameObject);
-        RectTransform iconRt = Stretch(R("Icon", b.transform));
-        iconRt.offsetMin = new Vector2(8f, 5f); iconRt.offsetMax = new Vector2(-8f, -5f);
-        Image img = Img(iconRt, TextMain, icon, onSelf: true);
-        img.preserveAspect = true;
-        return b;
-    }
-
-    private static InputField Field(Transform parent, string name, string placeholder, bool password = false,
-                                    Color? bg = null)
-    {
-        RectTransform rt = R(name, parent);
-        Image bgImg = Img(rt, bg ?? FieldBg, r6, raycast: true, onSelf: true);
-        var outline = rt.gameObject.AddComponent<Outline>();
-        outline.effectColor = new Color(1f, 1f, 1f, 0.08f);
-        outline.effectDistance = new Vector2(1f, -1f);
-
-        RectTransform area = Stretch(R("TextArea", rt));
-        area.offsetMin = new Vector2(14f, 6f);
-        area.offsetMax = new Vector2(-14f, -6f);
-        area.gameObject.AddComponent<RectMask2D>();
-
-        Text ph = Txt(area, "Placeholder", placeholder, 16, TextMuted, TextAnchor.MiddleLeft);
-        Stretch(ph.rectTransform);
-        Text txt = Txt(area, "Text", "", 16, TextMain);
-        Stretch(txt.rectTransform);
-        txt.supportRichText = false;
-
-        var field = rt.gameObject.AddComponent<InputField>();
-        field.targetGraphic = bgImg;
-        field.textComponent = txt;
-        field.placeholder = ph;
-        field.caretColor = FarmUI.Accent;
-        field.customCaretColor = true;
-        field.selectionColor = new Color(FarmUI.Accent.r, FarmUI.Accent.g, FarmUI.Accent.b, 0.3f);
-        field.lineType = InputField.LineType.SingleLine;
-        if (password)
-        {
-            field.contentType = InputField.ContentType.Password;
-            field.asteriskChar = '•';
-        }
-        return field;
-    }
-
     private static void Elevate(GameObject go)
     {
         var s = go.AddComponent<Shadow>();
         s.effectColor = new Color(0f, 0f, 0f, 0.45f);
         s.effectDistance = new Vector2(0f, -6f);
-    }
-
-    private static void LeftAlign(Text label, float inset)
-    {
-        label.alignment = TextAnchor.MiddleLeft;
-        label.rectTransform.offsetMin = new Vector2(inset, 0f);
-    }
-
-    private static void EnsureEventSystem()
-    {
-        if (Object.FindFirstObjectByType<EventSystem>() != null) return;
-        var es = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
-        Undo.RegisterCreatedObjectUndo(es, "Create EventSystem");
-    }
-
-    // ══════════════════════════════════════════════════════════════════════
-    //  Sprite assets
-    // ══════════════════════════════════════════════════════════════════════
-
-    private static void LoadSprites()
-    {
-        Directory.CreateDirectory(SpriteDir);
-        r2        = RoundedSprite("Rounded2", 2);
-        r6        = RoundedSprite("Rounded6", 6);
-        r10       = RoundedSprite("Rounded10", 10);
-        r14       = RoundedSprite("Rounded14", 14);
-        circle    = CircleSprite("Circle", 128);
-        wallpaper = GradientSprite("Wallpaper", FarmUI.Hex("#13291F"), FarmUI.Hex("#081018"));
-
-        // Person: head ring + shoulders arc (Ubuntu's avatar glyph).
-        personIcon = IconSprite("PersonIcon", 128, (x, y) =>
-        {
-            float head = Stroke(Vector2.Distance(new Vector2(x, y), new Vector2(64f, 84f)), 22f, 7f);
-            float shoulders = y > 20f
-                ? Stroke(Vector2.Distance(new Vector2(x, y), new Vector2(64f, 6f)), 44f, 7f)
-                : 0f;
-            return Mathf.Max(head, shoulders);
-        });
-
-        // Power: ring with a gap at the top + a vertical bar through the gap.
-        powerIcon = IconSprite("PowerIcon", 128, (x, y) =>
-        {
-            Vector2 d = new Vector2(x - 64f, y - 58f);
-            float angle = Mathf.Abs(Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg);   // 0 = straight up
-            float ring = angle > 38f ? Stroke(d.magnitude, 42f, 11f) : 0f;
-            float barDist = y < 64f ? Vector2.Distance(new Vector2(x, y), new Vector2(64f, 64f))
-                          : y > 116f ? Vector2.Distance(new Vector2(x, y), new Vector2(64f, 116f))
-                          : Mathf.Abs(x - 64f);
-            float bar = Mathf.Clamp01(5.5f - barDist + 0.5f);
-            return Mathf.Max(ring, bar);
-        });
-
-        // No battery: battery outline + nub, struck through.
-        noBatteryIcon = IconSprite("NoBatteryIcon", 128, (x, y) =>
-        {
-            float body = RectStroke(x, y, 14f, 38f, 102f, 90f, 8f);
-            float nub = x >= 104f && x <= 114f && y >= 54f && y <= 74f ? 1f : 0f;
-            float slash = Segment(x, y, new Vector2(18f, 18f), new Vector2(110f, 110f), 9f);
-            return Mathf.Max(Mathf.Max(body, nub), slash);
-        });
     }
 
     /// <summary>Anti-aliased coverage of a rectangle outline (Chebyshev distance, so square corners).</summary>
@@ -1234,9 +1090,6 @@ public static class OSShellBuilder
         float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
         return Mathf.Clamp01(w * 0.5f - Vector2.Distance(p, a + ab * t) + 0.5f);
     }
-
-    /// <summary>Anti-aliased coverage of a ring of radius r and thickness w at distance d from its centre.</summary>
-    private static float Stroke(float d, float r, float w) => Mathf.Clamp01(w * 0.5f - Mathf.Abs(d - r) + 0.5f);
 
     private static Sprite IconSprite(string name, int size, System.Func<float, float, float> alpha)
     {
@@ -1290,23 +1143,6 @@ public static class OSShellBuilder
         return ImportSprite(path, 0);
     }
 
-    private static Sprite GradientSprite(string name, Color top, Color bottom)
-    {
-        string path = $"{SpriteDir}/{name}.png";
-        if (!File.Exists(path))
-        {
-            const int h = 256;
-            var tex = new Texture2D(4, h, TextureFormat.RGBA32, false);
-            for (int y = 0; y < h; y++)
-            {
-                Color c = Color.Lerp(bottom, top, Mathf.SmoothStep(0f, 1f, y / (float)(h - 1)));
-                for (int x = 0; x < 4; x++) tex.SetPixel(x, y, c);
-            }
-            WritePng(tex, path);
-        }
-        return ImportSprite(path, 0);
-    }
-
     private static void WritePng(Texture2D tex, string path)
     {
         tex.Apply();
@@ -1315,7 +1151,7 @@ public static class OSShellBuilder
         AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
     }
 
-    private static Sprite ImportSprite(string path, int border)
+    private static Sprite ImportSprite(string path, int border, float pixelsPerUnit = 100f)
     {
         var imp = (TextureImporter)AssetImporter.GetAtPath(path);
         bool changed = imp.textureType != TextureImporterType.Sprite;
@@ -1323,7 +1159,8 @@ public static class OSShellBuilder
         var settings = new TextureImporterSettings();
         imp.ReadTextureSettings(settings);
         var wanted = new Vector4(border, border, border, border);
-        if (settings.spriteBorder != wanted || settings.spriteMeshType != SpriteMeshType.FullRect) changed = true;
+        if (settings.spriteBorder != wanted || settings.spriteMeshType != SpriteMeshType.FullRect
+            || !Mathf.Approximately(settings.spritePixelsPerUnit, pixelsPerUnit)) changed = true;
 
         if (changed)
         {
@@ -1331,6 +1168,7 @@ public static class OSShellBuilder
             imp.ReadTextureSettings(settings);
             settings.spriteMode = (int)SpriteImportMode.Single;
             settings.spriteBorder = wanted;
+            settings.spritePixelsPerUnit = pixelsPerUnit;
             settings.spriteMeshType = SpriteMeshType.FullRect;
             settings.mipmapEnabled = false;
             settings.alphaIsTransparency = true;

@@ -1,8 +1,7 @@
 // FarmOS — the laptop apps' host inside the OS shell.
 //
-// The laptop used to be its own full-screen desktop (wallpaper, taskbar, start
-// menu) toggled with Tab. It is now the in-game mode of the OS shell (Esc),
-// so this class no longer builds any UI. It keeps the API the apps already use
+// The laptop (L in a world) is part of the OS shell, so this class builds no
+// desktop of its own. It keeps the API the apps already use
 // (Ensure / CreateWindow / OpenApp / WindowLayer) and puts their windows in the
 // shell's window layer, and it owns the two laptop-only behaviours:
 //   • dock toggling per app (open → bring forward → minimise),
@@ -21,8 +20,8 @@ namespace FarmOS.OS
     {
         public static FarmDesktop Instance { get; private set; }
 
-        /// <summary>True while the in-game desktop is on screen.</summary>
-        public bool IsOpen => PauseMenu.IsOpen;
+        /// <summary>True while the laptop is on screen.</summary>
+        public bool IsOpen => PauseMenu.IsLaptopOpen;
 
         public RectTransform WindowLayer => shell.desktop.windowLayer;
 
@@ -122,8 +121,8 @@ namespace FarmOS.OS
 
         // ── Laptop on/off (kept for old callers) ────────────────────────
         public void Toggle() { if (IsOpen) Close(); else Open(); }
-        public void Open()   => PauseMenu.Instance?.SetOpen(true);
-        public void Close()  => PauseMenu.Instance?.SetOpen(false);
+        public void Open()   => PauseMenu.Instance?.OpenLaptop();
+        public void Close()  => PauseMenu.Instance?.Close();
 
         // ── Battery ─────────────────────────────────────────────────────
         private void Update()
