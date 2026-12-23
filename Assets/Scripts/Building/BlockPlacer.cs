@@ -161,6 +161,9 @@ public class BlockPlacer : NetworkBehaviour
         if (refund != null && block.definition != null && refund.ServerAdd(block.definition, 1) > 0)
             return;   // inventory full: leave the block in place
 
+        // Its cells or canisters come along, in creative too: they are contents, not the block.
+        PowerManager.ServerEmptySupplies(block, GetSenderInventory(sender));
+
         RemoveBlock(block, refund, alreadyRefunded: true);
     }
 
@@ -427,6 +430,9 @@ public class BlockPlacer : NetworkBehaviour
 
         if (refund != null && !alreadyRefunded && block.definition != null)
             refund.ServerAdd(block.definition, 1);
+
+        // Smashed by a bot, or anything else that isn't a player picking it up.
+        PowerManager.ServerEmptySupplies(block, refund);
 
         Construct host = block.construct;
         Vector3Int cell = block.cell;

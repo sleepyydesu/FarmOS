@@ -36,6 +36,9 @@
 // burns - the onboard tank is deliberately small so a machine that has to run
 // for a while still wants a tank.
 //
+// A slot holds up to 20 spare FUEL CANISTERS (F, then FUEL CANS). They are used
+// when no wired tank has fuel.
+//
 // The onboard tank is measured in ENERGY, not litres, and a fluid tank is
 // measured in litres. FluidDefinition.energyPerUnit converts between them, which
 // is what lets one engine burn crude, diesel and anything added later at
@@ -44,8 +47,30 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-public class EngineBlock : VehiclePart
+public class EngineBlock : VehiclePart, ISupplyHolder
 {
+    private CanisterStore cans;
+    /// <summary>Spare Fuel Canisters: the next one is opened when the onboard tank runs dry.</summary>
+    public CanisterStore Cans => cans ??= MakeCans();
+
+    private CanisterStore MakeCans()
+    {
+        var c = new CanisterStore();
+        c.Changed += () => StorageManager.Instance?.ServerNotifyChanged(GetComponent<FishNet.Object.NetworkObject>());
+        return c;
+    }
+
+    /// <summary>What the engine's window shows: canisters here, cells in an electric engine.</summary>
+    public virtual IItemContainer Supplies => Cans;
+
+    public virtual void TakeSupplies(List<(ItemDefinition item, int count)> into)
+    {
+        ItemStack s = Cans.GetSlot(0);
+        if (s == null) return;
+        into.Add((s.item, s.amount));
+        Cans.SetSlot(0, null);
+    }
+
     [Header("Engine")]
     [Tooltip("Total drive force (N) split across all driven axles at full throttle. Acts as a CAP - actual force scales with vehicle mass (see targetAccel).")]
     [Min(0f)] public float enginePower = 9000f;
@@ -94,6 +119,9 @@ public class EngineBlock : VehiclePart
     /// <summary>Client-side mirror (via VehicleManager broadcast) for the F-menu.</summary>
     public void SetInternalFuelClient(float value) =>
         internalFuel = Mathf.Clamp(value, 0f, internalFuelCapacity);
+
+    /// <summary>False for engines that don't run on a fluid: no canister, no fluid tank.</summary>
+    public virtual bool BurnsFluid => true;
 
     public override bool CanConnectTo(VehiclePart other) =>
         base.CanConnectTo(other) &&
@@ -269,11 +297,14 @@ public class EngineBlock : VehiclePart
     /// that tank topped up from connected fluid tanks as it goes. Returns false
     /// only when there is nothing burnable left anywhere.
     /// </summary>
-    bool ConsumeFuel(float amount, float dt)
+    protected virtual bool ConsumeFuel(float amount, float dt)
     {
         TopUpFromTanks(dt);
 
-        if (amount <= 0f) return internalFuel > 0f || HasAnyTankFuel();
+        if (internalFuel < amount && Cans.Count > 0 && !HasAnyTankFuel())
+            internalFuel = Mathf.Min(internalFuelCapacity, internalFuel + Cans.OpenOne());
+
+        if (amount <= 0f) return internalFuel > 0f || Cans.Count > 0 || HasAnyTankFuel();
 
         float burned = Mathf.Min(internalFuel, amount);
         internalFuel -= burned;
@@ -360,7 +391,7 @@ public class EngineBlock : VehiclePart
     }
 
     /// <summary>Name of the fuel currently reaching this engine, for the F-menu.</summary>
-    public string CurrentFuelName
+    public virtual string CurrentFuelName
     {
         get
         {
@@ -377,7 +408,7 @@ public class EngineBlock : VehiclePart
     private float lastBroadcast = float.MinValue;
     private float nextBroadcastTime;
 
-    void Update()
+    protected virtual void Update()
     {
         if (!IsServer || VehicleManager.Instance == null) return;
         if (Time.time < nextBroadcastTime) return;

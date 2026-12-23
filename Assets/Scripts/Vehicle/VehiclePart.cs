@@ -31,7 +31,8 @@ public abstract class VehiclePart : BaseBlock
     /// Whether two parts may be wired together: any two parts of the SAME
     /// creation, however far apart — the chassis, everything jointed to it
     /// through bearings and suspensions, all of it. Parts on different
-    /// creations never connect.
+    /// creations never connect, and a wire comes out when its two ends stop
+    /// being one creation (VehicleManager.CutLooseWires).
     ///
     /// Creation membership (ParentMount / CreationRoot) only exists on the
     /// server, so a pure client answers true and lets the server decide; on a
@@ -46,13 +47,11 @@ public abstract class VehiclePart : BaseBlock
         if (ca == null || cb == null) return false;
         if (ca == cb) return true;
 
+        // Walked through the bearings themselves, not the hierarchy container:
+        // a piece that broke off can still sit in the old container. Mounts keep
+        // their child on a lift too, where the joints are down.
         Construct ra = CreationRoot.RootConstructOf(ca);
-        Construct rb = CreationRoot.RootConstructOf(cb);
-        if (ra != null && ra == rb) return true;
-
-        // Same container is the same creation even if a joint is currently
-        // down (e.g. while held on a lift, when no joints exist).
-        return ca.creation != null && ca.creation == cb.creation;
+        return ra != null && ra == CreationRoot.RootConstructOf(cb);
     }
 
     /// <summary>

@@ -357,7 +357,10 @@ namespace FarmOS.OS.Apps
 
         private void StopDrone()
         {
-            if (boundDrone != null) boundDrone.StopScript();
+            // The picked drone, unless only the last one started is running.
+            DroneController drone = SelectedDevice();
+            if (drone == null || !drone.IsRunning) drone = boundDrone;
+            if (drone != null) drone.StopScript();
         }
 
         private void BindDrone(DroneController drone)
@@ -499,7 +502,9 @@ namespace FarmOS.OS.Apps
                     ? "no device"
                     : (owned.Count > 1 ? $"{d.droneName}  ({deviceIndex % owned.Count + 1}/{owned.Count})" : d.droneName);
 
-            if (boundDrone != null && boundDrone.IsRunning) d = boundDrone;   // show the running one
+            // A drone that carried on after loading was not started from here: listen to it too.
+            if (d != null && d.IsRunning && (boundDrone == null || !boundDrone.IsRunning)) BindDrone(d);
+            if (boundDrone != null && boundDrone.IsRunning && (d == null || !d.IsRunning)) d = boundDrone;   // show the running one
 
             if (d != null)
             {

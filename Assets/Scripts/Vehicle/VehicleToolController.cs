@@ -55,6 +55,8 @@ public class VehicleToolController : MonoBehaviour
     [Tooltip("Pumps.")]
     public Color pumpColor = new(0.95f, 0.85f, 0.3f);
     public Color suspensionColor = new(0.8f, 0.45f, 1f);
+    [Tooltip("Everything on the power network.")]
+    public Color powerColor = new(1f, 0.8f, 0.1f);
     [Tooltip("Switches and buttons.")]
     public Color controlColor = new(1f, 0.95f, 0.35f);
 
@@ -317,6 +319,7 @@ public class VehicleToolController : MonoBehaviour
         FluidPumpBlock => pumpColor,
         SuspensionBlock => suspensionColor,
         ControlBlock => controlColor,
+        IPowerNode => powerColor,
         _ => pointColor,
     };
 

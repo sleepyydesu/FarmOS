@@ -192,7 +192,7 @@ public static class UIKit
         layout.spacing = spacing;
         layout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
         layout.constraintCount = columns;
-        layout.childAlignment = TextAnchor.UpperCenter;
+        layout.childAlignment = TextAnchor.UpperLeft;   // a short row starts at the left
         layout.padding = new RectOffset(0, 0, 0, 0);
 
         // Content height follows the rows, so the bar appears exactly when the

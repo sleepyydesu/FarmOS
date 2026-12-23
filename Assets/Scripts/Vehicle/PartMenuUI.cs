@@ -78,7 +78,9 @@ public class PartMenuUI : MonoBehaviour
             EngineBlock => 210,
             FluidPortBlock => 300,
             FluidTankBlock => 250,
-            FluidPumpBlock => 170,
+            FluidPumpBlock => 200,
+            DieselGeneratorBlock => 230,
+            PowerBlock => 180,
             _ => 140,
         };
         Rect rect = new((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
@@ -95,6 +97,7 @@ public class PartMenuUI : MonoBehaviour
             case FluidPortBlock port: DrawPort(port); break;
             case FluidTankBlock tank: DrawTank(tank); break;
             case FluidPumpBlock pump: DrawPump(pump); break;
+            case PowerBlock power: DrawPower(power); break;
             default:
                 GUILayout.Label(target.name);
                 break;
@@ -241,10 +244,59 @@ public class PartMenuUI : MonoBehaviour
         GUILayout.Space(4);
         GUILayout.Label($"Status: {pump.Status}");
         GUILayout.Label($"Rate: {pump.pumpRate:0}/s   Reach: {pump.reach:0}m");
+        DrawNetwork(pump);
 
         GUILayout.Space(6);
         if (GUILayout.Button(pump.running ? "Turn off" : "Turn on", GUILayout.Height(26)))
             FluidManager.Instance?.RequestSetPumpRunning(pump, !pump.running);
+    }
+
+    // ── Power blocks ──────────────────────────────────────────────────────────
+
+    void DrawPower(PowerBlock block)
+    {
+        string name = block.definition != null ? block.definition.itemName : block.name.Replace("(Clone)", "");
+        GUILayout.Label($"<b>{name}</b>", RichLabel());
+        GUILayout.Space(4);
+        PowerLink p = block.Power;
+
+        switch (block)
+        {
+            case SolarPanelBlock sun:
+                GUILayout.Label(p.level <= 0f ? "Night: no sun" : $"Sun: {p.level * 100f:0}%   can give {sun.peakWatts * p.level:0.#} W");
+                break;
+            case WindTurbineBlock wind:
+                GUILayout.Label($"Wind: {p.level * 100f:0}%   can give {wind.peakWatts * p.level:0.#} W");
+                break;
+            case DieselGeneratorBlock gen:
+                GUILayout.Label(!p.on ? "Switched off" : p.level <= 0f ? "Out of diesel: pour in a Fuel Canister or wire a tank"
+                              : p.watts > 0.5f ? $"Running, giving {p.watts:0} of {gen.peakWatts:0} W" : "Ready, nothing needs it");
+                GUILayout.Label($"Diesel: {p.level * gen.fuelCapacity:0.#} / {gen.fuelCapacity:0} L");
+                DrawBar(p.level);
+                GUILayout.Space(4);
+                if (GUILayout.Button(p.on ? "Turn off" : "Turn on", GUILayout.Height(26)))
+                    PowerManager.Instance?.RequestSetRunning(gen, !p.on);
+                break;
+            case LaptopChargerBlock charger:
+                GUILayout.Label(p.level <= 0.01f ? "No power" : $"Stand within {charger.range:0} m to charge your laptop");
+                GUILayout.Label($"Your laptop: {FarmOS.LaptopBattery.Percent}%" + (FarmOS.LaptopBattery.IsCharging && FarmOS.LaptopBattery.Percent < 100 ? "  (charging)" : ""));
+                break;
+        }
+        DrawNetwork(block);
+    }
+
+    static void DrawNetwork(IPowerNode node) => GUILayout.Label(NetworkLine(node));
+
+    /// <summary>One line about the network a block is on.</summary>
+    public static string NetworkLine(IPowerNode node)
+    {
+        PowerLink p = node.Power;
+        bool wired = node is VehiclePart v && v.connections.Exists(c => c is IPowerNode);
+        if (!wired) return "Not wired to anything (use the Connector tool)";
+        string s = $"Network: making up to {p.netSupply:0} W, machines need {p.netDemand:0} W";
+        if (node is IPowerUser user && user.Speed() < 0.99f)
+            s += user.Speed() <= 0.01f ? "\nNO POWER" : $"\nLow power: running at {user.Speed() * 100f:0}%";
+        return s;
     }
 
     static GUIStyle RichLabel()

@@ -101,6 +101,17 @@ public class ContainerUI : MonoBehaviour
     private RectTransform droneInfo;
     private Text droneInfoLeft, droneInfoRight;
     private FarmOS.DroneController drone;
+    /// <summary>The window is a Battery or an engine: the info lines are about its cells or fuel.</summary>
+    private VehiclePart supply;
+
+    // Battery (its own layout instead of the grid: Resources/UI/BatteryPanel.prefab)
+    private const float BatteryPanelH = 300f;
+    private const float BatteryInfoH = 54f;   // two lines instead of three
+    private BatteryPanel batteryPanel;
+    private readonly List<InventorySlotUI> batterySlots = new();
+    private readonly int[] batteryFull = new int[BatteryBlock.Columns];
+    private readonly float[] batteryInUse = new float[BatteryBlock.Columns];
+    private bool ShowsBattery => supply is BatteryBlock && batteryPanel != null;
     private float containerHeaderH = HeaderH;
 
     // Drone pod (only shown when the window is a pod)
@@ -172,10 +183,15 @@ public class ContainerUI : MonoBehaviour
 
         drone = storageTarget != null ? storageTarget.GetComponent<FarmOS.DroneController>() : null;
         podRow.gameObject.SetActive(pod != null);
-        droneInfo.gameObject.SetActive(drone != null);
+        supply = nob.GetComponent<VehiclePart>();
+        if (supply is not (BatteryBlock or EngineBlock)) supply = null;
+        System.Array.Clear(batteryInUse, 0, batteryInUse.Length);
+        EnsureBatteryPanel();
+        bool info = drone != null || supply != null;
+        droneInfo.gameObject.SetActive(info);
         float podH = pod != null ? PodRowH : 0f;
         droneInfo.anchoredPosition = new Vector2(PadX + GridW * 0.5f, -HeaderH - podH - (DroneInfoH - 12f) * 0.5f + 8f);
-        containerHeaderH = HeaderH + podH + (drone != null ? DroneInfoH : 0f);
+        containerHeaderH = HeaderH + podH + (supply is BatteryBlock ? BatteryInfoH : info ? DroneInfoH : 0f);
         if (pod != null && nameField != null && !nameField.isFocused)
             nameField.text = drone != null ? drone.droneName : "";
         RefreshDroneInfo();
@@ -197,6 +213,7 @@ public class ContainerUI : MonoBehaviour
         storageTarget = null;
         pod = null;
         drone = null;
+        supply = null;
         contents.Clear();
         LastClosedFrame = Time.frameCount;
         if (nameField != null) nameField.DeactivateInputField();
@@ -263,7 +280,7 @@ public class ContainerUI : MonoBehaviour
 
         RefreshHoveredSlot();
         HandlePointerActions();
-        if (drone != null && Time.frameCount % 10 == 0) RefreshDroneInfo();
+        if ((drone != null || supply != null) && Time.frameCount % 10 == 0) RefreshDroneInfo();
         if (pod != null && Time.frameCount % 10 == 0) RefreshPodRow();
     }
 
@@ -326,10 +343,10 @@ public class ContainerUI : MonoBehaviour
             line = $"<color=#ff8a7a>{podMessage}</color>";
         else if (has)
             line = (port != null ? $"<color=#9aa0a6>PORT</color>  {port} connected" : "<color=#9aa0a6>PORT</color>  <color=#e8b04a>nothing connected</color> · put a chest or item pipe on the blue port")
-                 + "\n<color=#9aa0a6>Click the drone to take it out (its hold must be empty).</color>";
+                 + $"\n<color=#9aa0a6>POWER</color>  {pod.PowerLine()}";
         else
             line = (port != null ? $"<color=#9aa0a6>PORT</color>  {port} connected" : "<color=#9aa0a6>PORT</color>  nothing connected")
-                 + "\n<color=#9aa0a6>Right-click the pod holding a drone, or drop one on the slot.</color>";
+                 + $"\n<color=#9aa0a6>POWER</color>  {pod.PowerLine()}";
         podStatus.text = line;
     }
 
@@ -400,6 +417,7 @@ public class ContainerUI : MonoBehaviour
     /// <summary>The drone read-out above its cargo grid. Battery and script are only known to the owner.</summary>
     private void RefreshDroneInfo()
     {
+        if (supply != null && droneInfoLeft != null) { RefreshSupplyInfo(); return; }
         if (drone == null || droneInfoLeft == null) return;
 
         bool mine = drone.IsOwnedByLocal;
@@ -429,6 +447,74 @@ public class ContainerUI : MonoBehaviour
             $"<color=#9aa0a6>POSITION</color>  {p.x:0.#}, {p.y:0.#}, {p.z:0.#}  (from its pod)\n" +
             $"<color=#9aa0a6>FARM TILE</color> {tile.x}, {tile.y}\n" +
             $"<color=#9aa0a6>CARGO</color>     {items} items · {used}/{DroneCargo.Slots} slots";
+    }
+
+    // ── Battery and engines ───────────────────────────────────────────────────
+
+    /// <summary>The battery's own layout, put in the window the first time one is opened.</summary>
+    private void EnsureBatteryPanel()
+    {
+        if (supply is not BatteryBlock || batteryPanel != null) return;
+        var prefab = Resources.Load<BatteryPanel>("UI/BatteryPanel");
+        if (prefab == null)
+        {
+            Debug.LogWarning("[ContainerUI] Resources/UI/BatteryPanel.prefab is missing (FarmOS ▸ UI ▸ Build Battery Panel).");
+            return;
+        }
+        batteryPanel = Instantiate(prefab, containerPanel, false);
+        batteryPanel.name = "Battery Panel";
+
+        // Slot 0 = empties, 1..5 = the full cells of each column (CellStore).
+        for (int i = 0; i <= BatteryBlock.Columns; i++)
+        {
+            RectTransform holder = i == 0 ? batteryPanel.emptyHolder : batteryPanel.chargedHolders[i - 1];
+            InventorySlotUI slot = InventorySlotUI.Build($"B {i}", holder, new Vector2(CellW, CellH), SlotKind.Container, i,
+                ContainerStackAt, slotNormalSprite, slotHoverSprite, slotSelectedSprite);
+            RectTransform r = slot.RectTransform;
+            r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one;
+            r.offsetMin = r.offsetMax = Vector2.zero;
+            batterySlots.Add(slot);
+        }
+    }
+
+    /// <summary>From the server, four times a second: how far the cell in use in each column is.</summary>
+    public void ApplyCells(NetworkObject nob, byte[] inUse)
+    {
+        if (nob == null || nob != storageTarget || inUse == null) return;
+        for (int i = 0; i < batteryInUse.Length; i++) batteryInUse[i] = i < inUse.Length ? inUse[i] / 254f : 0f;
+        if (ShowsBattery) RefreshBatteryPanel();
+    }
+
+    private int AmountAt(int slot) => contents.TryGetValue(slot, out ItemStack s) && s?.item != null ? s.amount : 0;
+
+    private void RefreshBatteryPanel()
+    {
+        for (int i = 0; i < batteryFull.Length; i++) batteryFull[i] = AmountAt(i + 1);
+        batteryPanel.Show(batteryFull, batteryInUse, AmountAt(0));
+    }
+
+    /// <summary>The two info columns under the title. Counts come from the snapshot, the rest from the mirrored state.</summary>
+    private void RefreshSupplyInfo()
+    {
+        if (supply is BatteryBlock battery)
+        {
+            PowerLink p = battery.Power;
+            string now = p.watts < -0.5f ? $"<color=#7dff9a>Charging with {-p.watts:0} W</color>"
+                       : p.watts > 0.5f ? $"<color=#e8b04a>Giving {p.watts:0} W</color>"
+                       : p.level >= 0.999f ? "Full" : "Idle";
+            droneInfoLeft.text = $"<color=#9aa0a6>NOW</color>       {now}\n<color=#9aa0a6>CHARGED</color>   {p.level * 100f:0.#}% of 100 cells";
+            droneInfoRight.text = PartMenuUI.NetworkLine(battery);
+        }
+        else if (supply is ElectricEngineBlock electric)
+        {
+            droneInfoLeft.text = $"<color=#9aa0a6>CHARGED</color>   {AmountAt(0)}\n<color=#9aa0a6>IN ENGINE</color> {batteryInUse[0] * 100f:0}% of a cell\n<color=#9aa0a6>RUNS ON</color>   {electric.CurrentFuelName}";
+            droneInfoRight.text = $"Holds {CellStore.CellsPerColumn} cells. A charged cell turns empty when the\nengine opens it, and the engine keeps its energy.\nWired to a Battery, it uses that first.";
+        }
+        else if (supply is EngineBlock engine)
+        {
+            droneInfoLeft.text = $"<color=#9aa0a6>CANISTERS</color>  {AmountAt(0)} / {CanisterStore.Max}\n<color=#9aa0a6>OWN TANK</color>   {engine.InternalFuel01 * 100f:0}%\n<color=#9aa0a6>RUNS ON</color>    {engine.CurrentFuelName}";
+            droneInfoRight.text = "Put Fuel Canisters in. The engine opens the\nnext one when its own tank runs dry.\nWired to a Fluid Tank, it uses that first.";
+        }
     }
 
     private float DistanceToTarget()
@@ -552,9 +638,10 @@ public class ContainerUI : MonoBehaviour
 
         int playerRows = Mathf.Clamp(
             Mathf.CeilToInt(InventorySystem.UnlockedSlotCount / (float)Columns),
-            1, MaxPlayerRows);
+            1, ShowsBattery ? MaxPlayerRows - 1 : MaxPlayerRows);   // a battery is tall: leave the hotbar free
 
         float cH = UIKit.GridHeight(containerRows * Columns, Columns, CellH, GapY);
+        if (ShowsBattery) cH = BatteryPanelH;
         if (pod != null && storageTarget == null) cH = 0f;   // an empty pod has no hold to show
         float pH = UIKit.GridHeight(playerRows * Columns, Columns, CellH, GapY);
 
@@ -572,6 +659,13 @@ public class ContainerUI : MonoBehaviour
         playerPanel.anchoredPosition = new Vector2(0f, top - containerH - PanelGap - playerH * 0.5f);
 
         float gx = PadX + (GridW + UIKit.BarSpace) * 0.5f;
+
+        containerGrid.area.gameObject.SetActive(!ShowsBattery);
+        if (batteryPanel != null)
+        {
+            batteryPanel.gameObject.SetActive(ShowsBattery);
+            ((RectTransform)batteryPanel.transform).anchoredPosition = new Vector2(PadX, -containerHeaderH);
+        }
 
         containerGrid.SetGridSize(new Vector2(GridW, cH));
         containerGrid.SetPosition(new Vector2(gx, -containerHeaderH - cH * 0.5f));
@@ -717,7 +811,7 @@ public class ContainerUI : MonoBehaviour
         if (Mouse.current == null) return;
         Vector2 mp = Mouse.current.position.ReadValue();
 
-        InventorySlotUI hovered = Pick(containerSlots, mp, containerGrid)
+        InventorySlotUI hovered = (ShowsBattery ? PickAny(batterySlots, mp) : Pick(containerSlots, mp, containerGrid))
                                ?? Pick(playerSlots, mp, playerGrid);
 
         InventorySlotUI.SetHoveredSlot(hovered);
@@ -728,8 +822,11 @@ public class ContainerUI : MonoBehaviour
         // A scrolled-away slot's rect can still contain the pointer even though
         // the mask has clipped it off screen. Test the viewport first or you can
         // click an item you cannot see.
-        if (!grid.Contains(mp)) return null;
+        return grid.Contains(mp) ? PickAny(slots, mp) : null;
+    }
 
+    private static InventorySlotUI PickAny(List<InventorySlotUI> slots, Vector2 mp)
+    {
         foreach (var s in slots)
         {
             if (s == null || !s.gameObject.activeInHierarchy) continue;
@@ -792,6 +889,11 @@ public class ContainerUI : MonoBehaviour
     {
         foreach (var s in containerSlots) if (s.gameObject.activeInHierarchy) s.Refresh();
         foreach (var s in playerSlots) s.Refresh();
+        if (ShowsBattery)
+        {
+            foreach (var s in batterySlots) s.Refresh();
+            RefreshBatteryPanel();
+        }
 
         RefreshAccessRow();
     }

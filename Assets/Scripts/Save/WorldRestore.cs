@@ -439,14 +439,15 @@ public static class WorldRestore
             }
 
             // Drones from before pods were blocks: give them the first free pod.
-            bool legacy = isDrone && home == null;
+            bool legacy = isDrone && home == null && d.podUnknown;
             if (legacy)
                 foreach (FarmOS.ChargingDock p in pods)
                     if (p != null && p.IsEmpty) { home = p; break; }
 
             if (home != null && (d.housed || legacy) && home.IsEmpty)
             {
-                home.ServerSpawnDroneInside(item.deployablePrefab, owner, d.name, d.energy, stacks);
+                FarmOS.DroneController inside = home.ServerSpawnDroneInside(item.deployablePrefab, owner, d.name, d.energy, stacks);
+                if (inside != null) inside.LoadScript(d.script);
                 continue;
             }
 
@@ -465,6 +466,8 @@ public static class WorldRestore
             {
                 if (home != null) drone.ServerSetHome(home);
                 if (!string.IsNullOrEmpty(d.name)) drone.ServerSetName(d.name);
+                if (d.origin.HasValue) drone.RestoreOrigin(d.origin.Value);
+                drone.LoadScript(d.script);
             }
         }
     }

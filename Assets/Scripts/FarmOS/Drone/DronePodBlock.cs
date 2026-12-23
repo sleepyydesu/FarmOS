@@ -11,10 +11,22 @@
 //   • a chest or vault block right against it  → straight in;
 //   • an item pipe joined to it               → the pod pushes into that pipe
 //     network until the hold is empty, like a chest set to Push.
+//
+// It needs power to charge a drone (nothing while idle): it is a part on the
+// power network, wired with the Connector like a pump.
 using UnityEngine;
 
-public class DronePodBlock : BaseBlock, IItemPipeEndpoint, IItemPortFaces
+public class DronePodBlock : VehiclePart, IItemPipeEndpoint, IItemPortFaces, IPowerUser
 {
+    [Tooltip("Watts it needs while a drone charges in it. With less, it charges slower.")]
+    [Min(0f)] public float chargeWatts = 30f;
+
+    public PowerLink Power { get; } = new();
+    public float WantedWatts => Dock != null && Dock.ServerCharging ? chargeWatts : 0f;
+
+    /// <summary>Wired with the Connector, to anything on the power network.</summary>
+    public override bool CanConnectTo(VehiclePart other) => base.CanConnectTo(other) && other is IPowerNode;
+
     [Tooltip("Items per second the pod pushes into a pipe while unloading.")]
     [Min(0.5f)] public float itemsPerSecond = 12f;
 

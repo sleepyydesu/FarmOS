@@ -25,6 +25,18 @@ public static class BlockStateCodec
     // value). A file with no bits here predates this and keeps the default.
     private const int EngineLevelShift = 3;      // 3 bits
     private const int EngineLevelMask  = 0b111 << EngineLevelShift;
+    // Batteries and engines, format 2: bit 0 marks it (before, bit 0 was never set).
+    //   battery          1 bit, then 6 bits per column: the cell in use
+    //   electric engine  level (bits 3-5), the cell in use from bit 6 (10 bits)
+    //   diesel engine    level (bits 3-5), its own tank from bit 6 (10 bits)
+    private const int Format2Bit = 1 << 0;
+    // Cells are always in a slot. Without this bit the half-charged ones were not.
+    private const int CellsInSlotsBit = 1 << 31;
+    private const int CellShift = 1, CellBits = 6;
+    private const int EngineFuelShift = 6, EngineFuelBits = 10, EngineFuelMask = (1 << EngineFuelBits) - 1;
+    // Generator: bit set = switched OFF, then how full its tank is (0..1000).
+    private const int GeneratorOffBit = 1 << 0;
+    private const int GeneratorFuelShift = 1;
     // Suspensions: stiffness level (1..10). 0 = a file from before levels: default.
     private const int SuspensionShift = 3;      // 4 bits
     private const int SuspensionMask  = 0b1111 << SuspensionShift;
@@ -64,7 +76,26 @@ public static class BlockStateCodec
                 CaptureVaultSlots(vault, into);
                 break;
 
+            case BatteryBlock battery:
+                into.stacks = CaptureSlots(battery.Cells);
+                into.flags |= Format2Bit | CellsInSlotsBit | battery.Cells.PackPartials(CellBits) << CellShift;
+                break;
+
+            case DieselGeneratorBlock generator:
+                if (!generator.Running) into.flags |= GeneratorOffBit;
+                into.flags |= Mathf.RoundToInt(generator.ShownLevel * 1000f) << GeneratorFuelShift;
+                break;
+
+            // Before EngineBlock: it is one.
+            case ElectricEngineBlock electric:
+                into.stacks = CaptureSlots(electric.Cells);
+                into.flags |= Format2Bit | CellsInSlotsBit | electric.Cells.PackPartials(EngineFuelBits) << EngineFuelShift;
+                into.flags |= ((electric.powerLevel + 1) << EngineLevelShift) & EngineLevelMask;
+                break;
+
             case EngineBlock engine:
+                into.stacks = CaptureSlots(engine.Cans);
+                into.flags |= Format2Bit | Mathf.RoundToInt(engine.InternalFuel01 * EngineFuelMask) << EngineFuelShift;
                 into.flags |= ((engine.powerLevel + 1) << EngineLevelShift) & EngineLevelMask;
                 break;
 
@@ -114,6 +145,44 @@ public static class BlockStateCodec
         }
 
         into.stacks = stacks;
+    }
+
+    private static List<SavedStack> CaptureSlots(IItemContainer from)
+    {
+        List<SavedStack> stacks = null;
+        for (int i = 0; i < from.SlotCount; i++)
+        {
+            ItemStack s = from.GetSlot(i);
+            if (s?.item == null || s.amount <= 0) continue;
+            stacks ??= NewSlotList(from.SlotCount);
+            stacks[i] = ToSaved(s);
+        }
+        return stacks;
+    }
+
+    private static void ApplyCells(BaseBlock block, CellStore cells, SavedBlock from, int shift, int bits)
+    {
+        if ((from.flags & Format2Bit) != 0)
+        {
+            if (from.stacks != null)
+                for (int i = 0; i < from.stacks.Count; i++) cells.SetSlot(i, FromSaved(from.stacks[i]));
+            cells.UnpackPartials(from.flags >> shift, bits, (from.flags & CellsInSlotsBit) == 0);
+            return;
+        }
+
+        // Before: mixed slots, and in the flags one battery in use (10 bits),
+        // spare charged ones (6) and spare empty ones (6).
+        int old = from.flags >> 6, charged = old >> 10 & 63, empty = (old >> 16 & 63) + ((old & 1023) > 0 ? 1 : 0);
+        if (from.stacks != null)
+            foreach (SavedStack st in from.stacks)
+            {
+                ItemStack s = FromSaved(st);
+                if (s?.item == CellStore.Charged) charged += s.amount;
+                else if (s?.item == CellStore.Empty) empty += s.amount;
+            }
+        cells.LoadLoose(charged, empty, out int c, out int e);
+        PowerManager.ServerHand(CellStore.Charged, c, null, block.transform.position + Vector3.up);
+        PowerManager.ServerHand(CellStore.Empty, e, null, block.transform.position + Vector3.up);
     }
 
     private static void CaptureVaultSlots(StorageVaultBlock vault, SavedBlock into)
@@ -195,7 +264,24 @@ public static class BlockStateCodec
                 }
                 break;
 
+            case BatteryBlock battery:
+                ApplyCells(battery, battery.Cells, from, CellShift, CellBits);
+                break;
+
+            case DieselGeneratorBlock generator:
+                generator.Power.on = (from.flags & GeneratorOffBit) == 0;
+                generator.fuel = (from.flags >> GeneratorFuelShift) / 1000f * generator.fuelCapacity;
+                break;
+
             case EngineBlock engine:
+                if (engine is ElectricEngineBlock electric)
+                    ApplyCells(electric, electric.Cells, from, EngineFuelShift, EngineFuelBits);
+                else if ((from.flags & Format2Bit) != 0)
+                {
+                    if (from.stacks != null && from.stacks.Count > 0) engine.Cans.SetSlot(0, FromSaved(from.stacks[0]));
+                    engine.internalFuel = (from.flags >> EngineFuelShift & EngineFuelMask) / (float)EngineFuelMask * engine.internalFuelCapacity;
+                    VehicleManager.Instance?.ServerBroadcastEngineFuel(engine);
+                }
                 int stored = (from.flags & EngineLevelMask) >> EngineLevelShift;
                 if (stored > 0)
                 {
@@ -234,7 +320,8 @@ public static class BlockStateCodec
     /// <summary>True when this block type has anything worth a payload.</summary>
     public static bool IsStateful(BaseBlock block) =>
         block is ChestBlock || block is StorageVaultBlock || block is VaultPortBlock || block is FluidTankBlock ||
-        block is EngineBlock || block is IrrigationValveBlock || block is SuspensionBlock || block is ControlBlock;
+        block is EngineBlock || block is IrrigationValveBlock || block is SuspensionBlock || block is ControlBlock ||
+        block is BatteryBlock || block is DieselGeneratorBlock;
 
     private static List<SavedStack> NewSlotList(int count)
     {

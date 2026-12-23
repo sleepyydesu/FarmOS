@@ -251,6 +251,7 @@ namespace FarmOS.OS.Apps
                 case "python-basics": return PagePythonBasics();
                 case "drone-api": return PageDroneApi();
                 case "energy": return PageEnergy();
+                case "power": return PagePower();
                 case "farming": return PageFarming();
                 case "drone-window": return PageDroneWindow();
                 case "defence": return PageDefence();
@@ -267,6 +268,7 @@ namespace FarmOS.OS.Apps
             new LinkRow { Label = "Drone API reference — every function", Target = "drone-api" },
             new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
             new LinkRow { Label = "Energy & batteries", Target = "energy" },
+            new LinkRow { Label = "Power: panels, generators and batteries", Target = "power" },
             new LinkRow { Label = "Farming, sprinklers and harvester drones", Target = "farming" },
             new LinkRow { Label = "Bots, raids and defending the farm", Target = "defence" },
             new Note { Text = "Press Esc any time to go back to the game and watch your drone fly." },
@@ -460,6 +462,7 @@ namespace FarmOS.OS.Apps
             new P { Text = "Drones live in a Drone Pod. Place the pod from your hotbar; its orange port turns toward a chest beside it. Then right-click the pod while holding a drone to put the drone in. That pod is now the drone's home. Several drones can call one pod home, but only one fits inside at a time." },
             new P { Text = "Right-click (or F) the pod to open its window: the drone slot (click it to take the drone out — its hold must be empty — or drop a drone from your cursor onto it), the drone's name (click and type to rename), whether a chest is plugged into the port, and below that the drone's read-out and cargo hold. An empty pod can be picked up from its window." },
             new P { Text = "The roof folds back like a convertible's whenever the drone leaves or comes home. A script's first move() opens it and climbs out; home() flies back in. charge() and unload() only work inside." },
+            new Note { Text = "Leaving the world doesn't stop a script. A drone that was working when the world was saved carries on from the same spot when you load it. In multiplayer this is only for the host's drones." },
             new H1 { Text = "The drone window" },
             new P { Text = "Press F on a drone out in the field (from up to about 6 m away), or open its pod, to see what it is doing. Hold right-click on a drone to pick it up: it goes into your backpack with everything in its cargo hold, which is how you rescue one that ran flat. Put it back in a pod to use it again." },
             new P { Text = "The window shows:" },
@@ -514,7 +517,7 @@ namespace FarmOS.OS.Apps
             new H2 { Text = "Potato Cannon" },
             new P { Text = "Shoots the potatoes in your backpack, one per shot. A potato that lands on an empty tilled bed is planted there, so you can sow a field from a distance. A body shot does 20 damage, a HEADSHOT does double. A bot has 100 health: three to the head or five to the body. Shooters have 70. Potatoes drop a little over distance, so aim slightly high at far bots. Or hold right-click to look down the sights: it zooms in and allows for the drop, so the potato lands on the crosshair. The crosshair turns gold for a headshot and red for a kill." },
             new H2 { Text = "Sawblade" },
-            new P { Text = "Goes on a Bearing. Wire an Engine to the bearing with the Connector and it spins up, cutting any bot that touches it. An engine with no driver seat wired runs by itself, which is what you want for a defence. Its own small tank runs dry in about half a minute: wire a Fluid Tank of diesel to it, or pour a Fuel Canister into the engine. The blade is solid, so things bump into it, but it goes straight through the trees it cuts." },
+            new P { Text = "Goes on a Bearing. Wire an Engine to the bearing with the Connector and it spins up, cutting any bot that touches it. An engine with no driver seat wired runs by itself, which is what you want for a defence. Its own small tank runs dry in about half a minute: wire a Fluid Tank of diesel to it, or pour a Fuel Canister into the engine. It also holds 20 spare canisters: press F on it, then FUEL CANS. An Electric Engine does the same job on cells. The blade is solid, so things bump into it, but it goes straight through the trees it cuts." },
             new H2 { Text = "Switches & buttons" },
             new P { Text = "Wire a Switch or a Button to an engine and the engine only runs while it is on. Press F on it to work it by hand (hold F on a button). Wire it to a Driver Seat as well and, sitting in the seat, your hotbar turns into the seat's controls: keys 1 to 0, in the order you wired them. A switch flips on each press; a button is on while you hold its key. That is how a saw on a car gets its own on/off key." },
             new CodeBlock { Text = "[Seat]--(wire)--[Switch]--(wire)--[Engine]--(wire)--[Bearing][Sawblade]   key 1 = saw on / off" },
@@ -525,6 +528,27 @@ namespace FarmOS.OS.Apps
             new CodeBlock { Text = "[Fluid Tank]--[Engine]--(wire)--[Bearing][Sawblade]   always on\n\n[Driver Seat]--[Engine]--(wire)--[Bearing][Sawblade]  spins with W / S" },
             new P { Text = "On the front of a car it fells trees: drive into one and it comes down in about a second, stump and all, and the log doesn't block you. The wood goes to the nearest player. The blade doesn't hurt players or blocks. It is a big one, as wide as two blocks and a bit, so give it room." },
             new LinkRow { Label = "Farming: growing potatoes", Target = "farming" },
+        };
+
+        private List<Block> PagePower() => new List<Block>
+        {
+            new H1 { Text = "Power" },
+            new P { Text = "Vacuum pumps, drone pods and laptop chargers need power. At the middle of it all is the BATTERY: wire your power sources to it with the Connector tool, then wire the machines to it. Machines can also be wired to each other, one after the next. Like every wire, power wires only work between parts of the same build. If the build comes apart, the wires between the two pieces come out." },
+            new H2 { Text = "Making power" },
+            new P { Text = "SOLAR PANEL: up to 20 W at noon, less in the morning and evening, nothing at night. WIND TURBINE: up to 16 W, day and night, but the wind comes and goes. DIESEL GENERATOR: 60 W whenever you want it. Pour a Fuel Canister in or wire a Fluid Tank to it. Press F on it to switch it off. All three can only be wired to a Battery." },
+            new H2 { Text = "Using power" },
+            new P { Text = "A pump needs 10 W, a drone pod 30 W while it charges a drone, a laptop charger 10 W for each laptop near it. A machine with nothing to do needs none. When there isn't enough for everyone, all the machines slow down by the same amount. Press F on any of them to see how much the network makes and needs." },
+            new H2 { Text = "Battery" },
+            new P { Text = "Machines get their power first. Everything they leave over charges the cells in the Battery. When the sources can't keep up, the charged cells make up the rest. That is how a farm on solar panels gets through the night." },
+            new P { Text = "Press F to open it. Put Empty Cells in the slot on the left (or shift-click them). The five bars all charge at the same time, two cells for every box that lights up. A cell stays in the slot on the left until it is full; then it turns into a Charged Cell in the slot under its bar. The Battery holds 100 cells in all, so the slot on the left has less room the more cells are charged." },
+            new P { Text = "Charged Cells are items: take them out and carry the power wherever you need it. If you pick the Battery up, its cells go into your inventory. What doesn't fit falls on the ground: walk over it to pick it up. If a bot smashes the Battery, everything in it falls out." },
+            new H2 { Text = "Electric Engine" },
+            new P { Text = "Works like the diesel engine: seat, bearings, switches and power levels are the same. It holds 20 cells, about a minute each at full throttle. Press F, then CELLS, to put Charged Cells in and take the empty ones out. A cell turns empty as soon as the engine opens it; the engine keeps its energy and uses it up. Or wire it to a Battery in the same build and it uses that first." },
+            new H2 { Text = "Laptop Charger" },
+            new P { Text = "Stand within 5 m of one that has power and your laptop charges by itself." },
+            new CodeBlock { Text = "[Solar Panel]--(wire)--[Battery]--(wire)--[Drone Pod]\n[Wind Turbine]--(wire)----^   |\n                              +--(wire)--[Pump]--(wire)--[Laptop Charger]" },
+            new LinkRow { Label = "Energy & batteries of a drone", Target = "energy" },
+            new LinkRow { Label = "Back to the manual home", Target = "home" },
         };
 
         private List<Block> PageEnergy()
@@ -538,6 +562,8 @@ namespace FarmOS.OS.Apps
                 new H1 { Text = "Energy & batteries" },
                 new P { Text = "Every drone action draws from its battery: flying costs energy per meter, scanning costs a little per scan. If a command needs more energy than you have, the script stops with an error." },
                 new P { Text = "Drones do NOT recharge on their own — not even while idle. A drone charges only inside its Drone Pod, and only when its script calls charge(). The pad in the pod glows green while it charges. docked() tells your script whether it's inside." },
+                new P { Text = "The pod itself needs power: 30 W while a drone charges, nothing when idle. Wire it to a Battery. If the power goes out, charge() waits for it to come back." },
+                new LinkRow { Label = "Power: panels, generators and batteries", Target = "power" },
                 new H2 { Text = "A safe work loop" },
                 new CodeBlock { Text = "# work until low, then go home and refill\nwhile energy() > 30:\n    move(\"forward\", 2)\n    move(\"back\", 2)\n\nhome()      # back into the pod\ncharge()    # waits until full\nprint(\"fully charged!\", energy())" },
                 new Note { Text = tip },

@@ -874,6 +874,7 @@ MonoBehaviour:
   portColor: {r: 0.2, g: 0.95, b: 0.85, a: 1}
   pumpColor: {r: 0.95, g: 0.85, b: 0.3, a: 1}
   suspensionColor: {r: 0.8, g: 0.45, b: 1, a: 1}
+  powerColor: {r: 1, g: 0.8, b: 0.1, a: 1}
   controlColor: {r: 1, g: 0.95, b: 0.35, a: 1}
   markerSize: 0.16
   pickRadius: 70
@@ -1340,6 +1341,7 @@ GameObject:
   - component: {fileID: 1303904392}
   - component: {fileID: 1303904395}
   - component: {fileID: 1303904394}
+  - component: {fileID: 1303904396}
   m_Layer: 0
   m_Name: BlockPlacer
   m_TagString: Untagged
@@ -1519,6 +1521,22 @@ MonoBehaviour:
   _componentIndexCache: 255
   _addedNetworkObject: {fileID: 772164594}
   _networkObjectCache: {fileID: 0}
+--- !u!114 &1303904396
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1303904385}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ff467b048a897b047a23612e30f2e834, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PowerManager
+  _componentIndexCache: 255
+  _addedNetworkObject: {fileID: 772164594}
+  _networkObjectCache: {fileID: 0}
+  droppedItemPrefab: {fileID: 965151124454822772, guid: 13b7b1bf66f62c846ac055aa58fe024c, type: 3}
 --- !u!1 &1375564778
 GameObject:
   m_ObjectHideFlags: 0

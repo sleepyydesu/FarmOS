@@ -1,6 +1,15 @@
 // FarmOS — mini-Python tree-walking interpreter.
 // Runs on a background thread owned by ScriptRuntime; all game-world calls
 // (move, sleep, …) are marshalled to the main thread as HostCalls.
+//
+// A running script can be SAVED and carried on later (PyInterpreter.State.cs).
+// For that the interpreter keeps its own record of where it is, a Frame per
+// function being executed:
+//   Path     which statement, in which nested block, and where a for loop is;
+//   Results  what the names, items and calls in the current statement gave so
+//            far. Carrying on runs that statement again from its start, but
+//            everything already in Results is handed back instead of being done
+//            twice, up to the call the script was waiting in.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -15,6 +24,7 @@ namespace FarmOS.Scripting
         public string Name;
         public List<string> Params;
         public List<Stmt> Body;
+        public int DefId;                         // Node.Id of its def statement
         public override string ToString() => $"<function {Name}>";
     }
 
@@ -43,7 +53,48 @@ namespace FarmOS.Scripting
     internal class ContinueSignal : Exception { public static readonly ContinueSignal I = new ContinueSignal(); }
     internal class ReturnSignal : Exception { public object Value; }
 
-    public class PyInterpreter
+    /// <summary>One block being executed: the statement it is at, and the state of an if / while / for there.</summary>
+    internal sealed class BlockPos
+    {
+        public int Index;        // statement in the block
+        public int Stage;        // if: the branch taken, -1 = else
+        public object Iter;      // for: what is being looped over
+        public double IterPos;   // for: the current number (range) or index
+    }
+
+    internal struct Done { public int Id; public object Value; }
+
+    /// <summary>One function being executed (the first frame is the script itself).</summary>
+    internal sealed class Frame
+    {
+        public int DefId = -1;
+        public Dictionary<string, object> Env;
+        public readonly List<BlockPos> Path = new List<BlockPos>();
+        public readonly List<Done> Results = new List<Done>();
+        /// <summary>Results before this have been used. Behind the end only while carrying on from a save.</summary>
+        public int Used;
+
+        public void Clear() { Results.Clear(); Used = 0; }
+
+        /// <summary>This node was already worked out before the save.</summary>
+        public bool Take(int id, out object value)
+        {
+            if (Used < Results.Count && Results[Used].Id == id) { value = Results[Used++].Value; return true; }
+            value = null;
+            return false;
+        }
+
+        /// <summary>Record a node's value; it stands for everything worked out inside it since <paramref name="mark"/>.</summary>
+        public object Put(int mark, int id, object value)
+        {
+            if (mark < Results.Count) Results.RemoveRange(mark, Results.Count - mark);
+            Results.Add(new Done { Id = id, Value = value });
+            Used = Results.Count;
+            return value;
+        }
+    }
+
+    public partial class PyInterpreter
     {
         public readonly Dictionary<string, object> Globals = new Dictionary<string, object>();
 
@@ -55,7 +106,9 @@ namespace FarmOS.Scripting
         public CancellationToken Cancel = CancellationToken.None;
 
         private long ops;
-        private int callDepth;
+        private readonly List<Frame> frames = new List<Frame>();
+        private int active;                       // frames in use; more than that are waiting to be carried on
+        private Dictionary<int, FuncDefStmt> defs = new Dictionary<int, FuncDefStmt>();
         private const int MaxCallDepth = 200;
 
         public PyInterpreter()
@@ -68,83 +121,123 @@ namespace FarmOS.Scripting
             Globals[name] = new HostFunction { Name = name, LockId = lockId, Fn = fn };
         }
 
-        public void Run(string source)
+        /// <param name="state">From Snapshot(): carry on from there. Null = start at the top.</param>
+        public void Run(string source, byte[] state = null)
         {
-            List<Stmt> program = PyParser.Parse(source);
-            try { ExecBlock(program, Globals); }
+            List<Stmt> program = PyParser.Parse(source, out defs);
+            frames.Clear();
+            if (state != null) ReadState(state);
+            if (frames.Count == 0) frames.Add(new Frame { Env = Globals });
+            active = 1;
+            try { ExecBlock(program, frames[0], 0); }
             catch (ReturnSignal) { /* top-level return just ends the script */ }
             catch (BreakSignal) { throw new PyError("'break' outside a loop", 0); }
             catch (ContinueSignal) { throw new PyError("'continue' outside a loop", 0); }
+            finally { frames.Clear(); active = 0; }
         }
 
         // ── Statements ──────────────────────────────────────────────────
-        private void ExecBlock(List<Stmt> body, Dictionary<string, object> env)
+        private void ExecBlock(List<Stmt> body, Frame f, int depth)
         {
-            foreach (Stmt s in body) ExecStmt(s, env);
+            // The path is only already this deep when carrying on from a save.
+            bool resume = depth < f.Path.Count;
+            if (!resume) f.Path.Add(new BlockPos());
+            BlockPos pos = f.Path[depth];
+            try
+            {
+                for (int i = pos.Index; i < body.Count; i++)
+                {
+                    pos.Index = i;
+                    bool inside = resume && depth + 1 < f.Path.Count;   // it was in this statement's own block
+                    if (!resume) f.Clear();
+                    ExecStmt(body[i], f, depth, pos, inside);
+                    resume = false;
+                }
+            }
+            finally { f.Path.RemoveRange(depth, f.Path.Count - depth); }
         }
 
-        private void ExecStmt(Stmt s, Dictionary<string, object> env)
+        private void ExecStmt(Stmt s, Frame f, int depth, BlockPos pos, bool inside)
         {
             Tick();
+            if (!inside && PauseRequested) Park();
 
             switch (s)
             {
                 case ExprStmt e:
-                    Eval(e.Value, env);
+                    Eval(e.Value, f);
                     break;
 
                 case AssignStmt a:
-                    AssignTo(a.Target, Eval(a.Value, env), env);
+                    AssignTo(a.Target, Eval(a.Value, f), f);
                     break;
 
                 case AugAssignStmt aug:
                     {
-                        object cur = Eval(aug.Target, env);
-                        object val = BinOp(aug.Op, cur, Eval(aug.Value, env), aug.Line);
-                        AssignTo(aug.Target, val, env);
+                        object cur = Eval(aug.Target, f);
+                        object val = BinOp(aug.Op, cur, Eval(aug.Value, f), aug.Line);
+                        AssignTo(aug.Target, val, f);
                         break;
                     }
 
                 case IfStmt iff:
                     {
-                        foreach (var (cond, body) in iff.Branches)
+                        if (!inside)
                         {
-                            if (Truthy(Eval(cond, env))) { ExecBlock(body, env); return; }
+                            pos.Stage = -1;
+                            for (int k = 0; k < iff.Branches.Count; k++)
+                                if (Truthy(Eval(iff.Branches[k].cond, f))) { pos.Stage = k; break; }
                         }
-                        if (iff.ElseBody != null) ExecBlock(iff.ElseBody, env);
+                        List<Stmt> body = pos.Stage >= 0 ? iff.Branches[pos.Stage].body : iff.ElseBody;
+                        if (body != null) ExecBlock(body, f, depth + 1);
                         break;
                     }
 
                 case WhileStmt w:
-                    while (Truthy(Eval(w.Cond, env)))
+                    for (bool first = true; ; first = false)
                     {
-                        Tick();
-                        try { ExecBlock(w.Body, env); }
+                        if (!(first && inside))
+                        {
+                            if (!first) f.Clear();
+                            if (!Truthy(Eval(w.Cond, f))) break;
+                            Tick();
+                        }
+                        try { ExecBlock(w.Body, f, depth + 1); }
                         catch (BreakSignal) { break; }
                         catch (ContinueSignal) { }
                     }
                     break;
 
-                case ForStmt f:
+                case ForStmt loop:
                     {
-                        object iterable = Eval(f.Iterable, env);
-                        foreach (object item in Iterate(iterable, f.Line))
+                        if (!inside)
                         {
-                            Tick();
-                            env[f.Var] = item;
-                            try { ExecBlock(f.Body, env); }
-                            catch (BreakSignal) { goto doneFor; }
+                            pos.Iter = Eval(loop.Iterable, f);
+                            pos.IterPos = pos.Iter is PyRange start ? start.Start : 0;
+                        }
+                        for (bool first = true; ; first = false)
+                        {
+                            if (!(first && inside))
+                            {
+                                if (!first) pos.IterPos += pos.Iter is PyRange step ? step.Step : 1;
+                                if (!Current(pos, loop.Line, out object item)) break;
+                                Tick();
+                                f.Env[loop.Var] = item;
+                            }
+                            try { ExecBlock(loop.Body, f, depth + 1); }
+                            catch (BreakSignal) { break; }
                             catch (ContinueSignal) { }
                         }
-                    doneFor: break;
+                        pos.Iter = null;
+                        break;
                     }
 
                 case FuncDefStmt d:
-                    env[d.Name] = new PyFunction { Name = d.Name, Params = d.Params, Body = d.Body };
+                    f.Env[d.Name] = MakeFunction(d);
                     break;
 
                 case ReturnStmt r:
-                    throw new ReturnSignal { Value = r.Value != null ? Eval(r.Value, env) : null };
+                    throw new ReturnSignal { Value = r.Value != null ? Eval(r.Value, f) : null };
 
                 case BreakStmt _: throw BreakSignal.I;
                 case ContinueStmt _: throw ContinueSignal.I;
@@ -155,17 +248,43 @@ namespace FarmOS.Scripting
             }
         }
 
-        private void AssignTo(Expr target, object value, Dictionary<string, object> env)
+        private static PyFunction MakeFunction(FuncDefStmt d) =>
+            new PyFunction { Name = d.Name, Params = d.Params, Body = d.Body, DefId = d.Id };
+
+        /// <summary>The item a for loop is at. False = past the end.</summary>
+        private static bool Current(BlockPos pos, int line, out object item)
+        {
+            item = null;
+            switch (pos.Iter)
+            {
+                case PyRange r:
+                    if (r.Step > 0 ? pos.IterPos >= r.Stop : pos.IterPos <= r.Stop) return false;
+                    item = pos.IterPos;
+                    return true;
+                case List<object> list:
+                    if (pos.IterPos >= list.Count) return false;
+                    item = list[(int)pos.IterPos];
+                    return true;
+                case string s:
+                    if (pos.IterPos >= s.Length) return false;
+                    item = s[(int)pos.IterPos].ToString();
+                    return true;
+                default:
+                    throw new PyError($"Can't loop over {TypeName(pos.Iter)}", line);
+            }
+        }
+
+        private void AssignTo(Expr target, object value, Frame f)
         {
             switch (target)
             {
                 case NameExpr n:
-                    env[n.Name] = value;
+                    f.Env[n.Name] = value;
                     break;
                 case IndexExpr ix:
                     {
-                        object t = Eval(ix.Target, env);
-                        object idx = Eval(ix.Index, env);
+                        object t = Eval(ix.Target, f);
+                        object idx = Eval(ix.Index, f);
                         if (t is List<object> list)
                         {
                             int i = ToIndex(idx, list.Count, ix.Line);
@@ -180,7 +299,7 @@ namespace FarmOS.Scripting
         }
 
         // ── Expressions ─────────────────────────────────────────────────
-        private object Eval(Expr e, Dictionary<string, object> env)
+        private object Eval(Expr e, Frame f)
         {
             Tick();
 
@@ -189,20 +308,21 @@ namespace FarmOS.Scripting
                 case LiteralExpr lit: return lit.Value;
 
                 case NameExpr n:
-                    if (env.TryGetValue(n.Name, out object v)) return v;
-                    if (!ReferenceEquals(env, Globals) && Globals.TryGetValue(n.Name, out object g)) return g;
+                    if (f.Take(n.Id, out object knownName)) return knownName;
+                    if (f.Env.TryGetValue(n.Name, out object v)) return f.Put(f.Used, n.Id, v);
+                    if (!ReferenceEquals(f.Env, Globals) && Globals.TryGetValue(n.Name, out object g)) return f.Put(f.Used, n.Id, g);
                     throw new PyError($"Name '{n.Name}' is not defined", n.Line);
 
                 case ListExpr le:
                     {
                         var list = new List<object>(le.Items.Count);
-                        foreach (Expr item in le.Items) list.Add(Eval(item, env));
+                        foreach (Expr item in le.Items) list.Add(Eval(item, f));
                         return list;
                     }
 
                 case UnaryExpr u:
                     {
-                        object o = Eval(u.Operand, env);
+                        object o = Eval(u.Operand, f);
                         switch (u.Op)
                         {
                             case "-": return -AsNum(o, u.Line);
@@ -213,21 +333,21 @@ namespace FarmOS.Scripting
                     }
 
                 case BinaryExpr b:
-                    return BinOp(b.Op, Eval(b.Left, env), Eval(b.Right, env), b.Line);
+                    return BinOp(b.Op, Eval(b.Left, f), Eval(b.Right, f), b.Line);
 
                 case BoolExpr bo:
                     {
-                        object left = Eval(bo.Left, env);
-                        if (bo.Op == "and") return Truthy(left) ? Eval(bo.Right, env) : left;
-                        return Truthy(left) ? left : Eval(bo.Right, env);
+                        object left = Eval(bo.Left, f);
+                        if (bo.Op == "and") return Truthy(left) ? Eval(bo.Right, f) : left;
+                        return Truthy(left) ? left : Eval(bo.Right, f);
                     }
 
                 case CompareExpr c:
                     {
-                        object left = Eval(c.First, env);
+                        object left = Eval(c.First, f);
                         for (int i = 0; i < c.Ops.Count; i++)
                         {
-                            object right = Eval(c.Rest[i], env);
+                            object right = Eval(c.Rest[i], f);
                             if (!Compare(c.Ops[i], left, right, c.Line)) return false;
                             left = right;
                         }
@@ -235,24 +355,26 @@ namespace FarmOS.Scripting
                     }
 
                 case CallExpr call:
-                    return EvalCall(call, env);
+                    return EvalCall(call, f);
 
                 case IndexExpr ix:
                     {
-                        object t = Eval(ix.Target, env);
-                        object idx = Eval(ix.Index, env);
-                        if (t is List<object> list) return list[ToIndex(idx, list.Count, ix.Line)];
+                        if (f.Take(ix.Id, out object known)) return known;
+                        int mark = f.Used;
+                        object t = Eval(ix.Target, f);
+                        object idx = Eval(ix.Index, f);
+                        if (t is List<object> list) return f.Put(mark, ix.Id, list[ToIndex(idx, list.Count, ix.Line)]);
                         if (t is string str)
                         {
                             int i = ToIndex(idx, str.Length, ix.Line);
-                            return str[i].ToString();
+                            return f.Put(mark, ix.Id, str[i].ToString());
                         }
                         throw new PyError("This value can't be indexed", ix.Line);
                     }
 
                 case AttrExpr at:
                     {
-                        object t = Eval(at.Target, env);
+                        object t = Eval(at.Target, f);
                         return new BoundMethod { Target = t, Name = at.Name };
                     }
 
@@ -261,11 +383,13 @@ namespace FarmOS.Scripting
             }
         }
 
-        private object EvalCall(CallExpr call, Dictionary<string, object> env)
+        private object EvalCall(CallExpr call, Frame f)
         {
-            object callee = Eval(call.Callee, env);
+            if (f.Take(call.Id, out object known)) return known;
+            int mark = f.Used;
+            object callee = Eval(call.Callee, f);
             var args = new object[call.Args.Count];
-            for (int i = 0; i < args.Length; i++) args[i] = Eval(call.Args[i], env);
+            for (int i = 0; i < args.Length; i++) args[i] = Eval(call.Args[i], f);
 
             switch (callee)
             {
@@ -273,34 +397,49 @@ namespace FarmOS.Scripting
                     if (hf.LockId != null && !IsUnlocked(hf.LockId))
                         throw new PyError(
                             $"{hf.Name}() is locked — open FarmOS > Upgrades to unlock it", call.Line);
-                    return hf.Fn(args, call.Line);
+                    return f.Put(mark, call.Id, hf.Fn(args, call.Line));
 
                 case PyFunction pf:
                     {
                         if (args.Length != pf.Params.Count)
                             throw new PyError(
                                 $"{pf.Name}() takes {pf.Params.Count} argument(s) but {args.Length} given", call.Line);
-                        if (++callDepth > MaxCallDepth)
-                        {
-                            callDepth--;
-                            throw new PyError("Too much recursion", call.Line);
-                        }
-                        var local = new Dictionary<string, object>();
-                        for (int i = 0; i < args.Length; i++) local[pf.Params[i]] = args[i];
-                        try
-                        {
-                            ExecBlock(pf.Body, local);
-                            return null;
-                        }
-                        catch (ReturnSignal r) { return r.Value; }
-                        finally { callDepth--; }
+                        return f.Put(mark, call.Id, CallFunction(pf, args, call.Line));
                     }
 
                 case BoundMethod bm:
-                    return CallMethod(bm, args, call.Line);
+                    return f.Put(mark, call.Id, CallMethod(bm, args, call.Line));
 
                 default:
                     throw new PyError($"{Repr(callee)} is not callable", call.Line);
+            }
+        }
+
+        private object CallFunction(PyFunction pf, object[] args, int line)
+        {
+            if (active >= MaxCallDepth) throw new PyError("Too much recursion", line);
+
+            // Carrying on from a save: the script was inside this very call.
+            Frame f = active < frames.Count && frames[active].DefId == pf.DefId ? frames[active] : null;
+            if (f == null)
+            {
+                if (active < frames.Count) frames.RemoveRange(active, frames.Count - active);
+                f = new Frame { DefId = pf.DefId, Env = new Dictionary<string, object>() };
+                for (int i = 0; i < args.Length; i++) f.Env[pf.Params[i]] = args[i];
+                frames.Add(f);
+            }
+
+            active++;
+            try
+            {
+                ExecBlock(pf.Body, f, 0);
+                return null;
+            }
+            catch (ReturnSignal r) { return r.Value; }
+            finally
+            {
+                active--;
+                frames.RemoveRange(active, frames.Count - active);
             }
         }
 
@@ -585,29 +724,6 @@ namespace FarmOS.Scripting
                 return true;
             }
             return ReferenceEquals(l, r);
-        }
-
-        private IEnumerable<object> Iterate(object o, int line)
-        {
-            if (o is PyRange r)
-            {
-                if (r.Step > 0)
-                    for (double i = r.Start; i < r.Stop; i += r.Step) yield return i;
-                else
-                    for (double i = r.Start; i > r.Stop; i += r.Step) yield return i;
-                yield break;
-            }
-            if (o is List<object> list)
-            {
-                foreach (object item in list) yield return item;
-                yield break;
-            }
-            if (o is string s)
-            {
-                foreach (char c in s) yield return c.ToString();
-                yield break;
-            }
-            throw new PyError($"Can't loop over {TypeName(o)}", line);
         }
 
         public static bool Truthy(object o)

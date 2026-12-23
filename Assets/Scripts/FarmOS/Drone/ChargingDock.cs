@@ -79,6 +79,8 @@ namespace FarmOS
 
         /// <summary>Where the drone sits right now: on the platform, wherever the lift is.</summary>
         public Vector3 SeatPosition => transform.TransformPoint(new Vector3(0f, LiftY + droneOnPlatform, 0f));
+        /// <summary>The seat with the lift down, whatever it is doing now. Zero for position().</summary>
+        public Vector3 RestSeatPosition => transform.TransformPoint(new Vector3(0f, liftRestY + droneOnPlatform, 0f));
         /// <summary>The seat with the lift all the way up.</summary>
         public Vector3 TopSeatPosition => transform.TransformPoint(new Vector3(0f, liftUpY + droneOnPlatform, 0f));
         public Vector3 HoverPosition => transform.TransformPoint(hoverLocal);
@@ -170,6 +172,18 @@ namespace FarmOS
         /// <summary>A chest or vault plugged straight into the port, or null.</summary>
         public IItemContainer PortContainer() => Block != null ? Block.DirectContainer : null;
 
+        /// <summary>One line about its power, for the window.</summary>
+        public string PowerLine()
+        {
+            if (Block == null) return "";
+            bool wired = false;
+            foreach (VehiclePart c in Block.connections) if (c != null) { wired = true; break; }
+            if (!GameRules.Bool(GameRules.MachinesNeedPower)) return "not needed in this world";
+            if (!wired) return "<color=#e8b04a>not wired</color> · wire it to a Battery with the Connector";
+            float s = Block.Speed();
+            return s <= 0.01f ? "<color=#ff8a7a>none right now</color>" : s >= 0.99f ? "OK" : $"<color=#e8b04a>low, charging at {s * 100f:0}% speed</color>";
+        }
+
         /// <summary>What the port is plugged into, for the window. Null = nothing.</summary>
         public string PortTargetName()
         {
@@ -193,6 +207,17 @@ namespace FarmOS
         public void RequestTakeOut() => RpcTakeOut();
         public void RequestPickUp() => RpcPickUp();
         public void RequestRename(string newName) => RpcRename(newName);
+
+        private float chargingUntil;
+
+        /// <summary>Server: the drone inside is charging, so the pod needs power.</summary>
+        public bool ServerCharging => Time.time < chargingUntil && !IsEmpty;
+
+        /// <summary>The drone's owner, every second while charge() runs. Its battery lives on that machine.</summary>
+        public void RequestCharging(bool on) => RpcCharging(on);
+
+        [ServerRpc(RequireOwnership = false)]
+        private void RpcCharging(bool on, NetworkConnection conn = null) => chargingUntil = on ? Time.time + 2.5f : 0f;
 
         [ServerRpc(RequireOwnership = false)]
         private void RpcInsert(bool fromCursor, int hotbarSlot, NetworkConnection conn = null)

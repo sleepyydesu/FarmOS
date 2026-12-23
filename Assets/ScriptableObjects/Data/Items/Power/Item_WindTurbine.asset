@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
+  m_Name: Item_WindTurbine
+  m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
+  itemName: Wind Turbine
+  description: Free power day and night, up to 16 W, but the wind comes and goes.
+    Wire it to a Battery with the Connector.
+  icon: {fileID: 21300000, guid: e3b47d7fc69ca8c49a7933f87ce5c3a9, type: 3}
+  category: 1
+  maxStack: 50
+  weight: 1
+  heldPrefab: {fileID: 0}
+  blockPrefab: {fileID: 5407977135940053618, guid: 04994b86709517c48a1167620d307254, type: 3}
+  blockWeight: 14
+  buoyancy: 0
+  blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 0
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
+  containsFluid: {fileID: 0}
+  fluidAmount: 20
+  toolDurability: 0
+  axeTier: 0
+  chopPower: 1
+  attackDamage: 0
+  attackInterval: 0.6
+  attackRange: 2.6
+  ammoItem: {fileID: 0}
+  projectileSpeed: 45
+  headshotMultiplier: 2

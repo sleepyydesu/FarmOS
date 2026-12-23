@@ -137,10 +137,39 @@ public class StorageManager : NetworkBehaviour
         ItemStack slot = c.GetSlot(slotIndex);
         ItemStack held = inv.ServerGetCursor();
 
-        if (rightClick) ContainerRightClick(c, inv, slotIndex, slot, held);
+        if (c is IItemRules rules) RulesClick(c, rules, inv, slotIndex, slot, held, rightClick);
+        else if (rightClick) ContainerRightClick(c, inv, slotIndex, slot, held);
         else            ContainerLeftClick(c, inv, slotIndex, slot, held);
 
         PushSnapshot(conn, nob, c);
+    }
+
+    /// <summary>
+    /// A click on a slot that only takes one thing and has its own size (cells,
+    /// canisters). Never swaps, and never puts more than one stack on the cursor.
+    /// </summary>
+    [Server]
+    private static void RulesClick(IItemContainer c, IItemRules rules, PlayerInventory inv, int index,
+                                   ItemStack slot, ItemStack held, bool one)
+    {
+        int here = slot?.item != null ? slot.amount : 0;
+        if (held?.item == null)
+        {
+            if (here <= 0) return;
+            int take = Mathf.Min(here, slot.item.MaxStack);
+            if (one) take = Mathf.CeilToInt(take * 0.5f);
+            ItemDefinition item = slot.item;
+            c.SetSlot(index, here > take ? new ItemStack(item, here - take) : null);
+            inv.ServerSetCursor(item, take);
+            return;
+        }
+
+        if (!rules.Accepts(index, held.item)) return;
+        int put = Mathf.Min(one ? 1 : held.amount, rules.Limit(index, held.item) - here);
+        if (put <= 0) return;
+        c.SetSlot(index, new ItemStack(held.item, here + put));
+        int left = held.amount - put;
+        inv.ServerSetCursor(left > 0 ? held.item : null, left);
     }
 
     [Server]
@@ -337,7 +366,32 @@ public class StorageManager : NetworkBehaviour
         }
 
         TargetSnapshot(conn, nob, c.SlotCount, indices.ToArray(), stacks.ToArray());
+        if (c is CellStore cells) SendCells(conn, nob, cells);
     }
+
+    // ── The energy between two cells: it is in no slot, but the charge bars show it ───
+
+    private float nextCells;
+
+    private void Update()
+    {
+        if (!IsServerInitialized || viewers.Count == 0 || Time.time < nextCells) return;
+        nextCells = Time.time + 0.25f;
+        foreach (var kv in viewers)
+            if (kv.Value != null && ResolveContainer(kv.Value) is CellStore cells) SendCells(kv.Key, kv.Value, cells);
+    }
+
+    [Server]
+    private void SendCells(NetworkConnection conn, NetworkObject nob, CellStore cells)
+    {
+        var inUse = new byte[cells.Columns];
+        for (int i = 0; i < inUse.Length; i++) inUse[i] = (byte)Mathf.CeilToInt(Mathf.Clamp01(cells.Partial01(i)) * 254f);
+        TargetCells(conn, nob, inUse);
+    }
+
+    [TargetRpc]
+    private void TargetCells(NetworkConnection conn, NetworkObject nob, byte[] inUse) =>
+        ContainerUI.Instance?.ApplyCells(nob, inUse);
 
     [TargetRpc]
     private void TargetSnapshot(NetworkConnection conn, NetworkObject nob,
@@ -392,6 +446,8 @@ public class StorageManager : NetworkBehaviour
         if (nob.TryGetComponent(out ChestBlock chest)) return chest.Container;
         if (nob.TryGetComponent(out VaultPortBlock hatch)) return hatch.Vault;   // the vault it is stuck to
         if (nob.TryGetComponent(out StorageVaultBlock vault)) return vault.Vault;
+        if (nob.TryGetComponent(out BatteryBlock battery)) return battery.Cells;
+        if (nob.TryGetComponent(out EngineBlock engine)) return engine.Supplies;
         if (nob.TryGetComponent(out DroneCargo cargo)) return cargo;   // drone cargo hold
         return null;
     }
@@ -402,6 +458,8 @@ public class StorageManager : NetworkBehaviour
         if (nob.TryGetComponent(out ChestBlock chest)) return chest.DisplayName;
         if (nob.TryGetComponent(out VaultPortBlock _)) return "Storage Vault  ·  Hatch";
         if (nob.TryGetComponent(out StorageVaultBlock _)) return "Storage Vault";
+        if (nob.TryGetComponent(out BatteryBlock _)) return "Battery";
+        if (nob.TryGetComponent(out EngineBlock engine)) return engine is ElectricEngineBlock ? "Electric Engine" : "Engine";
         if (nob.TryGetComponent(out FarmOS.DroneController drone)) return drone.droneName;
         return "Container";
     }

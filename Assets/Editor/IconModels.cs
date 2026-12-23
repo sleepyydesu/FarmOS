@@ -31,8 +31,25 @@ public static class IconModels
             case "Item_FluidPipe":     return Pipe("PipeFlange", new Color(0.80f, 0.90f, 0.95f, 0.25f), new Color(0.20f, 0.55f, 0.95f));
             case "Item_FluidTank":
             case "Item_FluidPort":     return Tank(item);
+            // Power blocks and batteries: the icon camera looks from behind, so turn the front round.
+            case "Item_SolarPanel": case "Item_WindTurbine": case "Item_DieselGenerator":
+            case "Item_BatteryBox": case "Item_LaptopCharger": case "Item_ElectricEngine":
+                return Turned(item.blockPrefab);
+            case "Item_BatteryCharged": case "Item_BatteryEmpty":
+                return Turned(item.heldPrefab);
             default:                   return null;
         }
+    }
+
+    /// <summary>The item's own Blender model, facing the icon camera.</summary>
+    static GameObject Turned(GameObject prefab)
+    {
+        GameObject art = prefab != null ? FarmArt.Get(prefab.name) : null;
+        if (art == null) return null;
+        var root = new GameObject("Icon");
+        GameObject g = Object.Instantiate(art, root.transform);
+        g.transform.localRotation = Quaternion.Euler(0f, 180f, 0f) * g.transform.localRotation;
+        return root;
     }
 
     /// <summary>Drop the materials the last models used. Called once the icons are saved.</summary>

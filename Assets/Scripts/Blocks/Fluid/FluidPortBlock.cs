@@ -70,7 +70,7 @@ public class FluidPortBlock : FluidTankBlock, IFluidPipeEndpoint
     {
         if (other == null || other == this) return false;
 
-        if (other is EngineBlock || other is FluidPumpBlock) return true;
+        if (other is EngineBlock || other is FluidPumpBlock || other is DieselGeneratorBlock) return true;
 
         // Port ↔ port is the docking link, and it is the ONE wire that is meant
         // to cross between two separate creations.

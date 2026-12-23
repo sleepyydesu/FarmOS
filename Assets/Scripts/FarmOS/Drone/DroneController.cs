@@ -155,9 +155,16 @@ namespace FarmOS
             ChargingDock pod = HomePod;
             if (pod == null) return;
             // position() is measured from the pod, so a script can always find its way back.
-            homePos = pod.SeatPosition;
+            homePos = savedOrigin ?? pod.RestSeatPosition;
             if (IsHome) { restPos = pod.SeatPosition; settled = true; }
         }
+
+        /// <summary>Where position() measures from. Saved, so a script's coordinates mean the same after loading.</summary>
+        public Vector3 Origin => homePos;
+        private Vector3? savedOrigin;
+
+        /// <summary>From a save: a drone that was out keeps the zero point it left with.</summary>
+        public void RestoreOrigin(Vector3 origin) { savedOrigin = origin; homePos = origin; }
 
         // ── Server: set by the pod ───────────────────────────────────────
         [Server]
@@ -204,6 +211,9 @@ namespace FarmOS
             if (parked)
             {
                 restPos = HomePod.SeatPosition;
+                // The pod's build may have settled or driven off since: measure from where it is now.
+                savedOrigin = null;
+                homePos = HomePod.RestSeatPosition;
                 settled = true;
             }
             // A drone from an old save, with no pod: settle above the ground once it exists.
@@ -214,6 +224,7 @@ namespace FarmOS
                 settled = true;
             }
 
+            CarryOnWhenReady();
             PumpScript();
 
             // hover bob + gentle tilt return
@@ -250,6 +261,93 @@ namespace FarmOS
         }
 
         // ── Script control ───────────────────────────────────────────────
+        // A script can be saved with the world and carried on when it loads. On top
+        // of the interpreter's own state that takes the half-done action: a flight
+        // that is paid for but not finished, or what is left of a sleep.
+        private string runningSource;
+        private Vector3? flightTarget;          // the move in progress is heading here
+        private bool homePaid;                  // home() has already taken its energy
+        private float sleepUntil;
+        private byte[] savedScript;             // loaded with the world, waiting to be carried on
+        private float carryOnAt = -1f;
+        private Vector3? resumeFlight;
+        private bool resumeHomePaid;
+        private float resumeSleep = -1f;
+
+        /// <summary>Where the drone is, without the hover bob.</summary>
+        public Vector3 RestPosition => IsOwnedByLocal ? restPos : transform.position;
+
+        /// <summary>The running script and exactly where it is, for the world save. Null when none is running here.</summary>
+        public byte[] SaveScript()
+        {
+            if (savedScript != null) return savedScript;   // saved again before it even started
+            if (!IsRunning) return null;
+
+            byte[] state = runtime.Snapshot();
+            if (!IsRunning) return null;
+            using var stream = new System.IO.MemoryStream();
+            using var w = new System.IO.BinaryWriter(stream);
+            w.Write(RunningFileName ?? "");
+            w.Write(runningSource ?? "");
+
+            string doing = activeCall?.Name;
+            w.Write((doing == "move" || doing == "home") && flightTarget.HasValue);
+            Vector3 t = flightTarget ?? Vector3.zero;
+            w.Write(t.x); w.Write(t.y); w.Write(t.z);
+            w.Write(doing == "home" && homePaid);
+            w.Write(doing == "sleep" ? Mathf.Max(0f, sleepUntil - Time.time) : -1f);
+
+            // It would not hold still (a long calculation): next time it starts from the top.
+            w.Write(state?.Length ?? 0);
+            if (state != null) w.Write(state);
+            w.Flush();
+            return stream.ToArray();
+        }
+
+        /// <summary>From the world save: carry this script on as soon as the drone is ready.</summary>
+        public void LoadScript(byte[] data)
+        {
+            savedScript = data != null && data.Length > 0 ? data : null;
+            carryOnAt = -1f;
+        }
+
+        private void CarryOnWhenReady()
+        {
+            if (savedScript == null) return;
+            // The world has to be back first: ground to land on, pods, wires, power.
+            if (WorldDeltas.Restoring || WorldGenerator.Instance == null || !WorldGenerator.Instance.IsComplete || PlayerController.Instance == null) return;
+            if (carryOnAt < 0f) { carryOnAt = Time.time + 1f; return; }
+            if (Time.time < carryOnAt) return;
+
+            byte[] data = savedScript;
+            savedScript = null;
+            if (IsRunning) return;
+            try
+            {
+                using var r = new System.IO.BinaryReader(new System.IO.MemoryStream(data));
+                string file = r.ReadString(), source = r.ReadString();
+                bool flight = r.ReadBoolean();
+                var target = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                resumeFlight = flight ? target : (Vector3?)null;
+                resumeHomePaid = r.ReadBoolean();
+                resumeSleep = r.ReadSingle();
+                int n = r.ReadInt32();
+                byte[] state = n > 0 ? r.ReadBytes(n) : null;
+                if (state == null) ForgetHalfDone();
+                StartScript(source, file, state);
+            }
+            catch (Exception ex)
+            {
+                ForgetHalfDone();
+                Debug.LogWarning($"[Drone] {droneName}: couldn't carry its script on: {ex.Message}");
+            }
+        }
+
+        private void ForgetHalfDone() { resumeFlight = null; resumeHomePaid = false; resumeSleep = -1f; }
+
+        /// <summary>The world is closing or the drone was picked up: don't leave its script thread waiting forever.</summary>
+        private void OnDestroy() => runtime?.Stop();
+
         public void RunScript(string source, string fileName)
         {
             if (!IsOwnedByLocal)
@@ -263,7 +361,18 @@ namespace FarmOS
                 return;
             }
 
+            savedScript = null;
+            ForgetHalfDone();
+            StartScript(source, fileName, null);
+        }
+
+        private void StartScript(string source, string fileName, byte[] state)
+        {
             RunningFileName = fileName;
+            runningSource = source;
+            activeCall = null;
+            flightTarget = null;
+            homePaid = false;
             runtime = new ScriptRuntime(UnlockManager.IsUnlocked);
             runtime.BindDeviceCall("move", null);      // variant lock handled in HandleCall
             runtime.BindDeviceCall("sleep", null);
@@ -286,8 +395,8 @@ namespace FarmOS
             runtime.BindDeviceCall("plant", "harvest");
             runtime.BindDeviceCall("block", null);        // free: knowing what's below is basic
 
-            Emit($"► Running {fileName} on {droneName}", ConsoleLineKind.Info);
-            runtime.Start(source);
+            Emit(state != null ? $"► {droneName} carries on with {fileName}" : $"► Running {fileName} on {droneName}", ConsoleLineKind.Info);
+            runtime.Start(source, state);
         }
 
         public void StopScript()
@@ -296,6 +405,8 @@ namespace FarmOS
             runtime.Stop();
             if (activeCall != null) { activeCall = null; StopAllCoroutines(); }
             IsCharging = false;
+            flightTarget = null;
+            homePaid = false;
             if (flying) FinishFlightAfterStop();
             Emit("■ Stopped.", ConsoleLineKind.Info);
         }
@@ -343,6 +454,20 @@ namespace FarmOS
         {
             try
             {
+                // The first call after loading is the one it was in the middle of.
+                Vector3? flight = resumeFlight;
+                bool paid = resumeHomePaid;
+                float nap = resumeSleep;
+                ForgetHalfDone();
+                if (flight.HasValue && (call.Name == "move" || call.Name == "home"))
+                {
+                    Vector3 rest = flight.Value - restPos;
+                    if (rest.magnitude < 0.001f) Complete(call, null);
+                    else StartCoroutine(CoMove(call, flight.Value, rest.magnitude, rest.normalized));
+                    return;
+                }
+                if (nap >= 0f && call.Name == "sleep") { StartCoroutine(CoSleep(call, nap)); return; }
+
                 switch (call.Name)
                 {
                     case "move":
@@ -417,9 +542,10 @@ namespace FarmOS
                             float dist = delta.magnitude;
                             if (dist > maxStepMeters * 4f)
                             { FailCall(call, $"Too far from the pod ({dist:0} m). Fly closer first."); break; }
-                            if (energy + 0.0001f < dist * energyPerMeter)
+                            if (!paid && energy + 0.0001f < dist * energyPerMeter)
                             { FailCall(call, $"Not enough energy to fly home: need {dist * energyPerMeter:0.#}, have {energy:0.#}."); break; }
-                            energy -= dist * energyPerMeter;
+                            if (!paid) energy -= dist * energyPerMeter;
+                            homePaid = true;
                             StartCoroutine(CoReturnHome(call, pod));
                             break;
                         }
@@ -689,7 +815,9 @@ namespace FarmOS
 
         private IEnumerator CoMove(HostCall call, Vector3 target, float dist, Vector3 dir)
         {
+            flightTarget = target;
             yield return CoFly(target, dist, dir);
+            flightTarget = null;
             Complete(call, null);
         }
 
@@ -818,13 +946,35 @@ namespace FarmOS
         /// <summary>charge(): fill the battery from the pod. Blocks until full; returns the energy.</summary>
         private IEnumerator CoCharge(HostCall call, ChargingDock pod)
         {
+            bool powered = GameRules.Bool(GameRules.MachinesNeedPower) && pod.Block != null;
+            if (powered && energy < maxEnergy && !pod.Block.connections.Exists(c => c != null))
+            {
+                FailCall(call, "This pod has no power. Wire it to a Battery with the Connector tool.");
+                yield break;
+            }
+
             IsCharging = energy < maxEnergy;
+            float nextAsk = 0f, dark = 0f;
+            bool warned = false;
             while (energy < maxEnergy && IsHome)
             {
-                energy = Mathf.Min(maxEnergy, energy + pod.chargePerSecond * Time.deltaTime);
+                float speed = 1f;
+                if (powered)
+                {
+                    if (Time.time >= nextAsk) { nextAsk = Time.time + 1f; pod.RequestCharging(true); }
+                    speed = pod.Block.Speed();
+                    dark = speed <= 0.01f ? dark + Time.deltaTime : 0f;
+                    if (dark > 2f && !warned)
+                    {
+                        warned = true;
+                        Emit("The pod has no power right now. Waiting for the sun, the wind, or a charged cell...", ConsoleLineKind.Info);
+                    }
+                }
+                energy = Mathf.Min(maxEnergy, energy + pod.chargePerSecond * speed * Time.deltaTime);
                 yield return null;
             }
             IsCharging = false;
+            if (powered) pod.RequestCharging(false);
             Complete(call, (double)Mathf.Round(energy * 10f) / 10.0);
         }
 
@@ -930,6 +1080,7 @@ namespace FarmOS
 
         private IEnumerator CoSleep(HostCall call, float secs)
         {
+            sleepUntil = Time.time + secs;
             yield return new WaitForSeconds(secs);
             Complete(call, null);
         }
@@ -1029,12 +1180,14 @@ namespace FarmOS
         private void Complete(HostCall call, object result)
         {
             if (activeCall == call) activeCall = null;
+            homePaid = false;
             call.Finish(result);
         }
 
         private void FailCall(HostCall call, string message)
         {
             if (activeCall == call) activeCall = null;
+            homePaid = false;
             call.Fail(message);
         }
 

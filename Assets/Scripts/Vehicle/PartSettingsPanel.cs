@@ -30,6 +30,10 @@ public class PartSettingsPanel : MonoBehaviour
     public GameObject fuelBox;
     public RectTransform fuelFill;
     public Text fuelText;
+    [Tooltip("The word over the percentage: FUEL, or CHARGE on an electric engine.")]
+    public Text fuelName;
+    [Tooltip("Opens the engine's slots: fuel canisters, or cells in an electric engine.")]
+    public Button batteriesButton;
 
     private VehiclePart part;
     private float lastSent = -10f;
@@ -49,7 +53,16 @@ public class PartSettingsPanel : MonoBehaviour
     {
         Instance = this;
         slider.onValueChanged.AddListener(OnSlider);
+        if (batteriesButton != null) batteriesButton.onClick.AddListener(OpenBatteries);
         SetVisible(false);
+    }
+
+    private void OpenBatteries()
+    {
+        VehiclePart p = part;
+        if (p is not EngineBlock) return;
+        PartMenuUI.Instance?.Close();
+        ContainerUI.Instance?.Open(p);
     }
 
     private void OnDestroy()
@@ -83,6 +96,14 @@ public class PartSettingsPanel : MonoBehaviour
         icon.enabled = icon.sprite != null;
         hint.text = p is EngineBlock ? "Drag to adjust engine power" : "Drag to adjust stiffness";
         fuelBox.SetActive(p is EngineBlock);
+        bool electric = p is ElectricEngineBlock;
+        if (fuelName != null) fuelName.text = electric ? "CHARGE" : "FUEL";
+        if (batteriesButton != null)
+        {
+            batteriesButton.gameObject.SetActive(p is EngineBlock);
+            Text word = batteriesButton.GetComponentInChildren<Text>(true);
+            if (word != null) word.text = electric ? "CELLS" : "FUEL CANS";
+        }
 
         slider.minValue = min;
         slider.maxValue = max;
@@ -157,7 +178,7 @@ public class PartSettingsPanel : MonoBehaviour
             fuelText.text = $"{Mathf.RoundToInt(e.InternalFuel01 * 100f)}%";
             status.text = e.IsOff ? "Off"
                         : !e.ControlsAllow ? "Waiting for its switch"
-                        : !e.HasFuel && e.internalFuel <= 0f ? "Out of fuel"
+                        : !e.HasFuel && e.internalFuel <= 0f ? (e.BurnsFluid ? "Out of fuel" : "Out of charged cells")
                         : (e.HasDriverSeat ? "Driven by a seat" : "Running by itself") + "  ·  " + e.CurrentFuelName;
         }
         else if (part is SuspensionBlock)

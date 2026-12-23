@@ -268,8 +268,15 @@ public class PlayerInteraction : MonoBehaviour
             return true;
         }
 
-        // F on an engine, tank, port or pump → settings menu
-        if (block is EngineBlock || block is FluidTankBlock ||
+        // F on a battery → its cells
+        if (block is BatteryBlock)
+        {
+            ContainerUI.Instance?.Open(block);
+            return true;
+        }
+
+        // F on an engine, tank, port, pump or power block → settings menu
+        if (block is EngineBlock || block is PowerBlock || block is FluidTankBlock ||
             block is FluidPumpBlock || block is SuspensionBlock)
         {
             PartMenuUI.Instance?.Open((VehiclePart)block);

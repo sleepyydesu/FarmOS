@@ -162,12 +162,12 @@ public class CombatToolController : MonoBehaviour
         BaseBlock block = Physics.Raycast(cam.position, cam.forward, out RaycastHit hit, pourReach + behind,
                                           LayerMask.GetMask("Block"), QueryTriggerInteraction.Collide)
             ? GridSnap.FindBlock(hit) : null;
-        if (block is FluidTankBlock || block is EngineBlock)
+        if (block is FluidTankBlock || block is EngineBlock || block is DieselGeneratorBlock)
         {
             FluidManager.Instance?.RequestPourCanister((VehiclePart)block, hotbar);
             pourStart = Time.time;
         }
-        else CombatHUD.Toast("Aim at a fluid tank or an engine to pour");
+        else CombatHUD.Toast("Aim at a fluid tank, an engine or a generator to pour");
     }
 
     // ── Cannon ────────────────────────────────────────────────────────────────
