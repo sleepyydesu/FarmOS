@@ -13,8 +13,9 @@ MonoBehaviour:
   m_Name: Item_PotatoCannon
   m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
   itemName: Potato Cannon
-  description: Shoots the potatoes in your backpack. 20 damage to the body, double
-    for a headshot. Hold right-click to aim down the sights.
+  description: Shoots the potatoes in your backpack, and plants them if they land
+    on an empty tilled bed. 20 damage to the body, double for a headshot. Hold right-click
+    to aim down the sights.
   icon: {fileID: 21300000, guid: 5d7165fe6c4db764bac121aef32dfac4, type: 3}
   category: 0
   maxStack: 1
@@ -38,5 +39,5 @@ MonoBehaviour:
   attackInterval: 0.5
   attackRange: 2.6
   ammoItem: {fileID: 11400000, guid: 71b3bec50c637164f8841bc2262d7f20, type: 2}
-  projectileSpeed: 48
+  projectileSpeed: 80
   headshotMultiplier: 2

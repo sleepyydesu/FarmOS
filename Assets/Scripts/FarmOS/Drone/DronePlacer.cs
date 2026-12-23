@@ -182,12 +182,12 @@ namespace FarmOS
 
             // Bot capsule: the raid system makes the bot (difficulty, no owner).
             // Free in creative, like blocks.
-            if (item.deployablePrefab.TryGetComponent(out RaidBot _))
+            if (item.deployablePrefab.TryGetComponent(out RaidBot kind))
             {
                 if (RaidManager.Instance == null) return;
                 bool free = CreativeMode.Instance != null && CreativeMode.Instance.IsCreative(Owner);
                 if (free || inv.ServerConsume(hotbarSlot, 1))
-                    RaidManager.Instance.ServerSpawnBot(pos, transform.position);
+                    RaidManager.Instance.ServerSpawnBot(pos, transform.position, shooter: kind.kind == RaidBot.BotKind.Shooter);
                 return;
             }
 

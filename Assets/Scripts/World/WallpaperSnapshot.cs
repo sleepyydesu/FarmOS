@@ -92,6 +92,31 @@ public static class WallpaperSnapshot
         return list;
     }
 
+    // ── Cloud sync: the picture travels with the wallpaper world ─────────────
+
+    /// <summary>The background as a small JPG for upload, or null if there isn't one.</summary>
+    public static byte[] ToJpg()
+    {
+        if (!File.Exists(FilePath)) return null;
+        var tex = new Texture2D(2, 2, TextureFormat.RGB24, false);
+        try { return tex.LoadImage(File.ReadAllBytes(FilePath)) ? tex.EncodeToJPG(85) : null; }
+        finally { Object.Destroy(tex); }
+    }
+
+    /// <summary>Replace the background with a downloaded one. Anything that isn't a picture is ignored.</summary>
+    public static void FromJpg(byte[] jpg)
+    {
+        var tex = new Texture2D(2, 2, TextureFormat.RGB24, false);
+        try { if (jpg != null && tex.LoadImage(jpg)) File.WriteAllBytes(FilePath, tex.EncodeToPNG()); }
+        finally { Object.Destroy(tex); }
+    }
+
+    /// <summary>Back to the built-in background (the wallpaper on this PC belongs to another account).</summary>
+    public static void Delete()
+    {
+        if (File.Exists(FilePath)) File.Delete(FilePath);
+    }
+
     /// <summary>The saved background, or null if there isn't one yet. Reloads only when the file changed.</summary>
     public static Sprite Load()
     {

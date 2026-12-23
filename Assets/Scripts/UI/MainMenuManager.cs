@@ -121,6 +121,29 @@ public class MainMenuManager : MonoBehaviour
     /// </summary>
     private void OpenWallpaperWorld()
     {
+        AuthSession s = AccountServices.Auth.Current;
+        if (s == null || s.IsGuest || s.IsOffline || !AccountServices.IsOnline) OpenWallpaperNow();
+        else StartCoroutine(SyncThenOpenWallpaper(s));
+    }
+
+    /// <summary>Signed in: get the newest wallpaper first, another PC may have changed it.</summary>
+    private System.Collections.IEnumerator SyncThenOpenWallpaper(AuthSession s)
+    {
+        if (openingWallpaper) yield break;      // a second click while the first is still checking
+        openingWallpaper = true;
+        var t = AccountServices.Sync.SyncWorldAsync(s, WallpaperWorld.SlotId, allowPull: true);
+        float giveUp = Time.unscaledTime + 8f;
+        while (!t.IsCompleted && Time.unscaledTime < giveUp) yield return null;
+        openingWallpaper = false;
+
+        if (!t.IsCompleted) Debug.LogWarning("[CloudSync] Cloud check timed out — opening the wallpaper world on this PC.");
+        OpenWallpaperNow();
+    }
+
+    private bool openingWallpaper;
+
+    private void OpenWallpaperNow()
+    {
         WallpaperWorld.IsActive = true;
         SaveManager sm = SaveManager.Ensure();
 
@@ -165,7 +188,7 @@ public class MainMenuManager : MonoBehaviour
     private void LoadWorld(string slotId)
     {
         AuthSession s = AccountServices.Auth.Current;
-        if (s == null || s.IsGuest || s.IsOffline || slotId == WallpaperWorld.SlotId || !AccountServices.IsOnline)
+        if (s == null || s.IsGuest || s.IsOffline || !AccountServices.IsOnline)
         {
             LoadWorldNow(slotId);
             return;

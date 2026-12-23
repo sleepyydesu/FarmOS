@@ -252,6 +252,29 @@ public class FarmManager : NetworkBehaviour
         Broadcast(tile);
     }
 
+    /// <summary>
+    /// Server: something that grows landed here (a potato from the cannon). It
+    /// rolls on a little the way it was flying and is planted in the first empty
+    /// bed: shots come in flat, so one aimed at a bed often lands just before it.
+    /// </summary>
+    [Server]
+    public bool ServerPlantShot(Vector3 at, Vector3 flying, CropDefinition crop)
+    {
+        if (crop == null) return false;
+        flying.y = 0f;
+        flying = flying.sqrMagnitude > 0.01f ? flying.normalized : Vector3.zero;
+        for (float roll = 0f; roll <= 2.5f; roll += 0.5f)
+        {
+            Vector2Int tile = FarmGrid.WorldToTile(at + flying * roll);
+            if (!serverTiles.TryGetValue(tile, out ServerTile t) || t.crop != null) continue;
+            t.crop = crop;
+            t.growth = 0f;
+            Broadcast(tile);
+            return true;
+        }
+        return false;
+    }
+
     [ServerRpc(RequireOwnership = false)]
     private void RpcWater(int x, int z, int hotbar, NetworkConnection conn = null)
     {

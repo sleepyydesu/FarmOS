@@ -31,7 +31,22 @@
 //   Deleted elsewhere (linked, cloud row gone) → this PC's file is moved into
 //   Saves/Deleted/, not destroyed, and the link dropped.
 //
-// Reserved slots (the wallpaper world, anything starting with "_") never sync.
+// ── THE WALLPAPER WORLD ────────────────────────────────────────────────────
+//
+// Syncs like the others, with three differences, because there is only ever one
+// of it and it can't be opened as a normal world:
+//
+//   • In the cloud it is the world NAMED "_wallpaper".
+//   • Changed on two PCs → the one saved last wins. The other one goes to
+//     Saves/Deleted/ (or stays in the cloud's revision history).
+//   • The desktop picture travels with it: a .jpg next to the save in the
+//     bucket. Otherwise the other PC would show the old background until the
+//     player opened the wallpaper world there and saved it.
+//
+// The file belongs to the account that last synced it. When somebody else signs
+// in on this PC it is put aside, so accounts never get each other's wallpaper.
+//
+// Other slots starting with "_" are reserved and never sync.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -67,7 +82,7 @@ namespace FarmOS.Online
         public void WorldSaved(string slotId)
         {
             AuthSession s = AccountServices.Auth.Current;
-            if (!CanSync(s) || IsReserved(slotId)) return;
+            if (!CanSync(s) || (IsReserved(slotId) && !IsWallpaper(slotId))) return;
 
             // Fire and forget: a save must never wait on the network. If it
             // fails, the next save (or the next launch) pushes the change.
@@ -87,7 +102,9 @@ namespace FarmOS.Online
             s != null && !s.IsGuest && !s.IsOffline && client.SignedIn && client.Session.UserId == s.UserId;
 
         private static bool IsReserved(string slotId) =>
-            string.IsNullOrEmpty(slotId) || slotId.StartsWith("_") || slotId == WallpaperWorld.SlotId;
+            string.IsNullOrEmpty(slotId) || slotId.StartsWith("_");
+
+        private static bool IsWallpaper(string slotId) => slotId == WallpaperWorld.SlotId;
 
         private async Task<SyncResult> Run(AuthSession session, string onlySlot, bool allowPull,
                                            Action<float, string> progress)
@@ -104,7 +121,7 @@ namespace FarmOS.Online
             {
                 progress?.Invoke(0.1f, "Contacting cloud…");
                 SyncState state = SyncState.Load(session.UserId);
-                List<Entry> entries = await Reconcile(state);
+                List<Entry> entries = await Reconcile(state, session.UserId, allowPull);
 
                 if (onlySlot != null)
                     entries = entries.Where(e => e.SlotId == onlySlot).ToList();
@@ -137,6 +154,11 @@ namespace FarmOS.Online
 
                             case Status.Conflict:
                                 if (!allowPull) break;   // mid-game: leave it for the next launch
+                                if (IsWallpaper(e.SlotId))
+                                {
+                                    if (await KeepNewest(state, e)) pushed++; else pulled++;
+                                    break;
+                                }
                                 conflicts++;
                                 await KeepBoth(state, e);
                                 pushed++;
@@ -197,12 +219,13 @@ namespace FarmOS.Online
             public SaveHeader Header;
         }
 
-        private async Task<List<Entry>> Reconcile(SyncState state)
+        private async Task<List<Entry>> Reconcile(SyncState state, string userId, bool allowPull)
         {
             string game = client.Config.gameId;
             JArray rows = await client.Select("worlds",
                 $"game_id=eq.{Uri.EscapeDataString(game)}&deleted_at=is.null&select=*&order=updated_at.desc");
-            var clouds = rows.OfType<JObject>().ToList();
+            var all = rows.OfType<JObject>().ToList();
+            var clouds = all.Where(c => c.Value<string>("name") != WallpaperWorld.SlotId).ToList();
 
             var locals = new Dictionary<string, LocalFile>();
             if (Directory.Exists(SaveSlots.Folder))
@@ -264,7 +287,7 @@ namespace FarmOS.Online
             }
 
             // Links whose cloud world is gone: deleted from another PC.
-            var cloudIds = new HashSet<string>(clouds.Select(c => c.Value<string>("id")));
+            var cloudIds = new HashSet<string>(all.Select(c => c.Value<string>("id")));
             foreach (var kv in state.Links.ToList())
             {
                 if (cloudIds.Contains(kv.Key)) continue;
@@ -283,7 +306,113 @@ namespace FarmOS.Online
                     entries.Add(new Entry { Status = Status.LocalOnly, SlotId = f.SlotId,
                                             Name = f.Header?.worldName ?? f.SlotId, Local = f });
 
+            Entry wallpaper = ReconcileWallpaper(state, all.Except(clouds), userId, allowPull);
+            if (wallpaper != null) entries.Add(wallpaper);
             return entries;
+        }
+
+        // ── The wallpaper world (see the top of the file) ───────────────────
+
+        private const string WallpaperOwnerPref = "farmos.wallpaper.owner";
+
+        private static Entry ReconcileWallpaper(SyncState state, IEnumerable<JObject> rows, string userId, bool allowPull)
+        {
+            const string slot = WallpaperWorld.SlotId;
+
+            string owner = PlayerPrefs.GetString(WallpaperOwnerPref, "");
+            if (owner != "" && owner != userId && SaveSlots.Exists(slot))
+            {
+                if (!allowPull) return null;        // it may be open right now: leave it for the next launch
+                ArchiveLocal(slot);
+                WallpaperSnapshot.Delete();
+            }
+
+            LocalFile local = null;
+            if (SaveSlots.Exists(slot))
+            {
+                byte[] bytes = File.ReadAllBytes(SaveSlots.PathFor(slot));
+                local = new LocalFile { SlotId = slot, Path = SaveSlots.PathFor(slot), Bytes = bytes,
+                                        Sha = Sha256(bytes), Header = SaveSlots.ReadHeader(slot) };
+            }
+
+            // Two PCs uploading their first one at the same moment can leave two rows.
+            // Every PC has to settle on the same one, so not simply the newest.
+            JObject cloud = rows.OrderBy(HasNoFile).ThenBy(r => r.Value<string>("id"), StringComparer.Ordinal).FirstOrDefault();
+            string id = cloud?.Value<string>("id");
+            foreach (var kv in state.Links.ToList())
+                if (kv.Value.SlotId == slot && kv.Key != id) state.Links.Remove(kv.Key);
+
+            var e = new Entry { SlotId = slot, Name = WallpaperWorld.WorldName, WorldId = id, Cloud = cloud, Local = local };
+            if (cloud == null)
+            {
+                e.Status = Status.LocalOnly;
+                return local != null ? e : null;
+            }
+
+            int rev = cloud.Value<int?>("revision") ?? 0;
+            state.Links.TryGetValue(id, out Link link);
+
+            // An upload that never finished: the row is there, the file isn't.
+            if (HasNoFile(cloud))
+            {
+                if (local == null) return null;
+                state.Links[id] = new Link { SlotId = slot, BaseRevision = rev, SyncedSha = "" };
+                e.Status = Status.Push;
+                return e;
+            }
+
+            // Missing here is never a delete: the game has no button for that.
+            if (local == null) { e.Status = Status.CloudOnly; return e; }
+
+            if (link == null && local.Sha == cloud.Value<string>("sha256"))
+                state.Links[id] = link = new Link { SlotId = slot, BaseRevision = rev, SyncedSha = local.Sha };
+
+            bool localChanged = link == null || local.Sha != link.SyncedSha;
+            bool cloudMoved = link == null || rev != link.BaseRevision;
+            e.Status = !localChanged && !cloudMoved ? Status.Synced
+                     : localChanged && !cloudMoved ? Status.Push
+                     : !localChanged ? Status.Pull
+                     : Status.Conflict;
+            return e;
+        }
+
+        private static bool HasNoFile(JObject row) => string.IsNullOrEmpty(row.Value<string>("storage_path"));
+
+        /// <summary>The wallpaper changed on two PCs: the last one saved wins. True if that was this PC's.</summary>
+        private async Task<bool> KeepNewest(SyncState state, Entry e)
+        {
+            DateTime cloudSaved = e.Cloud.Value<DateTime?>("saved_at")?.ToUniversalTime() ?? DateTime.MinValue;
+            bool mine = (e.Local.Header?.savedAtUtcTicks ?? 0) > cloudSaved.Ticks;
+            if (mine)
+            {
+                // On top of the cloud's revision, which stays in its history.
+                state.Links[e.WorldId] = new Link { SlotId = e.SlotId, BaseRevision = e.Cloud.Value<int>("revision"), SyncedSha = "" };
+                await Push(state, e);
+            }
+            else
+            {
+                ArchiveLocal(e.SlotId, move: false);
+                await Pull(state, e, e.SlotId);
+            }
+            Debug.Log($"[CloudSync] The wallpaper world changed on two PCs. Kept {(mine ? "this PC's" : "the cloud's")}, which was saved last.");
+            return mine;
+        }
+
+        /// <summary>The picture for a wallpaper save sits next to it in the bucket.</summary>
+        private static string PicturePath(string savePath) => Path.ChangeExtension(savePath, ".jpg");
+
+        private async Task PushPicture(string savePath)
+        {
+            byte[] jpg = WallpaperSnapshot.ToJpg();
+            if (jpg == null) return;
+            try { await client.Upload(client.Config.savesBucket, PicturePath(savePath), jpg); }
+            catch (Exception ex) { Debug.LogWarning($"[CloudSync] The wallpaper is backed up, but its picture isn't: {ex.Message}"); }
+        }
+
+        private async Task PullPicture(string savePath)
+        {
+            try { WallpaperSnapshot.FromJpg(await client.Download(client.Config.savesBucket, PicturePath(savePath))); }
+            catch (Exception ex) { Debug.LogWarning($"[CloudSync] No picture came with the wallpaper ({ex.Message}). It updates when the wallpaper world is saved here."); }
         }
 
         // ── Push ────────────────────────────────────────────────────────────
@@ -292,7 +421,10 @@ namespace FarmOS.Online
         {
             LocalFile f = e.Local ?? throw new Exception("nothing to upload — the file is gone");
             SaveHeader h = f.Header;
+            bool wallpaper = IsWallpaper(f.SlotId);
             string name = h?.worldName ?? f.SlotId;
+            if (wallpaper) name = WallpaperWorld.SlotId;                        // how it's recognised in the cloud
+            else if (name == WallpaperWorld.SlotId) name = "wallpaper";         // a player's own world by that name
 
             string worldId = e.WorldId;
             int baseRev = state.Links.TryGetValue(worldId ?? "", out Link link) ? link.BaseRevision : 0;
@@ -332,6 +464,11 @@ namespace FarmOS.Online
 
             int newRev = (committed is JArray ca ? ca[0] : committed).Value<int>("revision");
             state.Links[worldId] = new Link { SlotId = f.SlotId, BaseRevision = newRev, SyncedSha = f.Sha };
+            if (wallpaper)
+            {
+                PlayerPrefs.SetString(WallpaperOwnerPref, client.Session.UserId);
+                await PushPicture(path);
+            }
             Debug.Log($"[CloudSync] \"{name}\" uploaded — revision {newRev}.");
         }
 
@@ -360,6 +497,11 @@ namespace FarmOS.Online
             File.Move(tmp, target);
 
             state.Links[e.WorldId] = new Link { SlotId = slotId, BaseRevision = rev, SyncedSha = sha };
+            if (IsWallpaper(slotId))
+            {
+                PlayerPrefs.SetString(WallpaperOwnerPref, client.Session.UserId);
+                await PullPicture(path);
+            }
             Debug.Log($"[CloudSync] \"{e.Name}\" downloaded into '{slotId}' (revision {rev}).");
         }
 
@@ -387,13 +529,14 @@ namespace FarmOS.Online
             Debug.Log($"[CloudSync] \"{e.Name}\" changed on two PCs — kept both (this PC's copy is '{copySlot}').");
         }
 
-        private static void ArchiveLocal(string slotId)
+        private static void ArchiveLocal(string slotId, bool move = true)
         {
             string from = SaveSlots.PathFor(slotId);
             if (!File.Exists(from)) return;
             string dir = Path.Combine(SaveSlots.Folder, "Deleted");
             Directory.CreateDirectory(dir);
             string to = Path.Combine(dir, $"{slotId}-{DateTime.Now:yyyyMMdd-HHmmss}{SaveSlots.Extension}");
+            if (!move) { File.Copy(from, to, overwrite: true); return; }
             File.Move(from, to);
             string bak = SaveSlots.BackupFor(slotId);
             if (File.Exists(bak)) File.Move(bak, to + ".bak");
