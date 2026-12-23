@@ -1491,6 +1491,7 @@ MonoBehaviour:
   _addedNetworkObject: {fileID: 772164594}
   _networkObjectCache: {fileID: 0}
   botPrefab: {fileID: 2954709551677108646, guid: 024cef2ad268fb547933ce989bbafa69, type: 3}
+  shooterPrefab: {fileID: 3397298133795312742, guid: 16fb7024d4c6b4547a35b589338e4261, type: 3}
   nightsBetweenRaids: 3
   minCropTiles: 4
   warnAt: 0.7
@@ -1498,6 +1499,7 @@ MonoBehaviour:
   baseBots: 2
   tilesPerExtraBot: 6
   maxBots: 12
+  shooterEvery: 4
   spawnDistanceMin: 42
   spawnDistanceMax: 55
   farmNearPlayer: 150

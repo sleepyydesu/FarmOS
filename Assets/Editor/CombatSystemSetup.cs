@@ -3,10 +3,10 @@
 // FarmOS ▸ Combat ▸ Setup Combat System   (safe to run again)
 //
 //   • "Bot" layer, emissive material for the bot's eye.
-//   • Prefabs/Enemy/RaidBot.prefab and Prefabs/Combat/Sawblade.prefab, from the
+//   • Prefabs/Enemy/RaidBot.prefab, ShooterBot.prefab and Prefabs/Combat/Sawblade.prefab, from the
 //     Blender models in Resources/FarmArt (sources in F:\Blender\FarmOS).
 //   • Items: Wood Axe (model + stats on the existing asset), Potato Cannon,
-//     Sawblade, Bot Capsule, Potato, Tomato, Tomato Seeds. Crops: Crop_Potato,
+//     Sawblade, Bot Capsule, Shooter Capsule, Potato, Tomato, Tomato Seeds. Crops: Crop_Potato,
 //     Crop_Tomato. How tough trees are: TreeResource.
 //   • Resources/UI/CombatHUD.prefab, if it doesn't exist yet.
 //   • PlayerHealth on the Player prefab; CombatManager and RaidManager next to
@@ -28,6 +28,7 @@ public static class CombatSystemSetup
 {
     const string Art       = "Assets/Resources/FarmArt/";
     const string BotPath   = "Assets/Prefabs/Enemy/RaidBot.prefab";
+    const string ShooterPath = "Assets/Prefabs/Enemy/ShooterBot.prefab";
     const string SawPath   = "Assets/Prefabs/Combat/Sawblade.prefab";
     const string PlayerPath = "Assets/Prefabs/Player/Player.prefab";
     const string HudPath   = "Assets/Resources/UI/CombatHUD.prefab";
@@ -45,15 +46,17 @@ public static class CombatSystemSetup
         AssetDatabase.Refresh();
 
         EnsureLayer("Bot");
-        Remap(Art + "RaidBot.fbx", "Bot_Glow", Glow("Assets/Materials/Combat/Bot_Glow.mat", new Color(1f, 0.16f, 0.06f)));
+        Remap(Art + "RaidBot.fbx", "Bot_Glow", Glow("Assets/Materials/Combat/Bot_Glow.mat", new Color(1f, 0.62f, 0.12f)));
+        foreach (string f in new[] { "ShooterBot", "ShooterCapsule_Held" })
+            Remap(Art + f + ".fbx", "Shooter_Glow", Glow("Assets/Materials/Combat/Shooter_Glow.mat", new Color(0.05f, 0.85f, 1f)));
         Remap(Art + "BotCapsule_Held.fbx", "Bot_Glow", AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/Combat/Bot_Glow.mat"));
 
         SetFishNetPostProcess(false);
-        GameObject bot, saw;
-        try { bot = BuildBot(); saw = BuildSaw(); }
+        GameObject bot, shooter, saw;
+        try { bot = BuildBot(BotPath, "RaidBot", false); shooter = BuildBot(ShooterPath, "ShooterBot", true); saw = BuildSaw(); }
         finally { SetFishNetPostProcess(true); }
 
-        Items(saw, bot);
+        Items(saw, bot, shooter);
         if (AssetDatabase.LoadAssetAtPath<GameObject>(HudPath) == null) BuildHud();
         PlayerPrefab();
 
@@ -62,7 +65,7 @@ public static class CombatSystemSetup
         if (!EditorApplication.ExecuteMenuItem("Tools/Fish-Networking/Utility/Refresh Default Prefabs"))
             Debug.LogWarning("[CombatSetup] Run Tools ▸ Fish-Networking ▸ Utility ▸ Refresh Default Prefabs manually.");
 
-        WireScene(bot);
+        WireScene(bot, shooter);
 
         try { ItemIconGenerator.GenerateMissing(); }
         catch (System.Exception e) { Debug.LogWarning("[CombatSetup] Icon generation failed: " + e.Message); }
@@ -94,9 +97,9 @@ public static class CombatSystemSetup
     //  Prefabs
     // ══════════════════════════════════════════════════════════════════════════
 
-    static GameObject BuildBot()
+    static GameObject BuildBot(string path, string art, bool shooter)
     {
-        GameObject root = Open(BotPath, "RaidBot");
+        GameObject root = Open(path, art);
         try
         {
             root.layer = LayerMask.NameToLayer("Bot");
@@ -111,15 +114,14 @@ public static class CombatSystemSetup
 
             // Shoulders and below. The head sphere sits on top with its own collider.
             CapsuleCollider cap = Ensure<CapsuleCollider>(root);
-            cap.radius = 0.34f;
-            cap.height = 1.46f;
-            cap.center = new Vector3(0f, 0.73f, 0f);
+            cap.radius = shooter ? 0.28f : 0.36f;
+            cap.height = shooter ? 1.46f : 1.18f;
+            cap.center = new Vector3(0f, cap.height / 2f, 0f);
             cap.sharedMaterial = Slippery();
 
             RaidBot bot = Ensure<RaidBot>(root);
-            bot.playerDamage = 9f;
-            bot.hitsPerCrop = 4;
-            Transform model = Model(root, "RaidBot");
+            Stats(bot, shooter);
+            Transform model = Model(root, art);
             bot.body = Find(model, "Body");
             bot.head = Find(model, "Head");
             bot.armL = Find(model, "ArmL");
@@ -131,15 +133,44 @@ public static class CombatSystemSetup
             Transform hit = root.transform.Find("HeadHitbox");
             if (hit == null) { hit = new GameObject("HeadHitbox").transform; hit.SetParent(root.transform, false); }
             hit.gameObject.layer = root.layer;
-            hit.localPosition = new Vector3(0f, 1.70f, 0.02f);
+            hit.localPosition = shooter ? new Vector3(0f, 1.72f, 0.04f) : new Vector3(0f, 1.46f, 0.02f);
             SphereCollider head = Ensure<SphereCollider>(hit.gameObject);
-            head.radius = 0.27f;
+            head.radius = shooter ? 0.27f : 0.36f;
             head.sharedMaterial = cap.sharedMaterial;
             bot.headCollider = head;
 
-            return PrefabUtility.SaveAsPrefabAsset(root, BotPath);
+            return PrefabUtility.SaveAsPrefabAsset(root, path);
         }
-        finally { Close(root, BotPath); }
+        finally { Close(root, path); }
+    }
+
+    static void Stats(RaidBot b, bool shooter)
+    {
+        b.kind = shooter ? RaidBot.BotKind.Shooter : RaidBot.BotKind.Raider;
+        b.eyeHeight = shooter ? 1.72f : 1.5f;
+        b.maxHealth = shooter ? 70f : 100f;
+        b.walkSpeed = shooter ? 2.4f : 2.6f;
+        b.chaseSpeed = shooter ? 4.2f : 4.4f;
+
+        b.preferredRange = shooter ? 18f : 4.8f;
+        b.tooClose = shooter ? 9f : 3.6f;
+        b.sightRange = shooter ? 40f : 24f;
+        b.sightAngle = shooter ? 200f : 150f;
+        b.hearRange = shooter ? 10f : 7f;
+
+        b.playerDamage = shooter ? 5f : 11f;
+        b.attackRange = shooter ? 1.7f : 2.6f;
+        b.attackInterval = 1.3f;
+        b.attackWindup = 0.4f;
+        b.hitsPerCrop = 4;
+
+        b.shotDamage = 8f;
+        b.boltSpeed = 36f;
+        b.shootRange = 34f;
+        b.shotInterval = 1.7f;
+        b.shotWindup = 0.5f;
+        b.shotSpread = 0.4f;
+        b.muzzle = new Vector3(0.29f, 1.36f, 1.12f);
     }
 
     static GameObject BuildSaw()
@@ -184,7 +215,7 @@ public static class CombatSystemSetup
     //  Items and crops
     // ══════════════════════════════════════════════════════════════════════════
 
-    static void Items(GameObject sawPrefab, GameObject botPrefab)
+    static void Items(GameObject sawPrefab, GameObject botPrefab, GameObject shooterPrefab)
     {
         ItemDefinition potato = Item(FarmDir, "Item_Potato", "Potato",
             "Plant it on tilled soil to grow more: ripe in about 2.5 minutes of wet soil. Also what the Potato Cannon shoots.",
@@ -213,14 +244,14 @@ public static class CombatSystemSetup
         axe.attackRange = 2.7f;
 
         ItemDefinition cannon = Item(CombatDir, "Item_PotatoCannon", "Potato Cannon",
-            "Shoots the potatoes in your backpack. 20 damage to the body, double for a headshot. Hold right-click to aim down the sights.",
+            "Shoots the potatoes in your backpack, and plants them if they land on an empty tilled bed. 20 damage to the body, double for a headshot. Hold right-click to aim down the sights.",
             ItemCategory.Tool, 1, 4f, "PotatoCannon_Held");
         cannon.toolBehaviour = ToolBehaviour.PotatoCannon;
         cannon.ammoItem = potato;
         cannon.attackDamage = 20f;
         cannon.headshotMultiplier = 2f;
         cannon.attackInterval = 0.5f;
-        cannon.projectileSpeed = 48f;
+        cannon.projectileSpeed = 80f;
 
         ItemDefinition saw = Item(CombatDir, "Item_Sawblade", "Sawblade",
             "Put it on a Bearing and wire an Engine to the bearing. While it spins it cuts bots, and on the front of a car it goes through a tree in about a second, stump and all.",
@@ -235,12 +266,18 @@ public static class CombatSystemSetup
         capsule.deployablePrefab = botPrefab;
         capsule.deployHoverHeight = 0.1f;
 
+        ItemDefinition sniper = Item(CombatDir, "Item_ShooterCapsule", "Shooter Capsule",
+            "Click the ground to let a shooter bot out. It snipes from far away and aims ahead of you. Bots ignore players in creative: press G to fight it.",
+            ItemCategory.Interactive, 16, 5f, "ShooterCapsule_Held");
+        sniper.deployablePrefab = shooterPrefab;
+        sniper.deployHoverHeight = 0.1f;
+
         // A fist is 1 hit, the Wood Axe 2, a saw a third of the tree. Stumps take half.
         var tree = AssetDatabase.LoadAssetAtPath<ResourceDefinition>("Assets/ScriptableObjects/Data/Resources/TreeResource.asset");
         if (tree != null) { tree.hitsToDestroy = 20; EditorUtility.SetDirty(tree); }
 
         var registry = AssetDatabase.LoadAssetAtPath<ItemRegistry>("Assets/Resources/ItemRegistry.asset");
-        foreach (ItemDefinition i in new[] { axe, cannon, saw, capsule, potato, tomatoSeeds, tomato })
+        foreach (ItemDefinition i in new[] { axe, cannon, saw, capsule, sniper, potato, tomatoSeeds, tomato })
         {
             EditorUtility.SetDirty(i);
             if (!registry.items.Contains(i)) registry.items.Add(i);
@@ -429,7 +466,7 @@ public static class CombatSystemSetup
     //  Scene
     // ══════════════════════════════════════════════════════════════════════════
 
-    static void WireScene(GameObject bot)
+    static void WireScene(GameObject bot, GameObject shooter)
     {
         // Additive when it isn't open, so whatever scene is being edited stays open.
         UnityEngine.SceneManagement.Scene opened = default;
@@ -445,7 +482,9 @@ public static class CombatSystemSetup
         }
 
         Ensure<CombatManager>(farm.gameObject);
-        Ensure<RaidManager>(farm.gameObject).botPrefab = bot.GetComponent<NetworkObject>();
+        RaidManager raids = Ensure<RaidManager>(farm.gameObject);
+        raids.botPrefab = bot.GetComponent<NetworkObject>();
+        raids.shooterPrefab = shooter.GetComponent<NetworkObject>();
         Ensure<CombatToolController>(building.gameObject);
         EditorUtility.SetDirty(farm.gameObject);
 
@@ -561,13 +600,14 @@ public static class CombatSystemSetup
     static Material Glow(string path, Color c)
     {
         var m = AssetDatabase.LoadAssetAtPath<Material>(path);
-        if (m != null) return m;
-        m = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        bool create = m == null;
+        if (create) m = new Material(Shader.Find("Universal Render Pipeline/Lit"));
         m.SetColor("_BaseColor", c);
         m.EnableKeyword("_EMISSION");
-        m.SetColor("_EmissionColor", c * 3f);
+        m.SetColor("_EmissionColor", c * 1.6f);      // brighter washes the colour out
         m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
-        AssetDatabase.CreateAsset(m, path);
+        if (create) AssetDatabase.CreateAsset(m, path);
+        else EditorUtility.SetDirty(m);
         return m;
     }
 

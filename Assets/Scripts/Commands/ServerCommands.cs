@@ -57,7 +57,7 @@ public static class ServerCommands
         Add("time", "time [set|add] <day|noon|sunset|night|midnight|sunrise|HH:MM|hours>",
             "Show or change the time of day. time day, time 14:30, time set 6, time add 2.", true, Time);
         Add("gamerule", "gamerule [rule] [value]", "List the game rules, show one, or change one.", true, GameRule);
-        Add("spawn", "spawn bot [count] [player]", "Spawn bots in front of you (or a player).", true, Spawn);
+        Add("spawn", "spawn bot|shooter [count] [player]", "Spawn raiders or shooter bots in front of you (or a player).", true, Spawn);
         Add("kill", "kill bots | kill <player>", "Remove every bot, or knock out a player.", true, Kill);
         Add("raid", "raid [bots] | raid stop", "Start a raid on the nearest farm now, or end the current one.", true, Raid);
         Add("say", "say <message>", "Show a message on everyone's screen.", false, Say);
@@ -351,7 +351,8 @@ public static class ServerCommands
 
     private static void Spawn(CommandContext c, string[] a)
     {
-        if (a.Length == 0 || !(a[0].Equals("bot", StringComparison.OrdinalIgnoreCase) || a[0].Equals("bots", StringComparison.OrdinalIgnoreCase)))
+        bool shooter = a.Length > 0 && (a[0].Equals("shooter", StringComparison.OrdinalIgnoreCase) || a[0].Equals("shooters", StringComparison.OrdinalIgnoreCase));
+        if (a.Length == 0 || !(shooter || a[0].Equals("bot", StringComparison.OrdinalIgnoreCase) || a[0].Equals("bots", StringComparison.OrdinalIgnoreCase)))
         {
             c.Error("Only bots can be spawned for now. Usage: " + Find("spawn").Usage);
             return;
@@ -381,9 +382,9 @@ public static class ServerCommands
             // A loose arc 8–14 m in front, so they're seen arriving and don't spawn inside the player.
             float spread = Mathf.Lerp(-50f, 50f, count == 1 ? 0.5f : i / (count - 1f)) + UnityEngine.Random.Range(-8f, 8f);
             Vector3 dir = Quaternion.Euler(0f, spread, 0f) * fwd;
-            Vector3 pos = t.position + dir * UnityEngine.Random.Range(8f, 14f);
+            Vector3 pos = t.position + dir * (shooter ? UnityEngine.Random.Range(18f, 26f) : UnityEngine.Random.Range(8f, 14f));
             pos.y = FarmGrid.GroundHeight(pos.x, pos.z) + 0.1f;
-            if (rm.ServerSpawnBot(pos, t.position) != null) made++;
+            if (rm.ServerSpawnBot(pos, t.position, shooter: shooter) != null) made++;
         }
         c.Ok(made == 1 ? "Spawned 1 bot." : $"Spawned {made} bots.");
     }

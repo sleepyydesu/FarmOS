@@ -4,6 +4,8 @@
 // is not a network object: the server's copy deals the damage, the others are
 // only there to be seen.
 //
+// A potato that lands on an empty tilled bed grows there: a potato is its own seed.
+//
 // The arc starts at the player's EYES, so the potato goes exactly where the
 // crosshair points. The model starts at the muzzle and slides onto that line
 // over the first few metres.
@@ -61,8 +63,13 @@ public class PotatoProjectile : MonoBehaviour
         velocity += Vector3.down * (Gravity * dt);
         Vector3 step = velocity * dt;
 
-        if (FindHit(step, out RaycastHit hit)) { Land(hit); return; }
+        if (FindHit(step, out RaycastHit hit)) { Land(hit.point, hit.collider); return; }
         transform.position += step;
+
+        // Far from the host the ground has no collider, but a guest's potato still has to land.
+        Vector3 p = transform.position;
+        float ground = FarmGrid.GroundHeight(p.x, p.z);
+        if (p.y < ground - 0.1f) Land(new Vector3(p.x, ground, p.z), null);
     }
 
     private void Update()
@@ -70,7 +77,7 @@ public class PotatoProjectile : MonoBehaviour
         if (model == null) return;
         // Between physics steps, carry on along the arc so it doesn't stutter.
         Vector3 at = transform.position + velocity * (Time.time - Time.fixedTime);
-        model.position = at + muzzleOffset * Mathf.Clamp01(1f - age / 0.15f);
+        model.position = at + muzzleOffset * Mathf.Clamp01(1f - age / 0.1f);
         model.Rotate(spin * Time.deltaTime, Space.World);
     }
 
@@ -92,20 +99,23 @@ public class PotatoProjectile : MonoBehaviour
         return found;
     }
 
-    private void Land(RaycastHit hit)
+    private void Land(Vector3 at, Collider on)
     {
-        if (model != null) CombatManager.LocalBurst(hit.point, CombatManager.Debris.Potato, 5);
+        if (model != null) CombatManager.LocalBurst(at, CombatManager.Debris.Potato, 5);
 
         if (authoritative && gun != null)
         {
-            RaidBot bot = hit.collider.GetComponentInParent<RaidBot>();
+            RaidBot bot = on != null ? on.GetComponentInParent<RaidBot>() : null;
             if (bot != null)
             {
-                bool head = bot.IsHead(hit.collider);
+                bool head = bot.IsHead(on);
                 float damage = gun.attackDamage * (head ? gun.headshotMultiplier : 1f);
                 Vector3 push = new Vector3(velocity.x, 0f, velocity.z).normalized * 2.2f;
-                bot.ServerDamage(damage, hit.point, push, head, attacker);
+                bot.ServerDamage(damage, at, push, head, attacker);
             }
+            else if ((on == null || on.gameObject.layer == LayerMask.NameToLayer("Terrain")) &&
+                     FarmManager.Instance != null && gun.ammoItem != null)
+                FarmManager.Instance.ServerPlantShot(at, velocity, gun.ammoItem.plantsCrop);
         }
         Destroy(gameObject);
     }

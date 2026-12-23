@@ -215,7 +215,8 @@ public class CombatManager : NetworkBehaviour
     [ObserversRpc]
     private void ObserversBanner(string from, string text) => CombatHUD.Banner(from, text, 6f);
 
-    [Server] public void ServerReportBotWreck(Vector3 pos, float yaw) => ObserversWreck(pos, yaw);
+    [Server] public void ServerReportBotWreck(Vector3 pos, float yaw, RaidBot.BotKind kind) =>
+        ObserversWreck(pos, yaw, kind);
     [Server] public void ServerBurst(Vector3 at, Debris kind) => ObserversBurst(at, kind, 4);
 
     [TargetRpc]
@@ -232,10 +233,10 @@ public class CombatManager : NetworkBehaviour
 
     /// <summary>The bot comes apart: its own model's parts, thrown around for a few seconds.</summary>
     [ObserversRpc]
-    private void ObserversWreck(Vector3 pos, float yaw)
+    private void ObserversWreck(Vector3 pos, float yaw, RaidBot.BotKind kind)
     {
         LocalBurst(pos + Vector3.up, Debris.Metal, 10);
-        GameObject wreck = FarmArt.Spawn("RaidBot", null, pos, Quaternion.Euler(0f, yaw, 0f), Vector3.one,
+        GameObject wreck = FarmArt.Spawn(kind == RaidBot.BotKind.Shooter ? "ShooterBot" : "RaidBot", null, pos, Quaternion.Euler(0f, yaw, 0f), Vector3.one,
                                          LayerMask.NameToLayer("Ignore Raycast"));
         if (wreck == null) return;
 

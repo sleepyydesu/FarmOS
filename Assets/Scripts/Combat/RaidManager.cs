@@ -22,6 +22,8 @@ public class RaidManager : NetworkBehaviour
 
     [Header("Bot")]
     public NetworkObject botPrefab;
+    [Tooltip("The bot that only shoots.")]
+    public NetworkObject shooterPrefab;
 
     [Header("When")]
     [Tooltip("A raid comes every this many nights.")]
@@ -37,6 +39,8 @@ public class RaidManager : NetworkBehaviour
     [Tooltip("One more bot for every this many planted tiles.")]
     [Min(1)] public int tilesPerExtraBot = 6;
     [Min(1)] public int maxBots = 12;
+    [Tooltip("In a raid, every this-many-th bot is a shooter. Raids smaller than this have none.")]
+    [Min(2)] public int shooterEvery = 4;
 
     [Header("Where")]
     [Min(5f)] public float spawnDistanceMin = 42f;
@@ -147,13 +151,18 @@ public class RaidManager : NetworkBehaviour
     }
 
     private Coroutine spawning;
+    private UnityEngine.AI.NavMeshPath route;
 
     private IEnumerator SpawnRaid(Vector3 farm, int bots)
     {
+        // The bots need something to find their way on before they set off.
+        float giveUp = Time.time + 8f;
+        while (!RaidNavMesh.Prepare(farm) && Time.time < giveUp) yield return null;
+
         float from = Random.Range(0f, 360f);       // the whole group comes from one side
         for (int i = 0; i < bots; i++)
         {
-            if (FindSpawn(farm, from, out Vector3 pos)) ServerSpawnBot(pos, farm, true);
+            if (FindSpawn(farm, from, out Vector3 pos)) ServerSpawnBot(pos, farm, true, shooter: (i + 1) % shooterEvery == 0);
             toSpawn--;
             yield return new WaitForSeconds(0.5f);
         }
@@ -163,6 +172,7 @@ public class RaidManager : NetworkBehaviour
     private bool FindSpawn(Vector3 farm, float from, out Vector3 pos)
     {
         pos = farm;
+        route ??= new UnityEngine.AI.NavMeshPath();
         TerrainManager tm = TerrainManager.Instance;
         if (tm == null) return false;
 
@@ -177,16 +187,18 @@ public class RaidManager : NetworkBehaviour
             pos = new Vector3(x, FarmGrid.GroundHeight(x, z) + 0.1f, z);
             if (Physics.CheckSphere(pos + Vector3.up, 0.6f, CombatLayers.SolidMask & ~LayerMask.GetMask("Terrain"),
                                     QueryTriggerInteraction.Ignore)) continue;
+            // Not on the far side of the water.
+            if (i < 40 && RaidNavMesh.FindPath(pos, farm, route, out bool complete) && !complete) continue;
             return true;
         }
         return false;
     }
 
     [Server]
-    public RaidBot ServerSpawnBot(Vector3 pos, Vector3 lookAt, bool partOfRaid = false)
+    public RaidBot ServerSpawnBot(Vector3 pos, Vector3 lookAt, bool partOfRaid = false, bool shooter = false)
     {
         Vector3 look = lookAt - pos; look.y = 0f;
-        NetworkObject nob = Instantiate(botPrefab, pos,
+        NetworkObject nob = Instantiate(shooter && shooterPrefab != null ? shooterPrefab : botPrefab, pos,
             look.sqrMagnitude > 0.01f ? Quaternion.LookRotation(look) : Quaternion.identity);
         RaidBot bot = nob.GetComponent<RaidBot>();
         bot.damageScale = CurrentDifficulty switch { Difficulty.Easy => 0.7f, Difficulty.Hard => 1.35f, _ => 1f };
