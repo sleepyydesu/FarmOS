@@ -5,7 +5,7 @@
 //         over the wallpaper world's picture.
 //   GAME  Hidden while playing. Then one of:
 //           Pause   (Esc) the wooden pause board over the game.
-//           Laptop  (L) the game zooms out into a framed window (GameWindow) and
+//           Laptop  (`) the game zooms out into a framed window (GameWindow) and
 //                   keeps running; the apps open from the dock.
 //
 // Worlds, New world, Play together and Settings are boards in boardLayer, used by

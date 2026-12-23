@@ -104,7 +104,7 @@ public static class PowerSystemSetup
         EditorUtility.SetDirty(registry);
 
         PanelButton();
-        if (AssetDatabase.LoadAssetAtPath<GameObject>(BatteryPanelPath) == null) BuildBatteryPanel();
+        if (AssetDatabase.LoadAssetAtPath<GameObject>(BatteryPanelPath) == null) GameUIBuilder.BuildBatteryPanel();
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
@@ -225,77 +225,6 @@ public static class PowerSystemSetup
             PrefabUtility.SaveAsPrefabAsset(root, PanelPath);
         }
         finally { PrefabUtility.UnloadPrefabContents(root); }
-    }
-
-    // ── The battery window's insides ──────────────────────────────────────────
-
-    [MenuItem("FarmOS/UI/Build Battery Panel")]
-    public static void BuildBatteryPanel()
-    {
-        // Sizes match ContainerUI: slots 74 x 74, content 812 wide and 300 high.
-        const float W = 812f, H = 300f, Slot = 74f, BoxH = 14f, BoxGap = 4f, BarW = 84f, Step = 112f, FirstBar = 252f;
-        Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        Sprite round = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Art/UI/Shell/Rounded6.png");
-        Color dim = new(0.60f, 0.63f, 0.65f), well = new(0.05f, 0.05f, 0.055f, 1f);
-
-        // Everything is placed from the bottom left corner; positions are centres.
-        RectTransform Rect(Transform parent, string name, float x, float y, float w, float h)
-        {
-            var r = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
-            r.SetParent(parent, false);
-            r.anchorMin = r.anchorMax = Vector2.zero;
-            r.pivot = new Vector2(0.5f, 0.5f);
-            r.sizeDelta = new Vector2(w, h);
-            r.anchoredPosition = new Vector2(x, y);
-            return r;
-        }
-        Image Img(Transform parent, string name, float x, float y, float w, float h, Color c)
-        {
-            Image i = Rect(parent, name, x, y, w, h).gameObject.AddComponent<Image>();
-            i.sprite = round; i.type = Image.Type.Sliced; i.color = c; i.raycastTarget = false;
-            return i;
-        }
-        Text Label(Transform parent, string name, string text, int size, float x, float y, float w, Color c)
-        {
-            Text t = Rect(parent, name, x, y, w, 20f).gameObject.AddComponent<Text>();
-            t.font = font; t.text = text; t.fontSize = size; t.fontStyle = FontStyle.Bold; t.color = c;
-            t.alignment = TextAnchor.MiddleCenter; t.raycastTarget = false;
-            t.horizontalOverflow = HorizontalWrapMode.Overflow; t.verticalOverflow = VerticalWrapMode.Overflow;
-            return t;
-        }
-
-        var root = new GameObject("BatteryPanel", typeof(RectTransform));
-        var rt = (RectTransform)root.transform;
-        rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 1f);
-        rt.sizeDelta = new Vector2(W, H);
-        var panel = root.AddComponent<BatteryPanel>();
-
-        // Left: the empties.
-        const float slotY = Slot * 0.5f + 4f;
-        Label(root.transform, "Empty Title", "EMPTY CELLS", 12, Slot * 0.5f + 14f, slotY + 74f, 110f, dim);
-        panel.emptyCount = Label(root.transform, "Empty Count", "0 / 100", 14, Slot * 0.5f + 14f, slotY + 53f, 110f, Color.white);
-        panel.emptyHolder = Rect(root.transform, "Empty Slot", Slot * 0.5f + 14f, slotY, Slot, Slot);
-        Label(root.transform, "Arrow", "►", 22, 160f, slotY, 40f, dim);
-
-        // Five bars of ten boxes, each over its slot.
-        int columns = BatteryBlock.Columns, n = BatteryPanel.BoxesPerColumn;
-        panel.chargedHolders = new RectTransform[columns];
-        panel.percents = new Text[columns];
-        panel.boxes = new Image[columns * n];
-        float barH = n * BoxH + (n - 1) * BoxGap + 12f, barY = slotY + Slot * 0.5f + 8f + barH * 0.5f;
-        for (int c = 0; c < columns; c++)
-        {
-            float x = FirstBar + c * Step;
-            Image bar = Img(root.transform, "Bar " + (c + 1), x, barY, BarW, barH, well);
-            for (int b = 0; b < n; b++)
-                panel.boxes[c * n + b] = Img(bar.transform, "Box " + (b + 1), BarW * 0.5f, 6f + BoxH * 0.5f + b * (BoxH + BoxGap), BarW - 12f, BoxH, panel.off);
-            panel.percents[c] = Label(root.transform, "Percent " + (c + 1), "0%", 13, x, barY + barH * 0.5f + 12f, BarW, Color.white);
-            panel.chargedHolders[c] = Rect(root.transform, "Charged Slot " + (c + 1), x, slotY, Slot, Slot);
-        }
-
-        PrefabUtility.SaveAsPrefabAsset(root, BatteryPanelPath);
-        Object.DestroyImmediate(root);
-        Debug.Log("[PowerSetup] Built " + BatteryPanelPath);
     }
 
     // ── Items ─────────────────────────────────────────────────────────────────

@@ -179,9 +179,9 @@ namespace FarmOS
             bool wired = false;
             foreach (VehiclePart c in Block.connections) if (c != null) { wired = true; break; }
             if (!GameRules.Bool(GameRules.MachinesNeedPower)) return "not needed in this world";
-            if (!wired) return "<color=#e8b04a>not wired</color> · wire it to a Battery with the Connector";
+            if (!wired) return "<color=#8F4A00>not wired</color> · wire it to a Battery with the Connector";
             float s = Block.Speed();
-            return s <= 0.01f ? "<color=#ff8a7a>none right now</color>" : s >= 0.99f ? "OK" : $"<color=#e8b04a>low, charging at {s * 100f:0}% speed</color>";
+            return s <= 0.01f ? "<color=#A82A17>none right now</color>" : s >= 0.99f ? "OK" : $"<color=#8F4A00>low, charging at {s * 100f:0}% speed</color>";
         }
 
         /// <summary>What the port is plugged into, for the window. Null = nothing.</summary>

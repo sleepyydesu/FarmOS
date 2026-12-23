@@ -237,6 +237,7 @@ namespace FarmOS.OS
 
             var field = bg.gameObject.AddComponent<InputField>();
             field.targetGraphic = bg;
+            field.onValidateInput = SkipLaptopKey;
             field.textComponent = txt;
             field.placeholder = ph;
             field.caretColor = Accent;
@@ -244,6 +245,13 @@ namespace FarmOS.OS
             field.selectionColor = new Color(Accent.r, Accent.g, Accent.b, 0.25f);
             field.lineType = multiline ? InputField.LineType.MultiLineNewline : InputField.LineType.SingleLine;
             return field;
+        }
+
+        /// <summary>The key that closes the laptop shouldn't also type itself.</summary>
+        public static char SkipLaptopKey(string text, int index, char ch)
+        {
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            return kb != null && kb.backquoteKey.isPressed && !kb.shiftKey.isPressed ? '\0' : ch;
         }
 
         public static void SetLayerRecursive(GameObject go, int layer)

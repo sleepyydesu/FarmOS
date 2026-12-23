@@ -215,6 +215,48 @@ public class PlayerInteraction : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// What the keys do to the thing in the crosshair, as "F — Open Battery" lines for
+    /// GameHUD. Follows the same order as Update and TryVehicleInteract.
+    /// </summary>
+    public void DescribeTarget(System.Collections.Generic.List<string> into)
+    {
+        if (PlayerHealth.LocalKnockedOut) return;
+        if (PlayerController.Instance != null && PlayerController.Instance.IsSeated) return;
+
+        if (AimedDrone != null)
+        {
+            into.Add($"F — Open {AimedDrone.droneName}");
+            if (!CombatToolController.CannonSelected) into.Add("HOLD RMB — Pick up");
+            return;
+        }
+        if (AimedPod != null) { into.Add("F — Open Drone Pod"); return; }
+
+        Transform cam = CamTransform;
+        if (cam == null || !Physics.Raycast(cam.position, cam.forward, out RaycastHit hit, interactRange * 1.5f, LayerMask.GetMask("Block"))) return;
+
+        BaseBlock block = GridSnap.FindBlock(hit);
+        switch (block)
+        {
+            case IrrigationValveBlock valve: into.Add(valve.open ? "F — Close valve" : "F — Open valve"); return;
+            case ControlBlock control: into.Add(control.momentary ? "F — Hold button" : control.IsOn ? "F — Switch off" : "F — Switch on"); return;
+            case DriverSeatBlock _: into.Add("F — Sit down"); return;
+            case BatteryBlock battery:
+                into.Add($"F — Open {PartMenuUI.NameOf(battery)}  <color=#2F6B14>{battery.Power.level * 100f:0}% charged</color>");
+                return;
+            case ChestBlock _:
+            case StorageVaultBlock _:
+            case EngineBlock _:
+            case PowerBlock _:
+            case FluidTankBlock _:
+            case FluidPumpBlock _:
+            case SuspensionBlock _:
+                into.Add($"F — Open {PartMenuUI.NameOf(block)}");
+                return;
+        }
+        if (hit.collider.GetComponentInParent<LiftController>() != null) into.Add("F — Hold or let go");
+    }
+
     bool TryVehicleInteract()
     {
         Transform cam = CamTransform;

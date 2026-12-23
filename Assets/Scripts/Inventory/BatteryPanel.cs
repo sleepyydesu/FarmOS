@@ -5,7 +5,7 @@
 // two cells a box, that light up from the bottom.
 //
 // The look is Resources/UI/BatteryPanel.prefab, built by FarmOS ▸ UI ▸ Build
-// Battery Panel and editable in the editor. ContainerUI puts the prefab in its
+// In-Game UI and editable in the editor. ContainerUI puts the prefab in its
 // window, fills the slot holders and calls Show.
 using UnityEngine;
 using UnityEngine.UI;
@@ -27,12 +27,12 @@ public class BatteryPanel : MonoBehaviour
     public Image[] boxes;
 
     [Header("Colours")]
-    public Color off = new(0.15f, 0.15f, 0.16f);
+    public Color off = new(0.85f, 0.74f, 0.52f);
     [Tooltip("Up to a quarter full.")]
-    public Color low = new(0.95f, 0.28f, 0.18f);
+    public Color low = new(0.91f, 0.34f, 0.24f);
     [Tooltip("Up to 60 % full.")]
-    public Color middle = new(1f, 0.72f, 0.10f);
-    public Color high = new(0.30f, 0.88f, 0.40f);
+    public Color middle = new(0.98f, 0.68f, 0.16f);
+    public Color high = new(0.42f, 0.75f, 0.22f);
 
     /// <param name="full">Full cells in each column.</param>
     /// <param name="extra">How much of one more cell each column has, 0..1.</param>
@@ -50,6 +50,6 @@ public class BatteryPanel : MonoBehaviour
                 boxes[c * BoxesPerColumn + b].color = Color.Lerp(off, on, Mathf.Clamp01(cells / CellsPerBox - b));
             percents[c].text = $"{Mathf.FloorToInt(level * 100f + 0.01f)}%";
         }
-        emptyCount.text = $"{empties} / {full.Length * CellStore.CellsPerColumn - charged}";
+        emptyCount.text = $"{empties} of {full.Length * CellStore.CellsPerColumn - charged}";
     }
 }

@@ -94,7 +94,7 @@ namespace FarmOS.OS.Apps
             irt.offsetMin = new Vector2(28f, 0f);
             irt.offsetMax = new Vector2(0f, 42f);
             input.characterLimit = 300;
-            input.onValidateInput += (text, index, ch) => ch == '\t' ? '\0' : ch;
+            input.onValidateInput = (text, index, ch) => ch == '\t' ? '\0' : FarmUI.SkipLaptopKey(text, index, ch);
             input.onEndEdit.AddListener(OnEndEdit);
 
             Button clear = FarmUI.TextButton(c, "Clear", "clear", 11,

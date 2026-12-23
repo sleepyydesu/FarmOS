@@ -174,25 +174,6 @@ public class CreativeMode : NetworkBehaviour
         LocalStateChanged?.Invoke();
     }
 
-    private void OnGUI()
-    {
-        if (!showBadge || !IsActiveLocally) return;
-        if (WallpaperWorld.IsActive) return;   // always creative there; the badge would only get in the way
-
-        var style = new GUIStyle(GUI.skin.label)
-        {
-            fontSize = 16,
-            fontStyle = FontStyle.Bold,
-            alignment = TextAnchor.MiddleCenter,
-        };
-
-        var rect = new Rect(Screen.width * 0.5f - 90f, 8f, 180f, 24f);
-        GUI.Box(rect, GUIContent.none);
-        GUI.color = new Color(0.55f, 1f, 0.6f);
-        GUI.Label(rect, "CREATIVE  (G)", style);
-        GUI.color = Color.white;
-    }
-
     // ══════════════════════════════════════════════════════════════════════════
 
     private static PlayerInventory InventoryOf(NetworkConnection conn)

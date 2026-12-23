@@ -32,6 +32,7 @@ public class PartSettingsPanel : MonoBehaviour
     public Text fuelText;
     [Tooltip("The word over the percentage: FUEL, or CHARGE on an electric engine.")]
     public Text fuelName;
+    public Button closeButton;
     [Tooltip("Opens the engine's slots: fuel canisters, or cells in an electric engine.")]
     public Button batteriesButton;
 
@@ -54,6 +55,7 @@ public class PartSettingsPanel : MonoBehaviour
         Instance = this;
         slider.onValueChanged.AddListener(OnSlider);
         if (batteriesButton != null) batteriesButton.onClick.AddListener(OpenBatteries);
+        closeButton.onClick.AddListener(() => PartMenuUI.Instance?.Close());
         SetVisible(false);
     }
 
@@ -91,18 +93,18 @@ public class PartSettingsPanel : MonoBehaviour
 
         string name = p is EngineBlock ? "Engine" : "Suspension";
         if (p.definition != null && !string.IsNullOrEmpty(p.definition.itemName)) name = p.definition.itemName;
-        title.text = string.Join(" ", name.ToUpperInvariant().ToCharArray());
+        title.text = name;
         icon.sprite = p.definition != null ? p.definition.icon : null;
         icon.enabled = icon.sprite != null;
         hint.text = p is EngineBlock ? "Drag to adjust engine power" : "Drag to adjust stiffness";
         fuelBox.SetActive(p is EngineBlock);
         bool electric = p is ElectricEngineBlock;
-        if (fuelName != null) fuelName.text = electric ? "CHARGE" : "FUEL";
+        if (fuelName != null) fuelName.text = electric ? "Charge" : "Fuel";
         if (batteriesButton != null)
         {
             batteriesButton.gameObject.SetActive(p is EngineBlock);
             Text word = batteriesButton.GetComponentInChildren<Text>(true);
-            if (word != null) word.text = electric ? "CELLS" : "FUEL CANS";
+            if (word != null) word.text = electric ? "Cells" : "Fuel cans";
         }
 
         slider.minValue = min;
@@ -121,7 +123,7 @@ public class PartSettingsPanel : MonoBehaviour
             float y = (l - min) / (float)(max - min) * h - h * 0.5f;
             tickLabels[i].rectTransform.anchoredPosition = new Vector2(tickLabels[i].rectTransform.anchoredPosition.x, y);
             if (i < tickLines.Length) tickLines[i].anchoredPosition = new Vector2(tickLines[i].anchoredPosition.x, y);
-            tickLabels[i].text = l == max ? "MAX" : (l == 0 ? "OFF" : l.ToString());
+            tickLabels[i].text = l == max ? "Max" : (l == 0 ? "Off" : l.ToString());
         }
 
         lastSent = -10f;
@@ -155,7 +157,7 @@ public class PartSettingsPanel : MonoBehaviour
         level.text = LevelText(l);
     }
 
-    private string LevelText(int l) => part is EngineBlock && l == 0 ? "OFF" : $"LEVEL {l}";
+    private string LevelText(int l) => part is EngineBlock && l == 0 ? "Off" : $"Level {l}";
 
     private void Update()
     {
@@ -179,7 +181,7 @@ public class PartSettingsPanel : MonoBehaviour
             status.text = e.IsOff ? "Off"
                         : !e.ControlsAllow ? "Waiting for its switch"
                         : !e.HasFuel && e.internalFuel <= 0f ? (e.BurnsFluid ? "Out of fuel" : "Out of charged cells")
-                        : (e.HasDriverSeat ? "Driven by a seat" : "Running by itself") + "  ·  " + e.CurrentFuelName;
+                        : (e.HasDriverSeat ? "Driven by a seat, " : "Running by itself, ") + "on " + e.CurrentFuelName;
         }
         else if (part is SuspensionBlock)
         {

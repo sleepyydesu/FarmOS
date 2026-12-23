@@ -1,11 +1,11 @@
 // Scripts/UI/PauseMenu.cs
 //
-// What Esc and L do while a world is running.
+// What Esc and ` do while a world is running.
 //
 //   Esc  The pause board (Resume, Save world, Open laptop, Settings, Save and
 //        quit, Quit without saving) over the game. Playing alone, the world
 //        really stops; with anyone else connected it can't, so it keeps running.
-//   L    The laptop: the game zooms out into a framed window (GameWindow) and
+//   `    The laptop: the game zooms out into a framed window (GameWindow) and
 //        keeps running while you code, so you can watch your machines work.
 //
 // It has no UI of its own; the shell (OSShell prefab) is the UI. The class name
@@ -148,11 +148,17 @@ public class PauseMenu : MonoBehaviour
         else Pause();
     }
 
-    /// <summary>L opens the laptop. It doesn't close it: there, L is a letter in your code.</summary>
+    /// <summary>
+    /// ` (the key above Tab) opens the laptop and closes it again. The laptop's text
+    /// boxes ignore that key (FarmUI.SkipLaptopKey), so it never lands in your code.
+    /// </summary>
     private void HandleLaptopKey()
     {
-        if (IsOpen || Keyboard.current == null || !Keyboard.current.lKey.wasPressedThisFrame) return;
-        if (Keyboard.current.ctrlKey.isPressed || desktop.gameWindow.IsBusy) return;
+        Keyboard kb = Keyboard.current;
+        if (kb == null || !kb.backquoteKey.wasPressedThisFrame || kb.shiftKey.isPressed || kb.ctrlKey.isPressed) return;
+        if (desktop.gameWindow.IsBusy) return;
+        if (IsLaptopOpen) { Close(); return; }
+        if (IsOpen) { OpenLaptop(); return; }   // from the pause board
         if (ContainerUI.IsOpen || PartMenuUI.IsOpen || InventorySystem.IsInventoryOpen || InventorySystem.IsSearchFocused) return;
         OpenLaptop();
     }

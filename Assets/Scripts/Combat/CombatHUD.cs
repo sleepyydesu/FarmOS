@@ -137,7 +137,7 @@ public class CombatHUD : MonoBehaviour
         bannerGroup.alpha = Mathf.MoveTowards(bannerGroup.alpha, bannerUp ? 1f : 0f, dt * 3f);
         bool counter = bots > 0 && bannerGroup.alpha < 0.05f;
         if (raidGroup.activeSelf != counter) raidGroup.SetActive(counter);
-        if (counter) raidText.text = bots == 1 ? "RAID  ·  1 bot left" : $"RAID  ·  {bots} bots left";
+        if (counter) raidText.text = bots == 1 ? "Raid: 1 bot left" : $"Raid: {bots} bots left";
 
         hitMarker.alpha = Mathf.MoveTowards(hitMarker.alpha, Time.time < markerUntil ? 1f : 0f, dt * 9f);
         hitMarker.transform.localScale = Vector3.Lerp(hitMarker.transform.localScale, Vector3.one, dt * 16f);

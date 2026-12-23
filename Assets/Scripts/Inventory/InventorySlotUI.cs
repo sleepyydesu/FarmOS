@@ -3,10 +3,9 @@
 // One slot, wherever it appears: the hotbar, the backpack, a chest, the creative
 // catalogue, an upgrade socket.
 //
-// It used to read straight out of InventorySystem, which meant a chest slot
-// could not be one of these and the chest window had to draw its own. Now a slot
-// is told WHERE to read from by a delegate, so every grid in the game is the
-// same widget and they cannot drift apart visually.
+// The look is one prefab, Resources/UI/Slot.prefab, so changing it there changes
+// every slot in the game. A slot is told WHERE to read from by a delegate, so all
+// the grids are the same widget and can't drift apart.
 using System;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -29,23 +28,26 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
 {
     public static InventorySlotUI HoveredSlot { get; private set; }
 
-    private Image background;
-    private Image rim;
-    private Image icon;
-    private Image categoryDot;
-    private Text  labelText;
-    private Text  amountText;
-    private Text  numberText;
+    [Header("Parts")]
+    public Image background;
+    public Image icon;
+    public Text  labelText;      // initials, for an item with no icon
+    public Text  amountText;
+    public Text  numberText;     // hotbar key
+    public GameObject lockIcon;
+    public GameObject plusIcon;  // an empty upgrade socket
+
+    [Header("Look")]
+    public Sprite normalSprite;
+    public Sprite hoverSprite;
+    public Sprite selectedSprite;
+    public Color lockedColor = new(1f, 1f, 1f, 0.38f);
+    [Tooltip("The selected hotbar slot grows to this.")]
+    public float selectedScale = 1.08f;
 
     private Func<int, ItemStack> provider;
     private bool isSelected;
     private bool isLocked;
-
-    // Optional sprite overrides loaded from Resources/UI/
-    private Sprite spriteNormal;
-    private Sprite spriteHover;
-    private Sprite spriteSelected;
-    private bool   useSprites;
 
     public int      SlotIndex { get; private set; }
     public SlotKind Kind      { get; private set; } = SlotKind.Player;
@@ -60,6 +62,23 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
 
     public ItemStack Stack => provider != null ? provider(SlotIndex) : null;
 
+    /// <summary>Hidden by the backpack's tab or search: looks empty, still works.</summary>
+    public bool IsFiltered { get; private set; }
+
+    private static InventorySlotUI template;
+
+    /// <summary>A new slot in <paramref name="parent"/>. A layout group there may override the size.</summary>
+    public static InventorySlotUI Build(string name, RectTransform parent, float size,
+                                        SlotKind kind, int index, Func<int, ItemStack> source)
+    {
+        if (template == null) template = Resources.Load<InventorySlotUI>("UI/Slot");
+        InventorySlotUI slot = Instantiate(template, parent, false);
+        slot.name = name;
+        slot.RectTransform.sizeDelta = new Vector2(size, size);
+        slot.Bind(kind, index, source);
+        return slot;
+    }
+
     public static void SetHoveredSlot(InventorySlotUI slot)
     {
         if (HoveredSlot == slot) return;
@@ -69,50 +88,6 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
 
         if (previous != null)   previous.RefreshBackground();
         if (HoveredSlot != null) HoveredSlot.RefreshBackground();
-    }
-
-    /// <summary>Drops the hover when the slot it points at is destroyed or hidden.</summary>
-    public static void ClearHoverIfStale()
-    {
-        if (HoveredSlot == null) return;
-        if (HoveredSlot.gameObject == null || !HoveredSlot.gameObject.activeInHierarchy)
-            HoveredSlot = null;
-    }
-
-    public void Configure(Image backgroundImage, Image iconImage, Image dotImage,
-                          Text label, Text amount, Text number, Image rimImage = null)
-    {
-        background  = backgroundImage;
-        icon        = iconImage;
-        categoryDot = dotImage;
-        labelText   = label;
-        amountText  = amount;
-        numberText  = number;
-        rim         = rimImage;
-    }
-
-    /// <summary>Builds a slot from UIKit's shared parts and binds it in one call.</summary>
-    public static InventorySlotUI Build(string name, RectTransform parent, Vector2 size,
-                                        SlotKind kind, int index, Func<int, ItemStack> source,
-                                        Sprite normal = null, Sprite hover = null, Sprite selected = null)
-    {
-        UIKit.SlotParts parts = UIKit.MakeSlot(name, parent, size, normal);
-
-        var slot = parts.root.gameObject.AddComponent<InventorySlotUI>();
-        slot.Configure(parts.background, parts.icon, parts.categoryDot,
-                       parts.label, parts.amount, parts.number, parts.rim);
-        slot.SetSlotSprites(normal, hover, selected);
-        slot.Bind(kind, index, source);
-        return slot;
-    }
-
-    /// <summary>Provide sprite overrides for each slot state. Call before Bind().</summary>
-    public void SetSlotSprites(Sprite normal, Sprite hover, Sprite selected)
-    {
-        spriteNormal   = normal;
-        spriteHover    = hover;
-        spriteSelected = selected;
-        useSprites     = normal != null;
     }
 
     /// <summary>
@@ -139,6 +114,7 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
     {
         if (isLocked == locked) return;
         isLocked = locked;
+        background.raycastTarget = !locked;
         Refresh();
     }
 
@@ -148,12 +124,12 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
     /// </summary>
     public void SetFiltered(bool filtered)
     {
+        IsFiltered = filtered;
         ItemStack stackData = Stack;
         bool hasItem = !filtered && stackData?.item != null && stackData.amount > 0;
 
         PaintIcon(hasItem ? stackData.item : null);
 
-        if (categoryDot != null) categoryDot.enabled = hasItem;
         if (labelText  != null)
             labelText.text = hasItem && stackData.item.icon == null
                 ? GetFallbackLabel(stackData.item) : string.Empty;
@@ -192,7 +168,7 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
         icon.sprite = UIKit.Rounded;
         icon.type = Image.Type.Sliced;
         icon.preserveAspect = false;
-        icon.color = new Color(c.r * 0.42f, c.g * 0.42f, c.b * 0.42f, 0.95f);
+        icon.color = new Color(c.r * 0.6f, c.g * 0.6f, c.b * 0.6f, 1f);
     }
 
     public void Refresh()
@@ -208,19 +184,15 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
 
         if (amountText != null)
         {
-            // The creative catalogue is an infinite tap, so a number there would
-            // be a lie. It gets a bar instead of a count.
+            // The creative catalogue is an infinite tap, so no number there.
             amountText.text = !hasItem ? string.Empty
-                : Kind == SlotKind.Creative ? "∞"
+                : Kind == SlotKind.Creative ? string.Empty
                 : stack.amount > 1 ? Abbreviate(stack.amount)
                 : string.Empty;
         }
 
-        if (categoryDot != null)
-        {
-            categoryDot.enabled = hasItem;
-            categoryDot.color   = hasItem ? GetCategoryColor(stack.item.category) : Color.clear;
-        }
+        if (lockIcon != null) lockIcon.SetActive(isLocked);
+        if (plusIcon != null) plusIcon.SetActive(Kind == SlotKind.Upgrade && !isLocked && !hasItem);
 
         if (numberText != null)
         {
@@ -232,7 +204,7 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
         RefreshBackground();
     }
 
-    public void OnPointerEnter(PointerEventData eventData) => SetHoveredSlot(this);
+    public void OnPointerEnter(PointerEventData eventData) { if (!isLocked) SetHoveredSlot(this); }
 
     public void OnPointerExit(PointerEventData eventData)
     {
@@ -247,42 +219,12 @@ public class InventorySlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExit
     private void RefreshBackground()
     {
         if (background == null) return;
-
-        bool hovered = HoveredSlot == this;
-
-        // The rim is what shows state. Recolouring the WELL for hover was the old
-        // way and it fights the recessed look — a lit edge reads as "this one",
-        // a lighter floor just reads as a different slot.
-        if (rim != null)
-        {
-            rim.enabled = !isLocked && (hovered || isSelected);
-            rim.color   = isSelected
-                ? new Color(1f, 0.72f, 0.10f, 0.95f)
-                : new Color(1f, 1f, 1f, 0.34f);
-        }
-
-        if (isLocked)
-        {
-            background.sprite = useSprites ? spriteNormal : UIKit.Rounded;
-            background.type   = useSprites ? Image.Type.Simple : Image.Type.Sliced;
-            background.color  = useSprites ? new Color(1f, 1f, 1f, 0.22f) : UIKit.SlotLock;
-            return;
-        }
-
-        if (useSprites)
-        {
-            background.type  = Image.Type.Simple;
-            background.color = Color.white;
-            background.sprite = isSelected          ? (spriteSelected ?? spriteNormal)
-                              : hovered             ? (spriteHover    ?? spriteNormal)
-                              :                        spriteNormal;
-        }
-        else
-        {
-            background.sprite = UIKit.Rounded;
-            background.type   = Image.Type.Sliced;
-            background.color  = hovered ? UIKit.SlotHover : UIKit.SlotWell;
-        }
+        background.sprite = isLocked ? normalSprite
+                          : isSelected ? selectedSprite
+                          : HoveredSlot == this ? hoverSprite
+                          : normalSprite;
+        background.color = isLocked ? lockedColor : Color.white;
+        transform.localScale = Vector3.one * (isSelected ? selectedScale : 1f);
     }
 
     // ── Shared formatting ─────────────────────────────────────────────────────

@@ -271,14 +271,14 @@ namespace FarmOS.OS.Apps
             new LinkRow { Label = "Power: panels, generators and batteries", Target = "power" },
             new LinkRow { Label = "Farming, sprinklers and harvester drones", Target = "farming" },
             new LinkRow { Label = "Bots, raids and defending the farm", Target = "defence" },
-            new Note { Text = "Press Esc any time to go back to the game and watch your drone fly." },
+            new Note { Text = "Press ` or Esc any time to go back to the game and watch your drone fly." },
         };
 
         private List<Block> PageGettingStarted() => new List<Block>
         {
             new H1 { Text = "Getting started" },
             new H2 { Text = "1. Open FarmIDE" },
-            new P { Text = "Press L to open your laptop, then click FarmIDE (</>) in the dock. On the left is your file tree — scripts live in the /scripts folder. Click hello.py to open it." },
+            new P { Text = "Press ` (above Tab) to open your laptop, then click FarmIDE (</>) in the dock. On the left is your file tree — scripts live in the /scripts folder. Click hello.py to open it." },
             new H2 { Text = "2. Read the script" },
             new P { Text = "A script is just a list of instructions, run from top to bottom. This one prints a greeting, flies the drone up and forward, then brings it back." },
             new CodeBlock { Text = "print(\"Hello, farm!\")\nmove(\"up\", 2)\nmove(\"forward\", 3)\nmove(\"back\", 3)\nmove(\"down\", 2)" },

@@ -1,6 +1,6 @@
 // FarmOS — the laptop apps' host inside the OS shell.
 //
-// The laptop (L in a world) is part of the OS shell, so this class builds no
+// The laptop (` in a world) is part of the OS shell, so this class builds no
 // desktop of its own. It keeps the API the apps already use
 // (Ensure / CreateWindow / OpenApp / WindowLayer) and puts their windows in the
 // shell's window layer, and it owns the two laptop-only behaviours:

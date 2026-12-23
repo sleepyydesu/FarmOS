@@ -26,26 +26,26 @@ public static class OSShellBuilder
     private const string ShellPrefabFile = PrefabDir + "/OSShell.prefab";
 
     // ── Farm look ───────────────────────────────────────────────────────────
-    private static Font title, body;
-    private static Sprite farm, wood, paper, paperRow, field, pill, track, fill, rope, codeBox;
+    internal static Font title, body;
+    internal static Sprite farm, wood, paper, paperRow, field, pill, track, fill, rope, codeBox;
 
-    private static readonly Color Ink      = FarmUI.Hex("#4A2A14");
-    private static readonly Color InkSoft  = FarmUI.Hex("#7A5230");
-    private static readonly Color Gold     = FarmUI.Hex("#FFD23F");
-    private static readonly Color Good     = FarmUI.Hex("#2F6B14");
-    private static readonly Color Bad      = FarmUI.Hex("#A82A17");
-    private static readonly Color RowLine  = FarmUI.Hex("#A87843");
-    private static readonly Color Sky      = FarmUI.Hex("#7CC8F2");
-    private static readonly Color Shade    = new Color(0.15f, 0.086f, 0.04f, 0.5f);
-    private static readonly Color DropEdge = new Color(0.157f, 0.078f, 0.031f, 0.34f);
+    internal static readonly Color Ink      = FarmUI.Hex("#4A2A14");
+    internal static readonly Color InkSoft  = FarmUI.Hex("#7A5230");
+    internal static readonly Color Gold     = FarmUI.Hex("#FFD23F");
+    internal static readonly Color Good     = FarmUI.Hex("#2F6B14");
+    internal static readonly Color Bad      = FarmUI.Hex("#A82A17");
+    internal static readonly Color RowLine  = FarmUI.Hex("#A87843");
+    internal static readonly Color Sky      = FarmUI.Hex("#7CC8F2");
+    internal static readonly Color Shade    = new Color(0.15f, 0.086f, 0.04f, 0.5f);
+    internal static readonly Color DropEdge = new Color(0.157f, 0.078f, 0.031f, 0.34f);
 
     // ── Laptop look ─────────────────────────────────────────────────────────
-    private static Sprite r2, r6, r10, r14, circle, noBatteryIcon;
-    private static readonly Color TopBarBg    = new Color(0f, 0f, 0f, 0.92f);
-    private static readonly Color DockBg      = new Color(0.07f, 0.08f, 0.08f, 0.78f);
-    private static readonly Color WindowBg    = FarmUI.Hex("#242729");
-    private static readonly Color HeaderBg    = FarmUI.Hex("#2B2E30");
-    private static readonly Color TextMain    = FarmUI.Hex("#EDEFF0");
+    internal static Sprite r2, r6, r10, r14, circle, noBatteryIcon;
+    internal static readonly Color TopBarBg    = new Color(0f, 0f, 0f, 0.92f);
+    internal static readonly Color DockBg      = new Color(0.07f, 0.08f, 0.08f, 0.78f);
+    internal static readonly Color WindowBg    = FarmUI.Hex("#242729");
+    internal static readonly Color HeaderBg    = FarmUI.Hex("#2B2E30");
+    internal static readonly Color TextMain    = FarmUI.Hex("#EDEFF0");
 
     [MenuItem("FarmOS/UI/Build OS Shell")]
     private static void BuildFromMenu() => Build(confirmReplace: true);
@@ -78,7 +78,7 @@ public static class OSShellBuilder
     //  Boot + sign-in
     // ══════════════════════════════════════════════════════════════════════
 
-    private static BootScreen BuildBoot(Transform root)
+    internal static BootScreen BuildBoot(Transform root)
     {
         RectTransform rt = Stretch(R("Boot", root));
         Img(rt, Sky, null, raycast: true, onSelf: true);
@@ -111,7 +111,7 @@ public static class OSShellBuilder
     }
 
     /// <summary>One field at a time on a small board (see LoginCard for the steps).</summary>
-    private static LoginCard BuildLoginCard(Transform parent)
+    internal static LoginCard BuildLoginCard(Transform parent)
     {
         RectTransform rt = Place(R("LoginCard", parent), new Vector2(0.5f, 0.5f), new Vector2(0f, -100f), new Vector2(660f, 540f));
         var card = rt.gameObject.AddComponent<LoginCard>();
@@ -170,7 +170,7 @@ public static class OSShellBuilder
     /// field over them that takes the typing, and "Send a new code". Shares the field
     /// row's position, so only one of field / boxes shows.
     /// </summary>
-    private static void BuildPasswordReset(LoginCard card, Transform form, Vector2 pos)
+    internal static void BuildPasswordReset(LoginCard card, Transform form, Vector2 pos)
     {
         const int Digits = 8;
         const float BoxW = 46f, Gap = 6f, BoxH = 60f;
@@ -217,7 +217,7 @@ public static class OSShellBuilder
         row.gameObject.SetActive(false);
     }
 
-    private static Graphic FocusRing(Transform parent, string name, Vector2 pos, Vector2 size)
+    internal static Graphic FocusRing(Transform parent, string name, Vector2 pos, Vector2 size)
     {
         RectTransform ring = Place(R(name, parent), new Vector2(0.5f, 1f), pos + new Vector2(0f, 5f), size + new Vector2(10f, 10f));
         Image img = Img(ring, FarmUI.Hex("#F6A62B"), codeBox, onSelf: true);
@@ -229,7 +229,7 @@ public static class OSShellBuilder
     //  Desktop
     // ══════════════════════════════════════════════════════════════════════
 
-    private static DesktopShell BuildDesktop(Transform root)
+    internal static DesktopShell BuildDesktop(Transform root)
     {
         RectTransform rt = Stretch(R("Desktop", root));
         var desk = rt.gameObject.AddComponent<DesktopShell>();
@@ -252,7 +252,7 @@ public static class OSShellBuilder
         return desk;
     }
 
-    private static void BuildMenuScreen(Transform parent, DesktopShell desk)
+    internal static void BuildMenuScreen(Transform parent, DesktopShell desk)
     {
         RectTransform rt = Stretch(R("MainMenu", parent));
         desk.menuScreen = rt.gameObject;
@@ -305,7 +305,7 @@ public static class OSShellBuilder
         ButtonIcon(desk.wallpaperButton, "Brush", 20f, 40f, 3f);
     }
 
-    private static PauseBoard BuildPauseBoard(Transform parent)
+    internal static PauseBoard BuildPauseBoard(Transform parent)
     {
         RectTransform rt = Stretch(R("PauseBoard", parent));
         Img(rt, Shade, null, raycast: true, onSelf: true);
@@ -352,7 +352,7 @@ public static class OSShellBuilder
     /// open. GameWindow points the game cameras at the viewport, so the world really
     /// is drawn in there.
     /// </summary>
-    private static GameWindow BuildGameWindow(Transform parent, DesktopShell desk)
+    internal static GameWindow BuildGameWindow(Transform parent, DesktopShell desk)
     {
         RectTransform frame = Stretch(R("GameWindow", parent));
         var gw = frame.gameObject.AddComponent<GameWindow>();
@@ -402,7 +402,7 @@ public static class OSShellBuilder
 
     // ── Laptop: top bar and dock ────────────────────────────────────────────
 
-    private static void BuildTopBar(Transform parent, DesktopShell desk)
+    internal static void BuildTopBar(Transform parent, DesktopShell desk)
     {
         RectTransform bar = TopStrip(parent, "TopBar", 32f);
         Img(bar, TopBarBg, null, raycast: true, onSelf: true);
@@ -416,7 +416,7 @@ public static class OSShellBuilder
         bar.gameObject.SetActive(false);
     }
 
-    private static void BuildDock(Transform parent, DesktopShell desk)
+    internal static void BuildDock(Transform parent, DesktopShell desk)
     {
         RectTransform dock = NewDock(parent, "Dock");
         desk.gameDockGroup = dock.gameObject.AddComponent<CanvasGroup>();
@@ -428,7 +428,7 @@ public static class OSShellBuilder
     }
 
     /// <summary>macOS-style battery: "87%" then an outlined cell with a fill and a nub.</summary>
-    private static void BuildBattery(Transform bar, DesktopShell desk)
+    internal static void BuildBattery(Transform bar, DesktopShell desk)
     {
         RectTransform root = Place(R("Battery", bar), new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(160f, 24f));
 
@@ -450,7 +450,7 @@ public static class OSShellBuilder
         Place(desk.batteryText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-38f, 0f), new Vector2(120f, 20f));
     }
 
-    private static RectTransform NewDock(Transform parent, string name)
+    internal static RectTransform NewDock(Transform parent, string name)
     {
         RectTransform dock = Place(R(name, parent), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(200f, 72f));
         Img(dock, DockBg, r14, raycast: true, onSelf: true);
@@ -464,7 +464,7 @@ public static class OSShellBuilder
         return dock;
     }
 
-    private static Button DockIcon(Transform dock, string label, string glyph, out Graphic indicator, int glyphSize = 26)
+    internal static Button DockIcon(Transform dock, string label, string glyph, out Graphic indicator, int glyphSize = 26)
     {
         Button btn = Ghost(dock, "App_" + label, glyph, glyphSize, TextMain, out Text g);
         g.fontStyle = FontStyle.Bold;
@@ -501,7 +501,7 @@ public static class OSShellBuilder
     //  Boards
     // ══════════════════════════════════════════════════════════════════════
 
-    private static void BuildBoards(Transform parent, DesktopShell desk)
+    internal static void BuildBoards(Transform parent, DesktopShell desk)
     {
         RectTransform layer = Stretch(R("Boards", parent));
         desk.boardLayer = layer;
@@ -519,7 +519,7 @@ public static class OSShellBuilder
         desk.multiplayerWindow = BuildMultiplayerWindow(layer);
     }
 
-    private static WorldsWindow BuildWorldsWindow(Transform layer)
+    internal static WorldsWindow BuildWorldsWindow(Transform layer)
     {
         ShellWindow win = Window(layer, "WorldsWindow", "Worlds", new Vector2(1040f, 800f), out RectTransform c, footer: 98f);
         var ww = win.gameObject.AddComponent<WorldsWindow>();
@@ -566,7 +566,7 @@ public static class OSShellBuilder
         return ww;
     }
 
-    private static WorldRow BuildWorldRow(Transform content)
+    internal static WorldRow BuildWorldRow(Transform content)
     {
         RectTransform rt = R("WorldRowTemplate", content);
         rt.gameObject.AddComponent<LayoutElement>().preferredHeight = 112f;
@@ -588,7 +588,7 @@ public static class OSShellBuilder
         return row;
     }
 
-    private static NewWorldWindow BuildNewWorldWindow(Transform layer)
+    internal static NewWorldWindow BuildNewWorldWindow(Transform layer)
     {
         ShellWindow win = Window(layer, "NewWorldWindow", "New world", new Vector2(760f, 730f), out RectTransform c, footer: 98f);
         var nw = win.gameObject.AddComponent<NewWorldWindow>();
@@ -619,7 +619,7 @@ public static class OSShellBuilder
         return nw;
     }
 
-    private static SettingsWindow BuildSettingsWindow(Transform layer)
+    internal static SettingsWindow BuildSettingsWindow(Transform layer)
     {
         ShellWindow win = Window(layer, "SettingsWindow", "Settings", new Vector2(860f, 420f), out RectTransform c);
         var sw = win.gameObject.AddComponent<SettingsWindow>();
@@ -642,7 +642,7 @@ public static class OSShellBuilder
         return sw;
     }
 
-    private static MultiplayerWindow BuildMultiplayerWindow(Transform layer)
+    internal static MultiplayerWindow BuildMultiplayerWindow(Transform layer)
     {
         ShellWindow win = Window(layer, "MultiplayerWindow", "Play together", new Vector2(820f, 600f), out RectTransform c);
         var mw = win.gameObject.AddComponent<MultiplayerWindow>();
@@ -672,7 +672,7 @@ public static class OSShellBuilder
     }
 
     /// <summary>A wooden board with a title, a red close button and a sheet of paper for the content.</summary>
-    private static ShellWindow Window(Transform layer, string name, string titleLabel, Vector2 size,
+    internal static ShellWindow Window(Transform layer, string name, string titleLabel, Vector2 size,
                                       out RectTransform content, float footer = 0f)
     {
         RectTransform rt = Place(R(name, layer), new Vector2(0.5f, 0.5f), Vector2.zero, size);
@@ -704,20 +704,20 @@ public static class OSShellBuilder
         return win;
     }
 
-    private static void FormLabel(Transform parent, string text, float x, float y)
+    internal static void FormLabel(Transform parent, string text, float x, float y)
     {
         Text t = Body(parent, "Label_" + text, text, 21, InkSoft);
         Place(t.rectTransform, new Vector2(0f, 1f), new Vector2(x, y), new Vector2(400f, 28f));
     }
 
-    private static void SettingRow(RectTransform box, string label, float y, out ShellCycler cycler, out Text labelText)
+    internal static void SettingRow(RectTransform box, string label, float y, out ShellCycler cycler, out Text labelText)
     {
         labelText = Title(box, "Label_" + label, label, 28, 0f, Ink, TextAnchor.MiddleLeft);
         Place(labelText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, y - 12f), new Vector2(390f, 40f));
         cycler = Cycler(box, label, Vector2.one, new Vector2(0f, y), 350f);
     }
 
-    private static ShellCycler Cycler(Transform parent, string name, Vector2 anchor, Vector2 pos, float width)
+    internal static ShellCycler Cycler(Transform parent, string name, Vector2 anchor, Vector2 pos, float width)
     {
         RectTransform rt = Place(R("Cycler_" + name, parent), anchor, pos, new Vector2(width, 62f));
         var cy = rt.gameObject.AddComponent<ShellCycler>();
@@ -741,7 +741,7 @@ public static class OSShellBuilder
     // ══════════════════════════════════════════════════════════════════════
 
     /// <summary>The farm picture, always covering its parent whatever the screen shape.</summary>
-    private static Image FarmPicture(Transform parent, out AspectRatioFitter fitter)
+    internal static Image FarmPicture(Transform parent, out AspectRatioFitter fitter)
     {
         RectTransform rt = Stretch(R("Background", parent));
         Image img = Img(rt, Color.white, farm, onSelf: true);
@@ -752,7 +752,7 @@ public static class OSShellBuilder
     }
 
     /// <summary>The wooden FarmOS sign, on ropes when it hangs from the top of the screen.</summary>
-    private static RectTransform Sign(Transform parent, Vector2 anchor, Vector2 pos, bool hanging)
+    internal static RectTransform Sign(Transform parent, Vector2 anchor, Vector2 pos, bool hanging)
     {
         RectTransform rt = Place(R("Sign", parent), anchor, pos, new Vector2(520f, 190f));
         if (hanging)
@@ -769,13 +769,13 @@ public static class OSShellBuilder
         return rt;
     }
 
-    private static void Board(RectTransform rt)
+    internal static void Board(RectTransform rt)
     {
         Img(rt, Color.white, wood, raycast: true, onSelf: true);
         Drop(rt.gameObject, 12f);
     }
 
-    private static RectTransform Bar(Transform parent, Vector2 anchor, Vector2 pos, Vector2 size, out Text percent)
+    internal static RectTransform Bar(Transform parent, Vector2 anchor, Vector2 pos, Vector2 size, out Text percent)
     {
         RectTransform rt = Place(R("Bar", parent), anchor, pos, size);
         Img(rt, Color.white, track, onSelf: true);
@@ -789,11 +789,11 @@ public static class OSShellBuilder
         return f;
     }
 
-    private static Sprite ButtonSprite(string colour, bool small) => Farm((small ? "BtnSmall" : "Btn") + colour, small ? 38 : 58);
-    private static Sprite Icon(string name) => Farm("Icon" + name, 0);
+    internal static Sprite ButtonSprite(string colour, bool small) => Farm((small ? "BtnSmall" : "Btn") + colour, small ? 38 : 58);
+    internal static Sprite Icon(string name) => Farm("Icon" + name, 0);
 
     /// <summary>A chunky button. Light ones get dark text, the coloured ones white text with an outline.</summary>
-    private static Button Chunky(Transform parent, string name, string label, string colour, int size,
+    internal static Button Chunky(Transform parent, string name, string label, string colour, int size,
                                  bool small = false, float inset = -1f)
     {
         RectTransform rt = R(name, parent);
@@ -811,7 +811,7 @@ public static class OSShellBuilder
         return b;
     }
 
-    private static Button IconButton(Transform parent, string name, string icon, string colour, float size = 30f)
+    internal static Button IconButton(Transform parent, string name, string icon, string colour, float size = 30f)
     {
         Button b = Chunky(parent, name, null, colour, 0, small: true);
         RectTransform i = Place(R("Icon", b.transform), new Vector2(0.5f, 0.5f), new Vector2(0f, 3f), new Vector2(size, size));
@@ -819,14 +819,14 @@ public static class OSShellBuilder
         return b;
     }
 
-    private static void ButtonIcon(Button b, string icon, float x, float size, float lift)
+    internal static void ButtonIcon(Button b, string icon, float x, float size, float lift)
     {
         RectTransform i = Place(R("Icon", b.transform), new Vector2(0f, 0.5f), new Vector2(x, lift), new Vector2(size, size));
         Img(i, Color.white, Icon(icon), onSelf: true);
     }
 
     /// <summary>An underlined text button.</summary>
-    private static Button Link(Transform parent, string name, string label, Vector2 pos, out Text text)
+    internal static Button Link(Transform parent, string name, string label, Vector2 pos, out Text text)
     {
         RectTransform rt = Place(R(name, parent), new Vector2(0.5f, 1f), pos, new Vector2(460f, 46f));
         Img(rt, new Color(0f, 0f, 0f, 0f), null, raycast: true, onSelf: true);
@@ -842,7 +842,7 @@ public static class OSShellBuilder
         return b;
     }
 
-    private static InputField Input(Transform parent, string name, string placeholder, bool password = false)
+    internal static InputField Input(Transform parent, string name, string placeholder, bool password = false)
     {
         RectTransform rt = R(name, parent);
         Image bg = Img(rt, Color.white, field, raycast: true, onSelf: true);
@@ -875,7 +875,7 @@ public static class OSShellBuilder
         return f;
     }
 
-    private static Text Title(Transform parent, string name, string text, int size, float outline, Color color,
+    internal static Text Title(Transform parent, string name, string text, int size, float outline, Color color,
                               TextAnchor anchor = TextAnchor.MiddleCenter)
     {
         Text t = Txt(parent, name, text, size, color, anchor);
@@ -889,7 +889,7 @@ public static class OSShellBuilder
         return t;
     }
 
-    private static Text Body(Transform parent, string name, string text, int size, Color color,
+    internal static Text Body(Transform parent, string name, string text, int size, Color color,
                              TextAnchor anchor = TextAnchor.MiddleLeft)
     {
         Text t = Txt(parent, name, text, size, color, anchor);
@@ -898,7 +898,7 @@ public static class OSShellBuilder
     }
 
     /// <summary>For text a player types: shrinks to its box instead of running out of it.</summary>
-    private static void FitText(Text t, int min)
+    internal static void FitText(Text t, int min)
     {
         t.resizeTextForBestFit = true;
         t.resizeTextMinSize = min;
@@ -908,14 +908,14 @@ public static class OSShellBuilder
     }
 
     /// <summary>The hard shadow under boards and buttons.</summary>
-    private static void Drop(GameObject go, float distance)
+    internal static void Drop(GameObject go, float distance)
     {
         var s = go.AddComponent<Shadow>();
         s.effectColor = DropEdge;
         s.effectDistance = new Vector2(0f, -distance);
     }
 
-    private static Button Tint(Button b, Graphic target)
+    internal static Button Tint(Button b, Graphic target)
     {
         b.targetGraphic = target;
         ColorBlock c = b.colors;
@@ -928,7 +928,7 @@ public static class OSShellBuilder
         return b;
     }
 
-    private static void LoadArt()
+    internal static void LoadArt()
     {
         title = AssetDatabase.LoadAssetAtPath<Font>(FarmDir + "/LilitaOne-Regular.ttf");
         body  = AssetDatabase.LoadAssetAtPath<Font>(FarmDir + "/Nunito-ExtraBold.ttf");
@@ -960,13 +960,13 @@ public static class OSShellBuilder
     }
 
     /// <summary>Farm art is drawn at twice its on-screen size, so it stays sharp at 1440p and 4K.</summary>
-    private static Sprite Farm(string name, int border) => ImportSprite($"{FarmDir}/{name}.png", border, 200f);
+    internal static Sprite Farm(string name, int border) => ImportSprite($"{FarmDir}/{name}.png", border, 200f);
 
     // ══════════════════════════════════════════════════════════════════════
     //  Element helpers
     // ══════════════════════════════════════════════════════════════════════
 
-    private static GameObject NewCanvas(string name, int sortingOrder)
+    internal static GameObject NewCanvas(string name, int sortingOrder)
     {
         var go = new GameObject(name, typeof(RectTransform), typeof(Canvas),
                                 typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -980,12 +980,12 @@ public static class OSShellBuilder
         return go;
     }
 
-    private static string LogoRichText()
+    internal static string LogoRichText()
     {
         return "Farm<color=#" + ColorUtility.ToHtmlStringRGB(FarmUI.Accent) + ">OS</color>";
     }
 
-    private static RectTransform R(string name, Transform parent)
+    internal static RectTransform R(string name, Transform parent)
     {
         var go = new GameObject(name, typeof(RectTransform));
         go.layer = LayerMask.NameToLayer("UI");
@@ -993,7 +993,7 @@ public static class OSShellBuilder
         return (RectTransform)go.transform;
     }
 
-    private static RectTransform Stretch(RectTransform rt, float pad = 0f)
+    internal static RectTransform Stretch(RectTransform rt, float pad = 0f)
     {
         rt.anchorMin = Vector2.zero;
         rt.anchorMax = Vector2.one;
@@ -1003,7 +1003,7 @@ public static class OSShellBuilder
     }
 
     /// <summary>Anchor and pivot at the same point, so <paramref name="pos"/> is an offset from that corner/edge.</summary>
-    private static RectTransform Place(RectTransform rt, Vector2 anchor, Vector2 pos, Vector2 size)
+    internal static RectTransform Place(RectTransform rt, Vector2 anchor, Vector2 pos, Vector2 size)
     {
         rt.anchorMin = rt.anchorMax = rt.pivot = anchor;
         rt.anchoredPosition = pos;
@@ -1011,7 +1011,7 @@ public static class OSShellBuilder
         return rt;
     }
 
-    private static RectTransform TopStrip(Transform parent, string name, float height)
+    internal static RectTransform TopStrip(Transform parent, string name, float height)
     {
         RectTransform bar = R(name, parent);
         bar.anchorMin = new Vector2(0f, 1f); bar.anchorMax = Vector2.one; bar.pivot = new Vector2(0.5f, 1f);
@@ -1019,7 +1019,7 @@ public static class OSShellBuilder
         return bar;
     }
 
-    private static Image Img(Transform t, Color color, Sprite sprite, bool raycast = false, bool onSelf = false)
+    internal static Image Img(Transform t, Color color, Sprite sprite, bool raycast = false, bool onSelf = false)
     {
         GameObject go = onSelf ? t.gameObject : R("Image", t).gameObject;
         var img = go.AddComponent<Image>();
@@ -1033,7 +1033,7 @@ public static class OSShellBuilder
         return img;
     }
 
-    private static Text Txt(Transform parent, string name, string text, int size, Color color,
+    internal static Text Txt(Transform parent, string name, string text, int size, Color color,
                             TextAnchor anchor = TextAnchor.MiddleLeft, FontStyle style = FontStyle.Normal)
     {
         var t = R(name, parent).gameObject.AddComponent<Text>();
@@ -1051,7 +1051,7 @@ public static class OSShellBuilder
     }
 
     /// <summary>Transparent button that shows a faint highlight on hover.</summary>
-    private static Button Ghost(Transform parent, string name, string label, int size, Color fg, out Text labelText)
+    internal static Button Ghost(Transform parent, string name, string label, int size, Color fg, out Text labelText)
     {
         RectTransform rt = R(name, parent);
         Image img = Img(rt, Color.white, r6, raycast: true, onSelf: true);
@@ -1070,7 +1070,7 @@ public static class OSShellBuilder
         return btn;
     }
 
-    private static void Elevate(GameObject go)
+    internal static void Elevate(GameObject go)
     {
         var s = go.AddComponent<Shadow>();
         s.effectColor = new Color(0f, 0f, 0f, 0.45f);
@@ -1078,20 +1078,20 @@ public static class OSShellBuilder
     }
 
     /// <summary>Anti-aliased coverage of a rectangle outline (Chebyshev distance, so square corners).</summary>
-    private static float RectStroke(float x, float y, float x0, float y0, float x1, float y1, float w)
+    internal static float RectStroke(float x, float y, float x0, float y0, float x1, float y1, float w)
     {
         float d = Mathf.Max(Mathf.Max(x0 - x, x - x1), Mathf.Max(y0 - y, y - y1));   // < 0 inside
         return Mathf.Clamp01(Mathf.Min(d + w, -d) + 0.5f);
     }
 
-    private static float Segment(float x, float y, Vector2 a, Vector2 b, float w)
+    internal static float Segment(float x, float y, Vector2 a, Vector2 b, float w)
     {
         Vector2 p = new Vector2(x, y), ab = b - a;
         float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
         return Mathf.Clamp01(w * 0.5f - Vector2.Distance(p, a + ab * t) + 0.5f);
     }
 
-    private static Sprite IconSprite(string name, int size, System.Func<float, float, float> alpha)
+    internal static Sprite IconSprite(string name, int size, System.Func<float, float, float> alpha)
     {
         string path = $"{SpriteDir}/{name}.png";
         if (!File.Exists(path))
@@ -1105,7 +1105,7 @@ public static class OSShellBuilder
         return ImportSprite(path, 0);
     }
 
-    private static Sprite RoundedSprite(string name, int radius)
+    internal static Sprite RoundedSprite(string name, int radius)
     {
         string path = $"{SpriteDir}/{name}.png";
         if (!File.Exists(path))
@@ -1125,7 +1125,7 @@ public static class OSShellBuilder
         return ImportSprite(path, radius + 1);
     }
 
-    private static Sprite CircleSprite(string name, int size)
+    internal static Sprite CircleSprite(string name, int size)
     {
         string path = $"{SpriteDir}/{name}.png";
         if (!File.Exists(path))
@@ -1143,7 +1143,7 @@ public static class OSShellBuilder
         return ImportSprite(path, 0);
     }
 
-    private static void WritePng(Texture2D tex, string path)
+    internal static void WritePng(Texture2D tex, string path)
     {
         tex.Apply();
         File.WriteAllBytes(path, tex.EncodeToPNG());
@@ -1151,7 +1151,7 @@ public static class OSShellBuilder
         AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
     }
 
-    private static Sprite ImportSprite(string path, int border, float pixelsPerUnit = 100f)
+    internal static Sprite ImportSprite(string path, int border, float pixelsPerUnit = 100f)
     {
         var imp = (TextureImporter)AssetImporter.GetAtPath(path);
         bool changed = imp.textureType != TextureImporterType.Sprite;

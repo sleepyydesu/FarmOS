@@ -57,7 +57,7 @@ public static class CombatSystemSetup
         finally { SetFishNetPostProcess(true); }
 
         Items(saw, bot, shooter);
-        if (AssetDatabase.LoadAssetAtPath<GameObject>(HudPath) == null) BuildHud();
+        if (AssetDatabase.LoadAssetAtPath<GameObject>(HudPath) == null) GameUIBuilder.BuildCombatHud();
         PlayerPrefab();
 
         AssetDatabase.SaveAssets();
@@ -333,134 +333,6 @@ public static class CombatSystemSetup
     // ══════════════════════════════════════════════════════════════════════════
     //  HUD
     // ══════════════════════════════════════════════════════════════════════════
-
-    static Font font;
-    static Sprite round;
-
-    [MenuItem("FarmOS/Combat/Build Combat HUD")]
-    public static void BuildHud()
-    {
-        font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        round = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
-        Vector2 mid = new(0.5f, 0.5f), top = new(0.5f, 1f);
-
-        var root = new GameObject("CombatHUD", typeof(RectTransform));
-        Stretch((RectTransform)root.transform);
-        var hud = root.AddComponent<CombatHUD>();
-
-        // Full screen first, so everything else draws over it.
-        RectTransform hurt = Img(root.transform, "HurtFlash", mid, mid, Vector2.zero, Vector2.zero, new Color(0.75f, 0.05f, 0.02f, 1f), null);
-        Stretch(hurt);
-        hud.hurtFlash = hurt.gameObject.AddComponent<CanvasGroup>();
-
-        // Health, bottom left.
-        RectTransform health = Rect(root.transform, "Health", Vector2.zero, Vector2.zero, new Vector2(36f, 34f), new Vector2(300f, 34f));
-        hud.healthGroup = health.gameObject.AddComponent<CanvasGroup>();
-        RectTransform back = Img(health, "Back", mid, mid, Vector2.zero, Vector2.zero, new Color(0.05f, 0.055f, 0.06f, 0.82f), round);
-        Stretch(back);
-        RectTransform well = Rect(back, "Well", Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
-        Stretch(well); well.offsetMin = new Vector2(5f, 5f); well.offsetMax = new Vector2(-5f, -5f);
-        RectTransform fill = Img(well, "Fill", mid, mid, Vector2.zero, Vector2.zero, hud.healthy, round);
-        Stretch(fill);
-        hud.healthFill = fill;
-        hud.healthFillImage = fill.GetComponent<Image>();
-        hud.healthText = Label(health, "Value", "100", 20, TextAnchor.MiddleCenter, mid, Vector2.zero, new Vector2(120f, 30f));
-
-        // Potatoes left, bottom right.
-        RectTransform ammo = Img(root.transform, "Ammo", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-36f, 34f), new Vector2(150f, 52f), new Color(0.05f, 0.055f, 0.06f, 0.82f), round);
-        hud.ammoGroup = ammo.gameObject;
-        hud.ammoText = Label(ammo, "Count", "0", 28, TextAnchor.MiddleRight, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(70f, 40f));
-        Text ammoName = Label(ammo, "Name", "Potatoes", 14, TextAnchor.MiddleLeft, new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(80f, 40f));
-        ammoName.color = new Color(0.8f, 0.8f, 0.8f);
-
-        // Raid banner and counter, top middle.
-        RectTransform banner = Img(root.transform, "Banner", top, top, new Vector2(0f, -70f), new Vector2(560f, 96f), new Color(0.05f, 0.055f, 0.06f, 0.85f), round);
-        hud.bannerGroup = banner.gameObject.AddComponent<CanvasGroup>();
-        Img(banner, "Accent", top, top, new Vector2(0f, -4f), new Vector2(540f, 3f), new Color(0.95f, 0.30f, 0.18f), null);
-        hud.bannerTitle = Label(banner, "Title", "RAID", 30, TextAnchor.MiddleCenter, top, new Vector2(0f, -12f), new Vector2(540f, 38f));
-        hud.bannerTitle.color = new Color(1f, 0.45f, 0.32f);
-        hud.bannerText = Label(banner, "Text", "Bots are heading for your farm", 18, TextAnchor.MiddleCenter, top, new Vector2(0f, -54f), new Vector2(540f, 28f));
-        hud.bannerText.fontStyle = FontStyle.Normal;
-        RectTransform raid = Img(root.transform, "RaidCounter", top, top, new Vector2(0f, -44f), new Vector2(230f, 34f), new Color(0.05f, 0.055f, 0.06f, 0.82f), round);
-        hud.raidGroup = raid.gameObject;
-        hud.raidText = Label(raid, "Text", "RAID  ·  5 bots left", 16, TextAnchor.MiddleCenter, mid, Vector2.zero, new Vector2(220f, 30f));
-        hud.raidText.color = new Color(1f, 0.55f, 0.42f);
-
-        // Hit marker around the crosshair.
-        RectTransform marker = Rect(root.transform, "HitMarker", mid, mid, Vector2.zero, new Vector2(60f, 60f));
-        hud.hitMarker = marker.gameObject.AddComponent<CanvasGroup>();
-        hud.hitMarkerLines = new Graphic[4];
-        for (int i = 0; i < 4; i++)
-        {
-            float a = 45f + 90f * i;
-            Vector2 dir = new(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad));
-            RectTransform line = Img(marker, "Line" + i, mid, mid, dir * 17f, new Vector2(13f, 2.5f), Color.white, null);
-            line.localRotation = Quaternion.Euler(0f, 0f, a);
-            hud.hitMarkerLines[i] = line.GetComponent<Image>();
-        }
-
-        Text toast = Label(root.transform, "Toast", "", 18, TextAnchor.MiddleCenter, mid, new Vector2(0f, -110f), new Vector2(500f, 30f));
-        hud.toastText = toast;
-        hud.toastGroup = toast.gameObject.AddComponent<CanvasGroup>();
-
-        RectTransform ko = Img(root.transform, "KnockedOut", mid, mid, Vector2.zero, Vector2.zero, new Color(0.04f, 0.01f, 0.01f, 0.82f), null);
-        Stretch(ko);
-        hud.knockedOut = ko.gameObject.AddComponent<CanvasGroup>();
-        Label(ko, "Title", "KNOCKED OUT", 54, TextAnchor.MiddleCenter, mid, new Vector2(0f, 24f), new Vector2(900f, 70f)).color = new Color(1f, 0.42f, 0.32f);
-        Label(ko, "Text", "Waking up at the spawn point…", 22, TextAnchor.MiddleCenter, mid, new Vector2(0f, -32f), new Vector2(900f, 36f)).fontStyle = FontStyle.Normal;
-
-        foreach (CanvasGroup g in root.GetComponentsInChildren<CanvasGroup>(true)) { g.blocksRaycasts = false; g.interactable = false; }
-
-        PrefabUtility.SaveAsPrefabAsset(root, HudPath);
-        Object.DestroyImmediate(root);
-        Debug.Log("[CombatSetup] Built " + HudPath);
-    }
-
-    static void Stretch(RectTransform r)
-    {
-        r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one;
-        r.offsetMin = r.offsetMax = Vector2.zero;
-    }
-
-    static RectTransform Rect(Transform parent, string name, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size)
-    {
-        var r = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
-        r.SetParent(parent, false);
-        r.anchorMin = r.anchorMax = anchor;
-        r.pivot = pivot;
-        r.sizeDelta = size;
-        r.anchoredPosition = pos;
-        return r;
-    }
-
-    static RectTransform Img(Transform parent, string name, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size, Color color, Sprite sprite)
-    {
-        RectTransform r = Rect(parent, name, anchor, pivot, pos, size);
-        var img = r.gameObject.AddComponent<Image>();
-        img.color = color;
-        img.sprite = sprite;
-        if (sprite != null) img.type = Image.Type.Sliced;
-        img.raycastTarget = false;
-        return r;
-    }
-
-    static Text Label(Transform parent, string name, string text, int size, TextAnchor align, Vector2 anchor, Vector2 pos, Vector2 box)
-    {
-        RectTransform r = Rect(parent, name, anchor, anchor, pos, box);
-        var t = r.gameObject.AddComponent<Text>();
-        t.font = font;
-        t.text = text;
-        t.fontSize = size;
-        t.fontStyle = FontStyle.Bold;
-        t.alignment = align;
-        t.color = Color.white;
-        t.raycastTarget = false;
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        t.verticalOverflow = VerticalWrapMode.Overflow;
-        var sh = r.gameObject.AddComponent<Shadow>();
-        sh.effectColor = new Color(0f, 0f, 0f, 0.6f);
-        return t;
-    }
 
     // ══════════════════════════════════════════════════════════════════════════
     //  Scene
