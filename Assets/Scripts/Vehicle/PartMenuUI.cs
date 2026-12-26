@@ -18,7 +18,12 @@ public class PartMenuUI : MonoBehaviour
     private int openedFrame;
     private bool usesSlider;
 
-    private static readonly string[] PortModes = System.Enum.GetNames(typeof(FluidPortBlock.PortMode));
+    // In the order of FluidPortBlock.PortMode.
+    private static readonly Stat[] ModeIcons = { Stat.Auto, Stat.Out, Stat.In, Stat.Closed };
+    private static readonly string[] ModeTips =
+    {
+        "Auto: the fuller side fills the other", "Push: only sends fluid out", "Pull: only takes fluid in", "Closed",
+    };
 
     void Awake() => Instance = this;
 
@@ -87,98 +92,104 @@ public class PartMenuUI : MonoBehaviour
             case FluidTankBlock tank: Tank(p, tank); break;
             case FluidPumpBlock pump: Pump(p, pump); break;
             case PowerBlock power: Power(p, power); break;
-            default: p.Begin(""); break;
+            default: p.Begin(); break;
         }
         p.End();
     }
 
-    private static string Size(FluidTankGroup g) => $"{g.size.x} x {g.size.y} x {g.size.z}";
-
     private static void Contents(PartMenuPanel p, FluidTankGroup g)
     {
         FluidDefinition f = g.Fluid;
-        p.Bar(g.Fill01(), f != null ? $"{f.fluidName}  {g.Amount:0} / {g.Capacity:0}" : $"Empty  0 / {g.Capacity:0}");
+        p.Bar(g.Fill01(), f != null && f.isFuel ? Stat.Fuel : Stat.Drop, $"{(f != null ? f.fluidName : "Empty")}  {g.Amount:0} / {g.Capacity:0}");
     }
+
+    private static void AddSize(PartMenuPanel p, FluidTankGroup g) =>
+        p.chips.Add(Stat.Tank, $"{g.size.x} x {g.size.y} x {g.size.z}", g.IsMerged ? $"Tank size, {g.members.Count} blocks joined" : "Tank size, one block");
 
     private static void Tank(PartMenuPanel p, FluidTankBlock block)
     {
         FluidTankGroup g = block.Tank;
-        if (g == null) { p.Begin("Getting ready…"); return; }
+        p.Begin();
+        if (g == null) { p.chips.Add(Stat.Sleep, "", "Getting ready"); return; }
 
-        p.Begin(g.IsMerged ? $"{Size(g)}, {g.members.Count} blocks joined" : "One block",
-                g.GlassCovered ? "The panels are closed. Crouch and press F on the tank to open them."
-                               : "The panels are open. Crouch and press F on the tank to close them.");
+        AddSize(p, g);
+        p.chips.Add(g.GlassCovered ? Stat.Shut : Stat.Eye, "Crouch + F",
+                    g.GlassCovered ? "The panels are closed. Crouch and press F on the tank to open them."
+                                   : "The panels are open. Crouch and press F on the tank to close them.");
         Contents(p, g);
-        p.Action("Fill (free for now)", () => FluidManager.Instance?.RequestFill(block, g.Fluid != null ? g.Fluid : FluidManager.Instance.debugFillFluid));
-        p.Action("Drain", () => FluidManager.Instance?.RequestDrain(block));
+        p.Action(Stat.Fill, "Fill", () => FluidManager.Instance?.RequestFill(block, g.Fluid != null ? g.Fluid : FluidManager.Instance.debugFillFluid), "Free for now");
+        p.Action(Stat.Drain, "Drain", () => FluidManager.Instance?.RequestDrain(block));
     }
 
     private static void Port(PartMenuPanel p, FluidPortBlock port)
     {
         FluidTankGroup g = port.ServedTank;
-        FluidPortBlock partner = port.Partner;
-        string dock = partner == null
-            ? "Not linked. Wire it to another valve with the Connector Tool and the vehicle docks by itself."
-            : FluidDock.StatusOf(port) switch
+        p.Begin();
+        if (g != null) AddSize(p, g);
+        else p.chips.Add(Stat.Warning, "", "Not on a tank", Tone.Bad, StatIcons.Of(Stat.Tank));
+
+        if (port.Partner == null)
+            p.chips.Add(Stat.Unplugged, "", "Not linked. Wire it to another valve with the Connector Tool and the vehicle docks by itself.", Tone.Warn, StatIcons.Of(Stat.Connector));
+        else
+            switch (FluidDock.StatusOf(port))
             {
-                FluidDock.Phase.Docked => "Docked, moving fluid",
-                FluidDock.Phase.Approaching => "Lining up…",
-                FluidDock.Phase.Blocked => "Blocked: park closer or clear the way",
-                _ => "Linked, but out of range",
-            };
-        p.Begin(g != null ? $"On a {Size(g)} tank" : "Not on a tank", dock);
+                case FluidDock.Phase.Docked: p.chips.Add(Stat.Dock, "", "Docked, moving fluid", Tone.Good, StatIcons.Of(Stat.Check)); break;
+                case FluidDock.Phase.Approaching: p.chips.Add(Stat.Dock, "...", "Lining up with the other valve"); break;
+                case FluidDock.Phase.Blocked: p.chips.Add(Stat.Dock, "", "Blocked: park closer or clear the way", Tone.Bad, StatIcons.Of(Stat.Warning)); break;
+                default: p.chips.Add(Stat.Dock, "Too far", "Linked, but the other valve is out of range", Tone.Warn, StatIcons.Of(Stat.Range)); break;
+            }
         if (g != null) Contents(p, g);
-        p.Choices("Flow", PortModes, (int)port.mode, i => FluidManager.Instance?.RequestSetPortMode(port, (FluidPortBlock.PortMode)i));
+        p.Choices(ModeIcons, ModeTips, (int)port.mode, i => FluidManager.Instance?.RequestSetPortMode(port, (FluidPortBlock.PortMode)i));
     }
 
     private static void Pump(PartMenuPanel p, FluidPumpBlock pump)
     {
-        p.Begin($"{pump.Status}\nMoves {pump.pumpRate:0} a second, reaches {pump.reach:0} m", NetworkLine(pump));
-        p.Action(pump.running ? "Turn off" : "Turn on", () => FluidManager.Instance?.RequestSetPumpRunning(pump, !pump.running));
+        p.Begin();
+        string says = pump.Status;
+        if (!pump.running) p.chips.Add(Stat.Power, "Off", "Switched off");
+        else if (says.StartsWith("pumping")) p.chips.Add(Stat.Drop, "", "Now " + says, Tone.Good, StatIcons.Of(Stat.Check));
+        else if (says == "tank full") p.chips.Add(Stat.Tank, "", "The tank is full", Tone.Good, StatIcons.Of(Stat.Check));
+        else if (says == "no tank") p.chips.Add(Stat.Tank, "", "No tank to pump into", Tone.Bad, StatIcons.Of(Stat.Cross));
+        else if (says == "no source") p.chips.Add(Stat.Drop, "", "Nothing to pump within its reach", Tone.Bad, StatIcons.Of(Stat.Cross));
+        else if (says != "no power") p.chips.Add(Stat.Sleep, "", "Nothing to do yet");   // no power: the network says so
+        PowerChips.AddNetwork(p.chips, pump);
+        p.chips.Add(Stat.Speed, $"{pump.pumpRate:0} / s", "How much it moves each second at full power");
+        p.chips.Add(Stat.Range, $"{pump.reach:0} m", "How far it reaches for something to pump");
+        p.Action(Stat.Power, pump.running ? "Turn off" : "Turn on", () => FluidManager.Instance?.RequestSetPumpRunning(pump, !pump.running));
     }
 
     private static void Power(PartMenuPanel p, PowerBlock block)
     {
         PowerLink link = block.Power;
-        string wires = NetworkLine(block);
+        p.Begin();
         switch (block)
         {
             case SolarPanelBlock sun:
-                p.Begin(link.level <= 0f ? "It's night, so there is no sun." : $"Can give {sun.peakWatts * link.level:0.#} of {sun.peakWatts:0} W", wires);
-                p.Bar(link.level, $"Sun {link.level * 100f:0}%");
+                Makes(p, sun.peakWatts * link.level, sun.peakWatts, "Power it can make in this light");
+                p.Bar(link.level, link.level <= 0f ? Stat.Moon : Stat.Sun, $"{link.level * 100f:0}%");
                 break;
             case WindTurbineBlock wind:
-                p.Begin($"Can give {wind.peakWatts * link.level:0.#} of {wind.peakWatts:0} W", wires);
-                p.Bar(link.level, $"Wind {link.level * 100f:0}%");
+                Makes(p, wind.peakWatts * link.level, wind.peakWatts, "Power it can make in this wind");
+                p.Bar(link.level, Stat.Wind, $"{link.level * 100f:0}%");
                 break;
             case DieselGeneratorBlock gen:
-                p.Begin(!link.on ? "Switched off"
-                      : link.level <= 0f ? "Out of diesel. Pour in a Fuel Canister or wire a tank."
-                      : link.watts > 0.5f ? $"Running, giving {link.watts:0} of {gen.peakWatts:0} W"
-                      : "Ready, nothing needs it", wires);
-                p.Bar(link.level, $"Diesel {link.level * gen.fuelCapacity:0.#} / {gen.fuelCapacity:0} L");
-                p.Action(link.on ? "Turn off" : "Turn on", () => PowerManager.Instance?.RequestSetRunning(gen, !gen.Power.on));
+                if (!link.on) p.chips.Add(Stat.Power, "Off", "Switched off");
+                else if (link.level <= 0f) p.chips.Add(Stat.Warning, "", "Out of diesel. Pour in a Fuel Canister or wire a tank.", Tone.Bad, StatIcons.Of(Stat.Canister));
+                else if (link.watts > 0.5f) Makes(p, link.watts, gen.peakWatts, "Power it is making now");
+                else p.chips.Add(Stat.Sleep, "", "Ready. Nothing needs its power right now.");
+                p.Bar(link.level, Stat.Fuel, $"{link.level * gen.fuelCapacity:0.#} / {gen.fuelCapacity:0} L");
+                p.Action(Stat.Power, link.on ? "Turn off" : "Turn on", () => PowerManager.Instance?.RequestSetRunning(gen, !gen.Power.on));
                 break;
             case LaptopChargerBlock charger:
-                p.Begin(link.level <= 0.01f ? "No power" : $"Stand within {charger.range:0} m to charge your laptop", wires);
+                p.chips.Add(Stat.Range, $"{charger.range:0} m", "Stand this close to charge your laptop");
                 bool charging = FarmOS.LaptopBattery.IsCharging && FarmOS.LaptopBattery.Percent < 100;
-                p.Bar(FarmOS.LaptopBattery.Level01, $"Your laptop {FarmOS.LaptopBattery.Percent}%" + (charging ? ", charging" : ""));
-                break;
-            default:
-                p.Begin("", wires);
+                if (charging) p.chips.Add(Stat.Charging, "", "Charging your laptop", Tone.Good, StatIcons.Of(Stat.Laptop));
+                p.Bar(FarmOS.LaptopBattery.Level01, Stat.Laptop, $"{FarmOS.LaptopBattery.Percent}%");
                 break;
         }
+        PowerChips.AddNetwork(p.chips, block);
     }
 
-    /// <summary>One line about the network a block is on.</summary>
-    public static string NetworkLine(IPowerNode node)
-    {
-        PowerLink p = node.Power;
-        bool wired = node is VehiclePart v && v.connections.Exists(c => c is IPowerNode);
-        if (!wired) return "Not wired to anything. Use the Connector Tool.";
-        string s = $"Network: up to {p.netSupply:0} W made, {p.netDemand:0} W needed";
-        if (node is IPowerUser user && user.Speed() < 0.99f)
-            s += user.Speed() <= 0.01f ? "\nNo power" : $"\nLow power: running at {user.Speed() * 100f:0}%";
-        return s;
-    }
+    private static void Makes(PartMenuPanel p, float now, float most, string tip) =>
+        p.chips.Add(Stat.Bolt, $"{now:0.#} / {most:0} W", tip, now > 0.05f ? Tone.Good : Tone.Warn);
 }

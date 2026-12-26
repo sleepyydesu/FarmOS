@@ -172,18 +172,6 @@ namespace FarmOS
         /// <summary>A chest or vault plugged straight into the port, or null.</summary>
         public IItemContainer PortContainer() => Block != null ? Block.DirectContainer : null;
 
-        /// <summary>One line about its power, for the window.</summary>
-        public string PowerLine()
-        {
-            if (Block == null) return "";
-            bool wired = false;
-            foreach (VehiclePart c in Block.connections) if (c != null) { wired = true; break; }
-            if (!GameRules.Bool(GameRules.MachinesNeedPower)) return "not needed in this world";
-            if (!wired) return "<color=#8F4A00>not wired</color> · wire it to a Battery with the Connector";
-            float s = Block.Speed();
-            return s <= 0.01f ? "<color=#A82A17>none right now</color>" : s >= 0.99f ? "OK" : $"<color=#8F4A00>low, charging at {s * 100f:0}% speed</color>";
-        }
-
         /// <summary>What the port is plugged into, for the window. Null = nothing.</summary>
         public string PortTargetName()
         {

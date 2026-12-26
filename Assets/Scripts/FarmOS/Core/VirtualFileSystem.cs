@@ -293,12 +293,12 @@ namespace FarmOS
             ["/notes/readme.txt"] =
                 "FarmOS quick notes\n" +
                 "------------------\n" +
-                "* Tab opens and closes the laptop.\n" +
-                "* Write drone scripts in FarmIDE, then press Run.\n" +
+                "* The ` key opens and closes the laptop.\n" +
+                "* Write drone scripts in Code, then press Run.\n" +
                 "* Drones live in a Drone Pod: right-click a pod holding a drone\n" +
                 "  to put it in. home() flies back in; charge() and unload()\n" +
                 "  only work inside. docked() tells you if you're in.\n" +
-                "* The FarmNet browser has the full guide and drone API.\n" +
+                "* The Manual has the full guide and every drone command.\n" +
                 "* Some functions are locked - check the Upgrades app.\n",
         };
     }

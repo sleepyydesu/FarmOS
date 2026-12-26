@@ -16,15 +16,15 @@ public class ContainerView : MonoBehaviour
 
     [Header("Read-out (drones, batteries, engines)")]
     public RectTransform info;
-    public Text infoLeft;
-    public Text infoRight;
+    public StatChips infoChips;
 
     [Header("Drone pod")]
     public RectTransform podRow;
     public Button podSlot;
     public Image podSlotIcon;
-    public Text podSlotHint;
     public InputField nameField;
+    public StatChips podChips;
+    [Tooltip("Takes the chips' place for a few seconds when the pod has something to say.")]
     public Text podStatus;
     public Button pickUpButton;
 

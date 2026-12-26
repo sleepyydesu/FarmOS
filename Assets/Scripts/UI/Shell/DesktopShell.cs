@@ -5,8 +5,8 @@
 //         over the wallpaper world's picture.
 //   GAME  Hidden while playing. Then one of:
 //           Pause   (Esc) the wooden pause board over the game.
-//           Laptop  (`) the game zooms out into a framed window (GameWindow) and
-//                   keeps running; the apps open from the dock.
+//           Laptop  (`) the game shrinks into a wooden frame (GameWindow) and
+//                   keeps running; the apps open from the buttons below it.
 //
 // Worlds, New world, Play together and Settings are boards in boardLayer, used by
 // both the main menu and the pause board. Laptop app windows live in windowLayer.
@@ -66,19 +66,24 @@ namespace FarmOS.Shell
 
         [Header("Laptop")]
         public CanvasGroup topBarGroup;
-        public Text clockText;
+        public Text clockText;              // the game's time of day
+        public Image clockIcon;
+        public Sprite sunIcon, moonIcon;
         public RectTransform batteryFill;   // anchorMax.x driven
         public Image batteryFillImage;
+        public Sprite batteryFine, batteryLow;
         public Text batteryText;
         public CanvasGroup gameDockGroup;
         public Button ideIcon;
         public Button browserIcon;
         public Button upgradesIcon;
         public Button terminalIcon;
-        public Graphic ideIndicator;
-        public Graphic browserIndicator;
-        public Graphic upgradesIndicator;
-        public Graphic terminalIndicator;
+        [Tooltip("Shown on an app's button while it is open.")]
+        public GameObject ideIndicator;
+        public GameObject browserIndicator;
+        public GameObject upgradesIndicator;
+        public GameObject terminalIndicator;
+        public Button backButton;           // back to the game
         public RectTransform windowLayer;   // the laptop apps' windows
         public CanvasGroup windowLayerGroup;
         [Tooltip("Windows tucking into the dock when the laptop closes.")]
@@ -139,6 +144,8 @@ namespace FarmOS.Shell
             browserIcon.onClick.AddListener(() => AppRequested?.Invoke("browser"));
             upgradesIcon.onClick.AddListener(() => AppRequested?.Invoke("upgrades"));
             terminalIcon.onClick.AddListener(() => AppRequested?.Invoke("terminal"));
+
+            backButton.onClick.AddListener(() => ResumeRequested?.Invoke());
 
             gameWindow.Entered += OnGameWindowEntered;
             gameWindow.GameClicked += () => ResumeRequested?.Invoke();
@@ -447,10 +454,10 @@ namespace FarmOS.Shell
 
             if (View != GameView.Laptop) return;
             if (Time.unscaledTime >= nextClockUpdate) UpdateClock();
-            ideIndicator.enabled      = IsAppOpen("ide");
-            browserIndicator.enabled  = IsAppOpen("browser");
-            upgradesIndicator.enabled = IsAppOpen("upgrades");
-            terminalIndicator.enabled = IsAppOpen("terminal");
+            ideIndicator.SetActive(IsAppOpen("ide"));
+            browserIndicator.SetActive(IsAppOpen("browser"));
+            upgradesIndicator.SetActive(IsAppOpen("upgrades"));
+            terminalIndicator.SetActive(IsAppOpen("terminal"));
             UpdateBattery();
         }
 
@@ -460,18 +467,21 @@ namespace FarmOS.Shell
             Vector2 max = batteryFill.anchorMax;
             max.x = level;
             batteryFill.anchorMax = max;
-            batteryFillImage.color = level > 0.2f ? FarmOS.OS.FarmUI.Text
-                                   : level > 0f ? FarmOS.OS.FarmUI.Red
-                                   : new Color(0f, 0f, 0f, 0f);
+            batteryFillImage.sprite = level > 0.2f ? batteryFine : batteryLow;
+            batteryFillImage.enabled = level > 0.02f;
             batteryText.text = FarmOS.LaptopBattery.IsCharging
-                ? $"{FarmOS.LaptopBattery.Percent}%  charging"
+                ? $"Charging {FarmOS.LaptopBattery.Percent}%"
                 : $"{FarmOS.LaptopBattery.Percent}%";
         }
 
         private void UpdateClock()
         {
             nextClockUpdate = Time.unscaledTime + 1f;
-            clockText.text = DateTime.Now.ToString("MMM d  HH:mm");
+            DayNightCycle sky = DayNightCycle.Instance;
+            if (sky == null) return;
+            int minutes = GameHUD.MinutesOfDay(sky);
+            clockText.text = $"{minutes / 60:00}:{minutes % 60:00}";
+            clockIcon.sprite = GameHUD.IsDaytime(minutes) ? sunIcon : moonIcon;
         }
     }
 }

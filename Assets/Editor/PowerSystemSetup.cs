@@ -26,7 +26,6 @@ public static class PowerSystemSetup
     const string EnginePath = "Assets/Prefabs/Vehicle/ElectricEngine.prefab";
     const string ItemDir = "Assets/ScriptableObjects/Data/Items/Power";
     const string MatDir = "Assets/Materials/Power";
-    const string PanelPath = "Assets/Resources/UI/PartSettingsPanel.prefab";
     const string BatteryPanelPath = "Assets/Resources/UI/BatteryPanel.prefab";
     const string ScenePath = "Assets/Scenes/GameWorld.unity";
 
@@ -55,7 +54,7 @@ public static class PowerSystemSetup
         try
         {
             solar = Block<SolarPanelBlock>($"{PrefabDir}/SolarPanel.prefab", "SolarPanel");
-            wind = Block<WindTurbineBlock>($"{PrefabDir}/WindTurbine.prefab", "WindTurbine");
+            wind = WindTurbine();
             gen = Block<DieselGeneratorBlock>($"{PrefabDir}/DieselGenerator.prefab", "DieselGenerator");
             box = Block<BatteryBlock>($"{PrefabDir}/BatteryBox.prefab", "BatteryBox");
             charger = Block<LaptopChargerBlock>($"{PrefabDir}/LaptopCharger.prefab", "LaptopCharger");
@@ -73,7 +72,7 @@ public static class PowerSystemSetup
             BlockItem("Item_SolarPanel", "Solar Panel", solar, 12f,
                 "Free power from sunrise to sunset: up to 20 W at noon, nothing at night. Wire it to a Battery with the Connector."),
             BlockItem("Item_WindTurbine", "Wind Turbine", wind, 14f,
-                "Free power day and night, up to 16 W, but the wind comes and goes. Wire it to a Battery with the Connector."),
+                "Free power day and night, up to 16 W, but the wind comes and goes. Its tower needs 5 free blocks above. Wire it to a Battery with the Connector."),
             BlockItem("Item_DieselGenerator", "Diesel Generator", gen, 40f,
                 "60 W at any hour, for diesel. Pour a Fuel Canister in or wire a Fluid Tank to it, and wire it to a Battery. F switches it on and off."),
             BlockItem("Item_BatteryBox", "Battery", box, 25f,
@@ -103,7 +102,6 @@ public static class PowerSystemSetup
         }
         EditorUtility.SetDirty(registry);
 
-        PanelButton();
         if (AssetDatabase.LoadAssetAtPath<GameObject>(BatteryPanelPath) == null) GameUIBuilder.BuildBatteryPanel();
 
         AssetDatabase.SaveAssets();
@@ -150,6 +148,32 @@ public static class PowerSystemSetup
         }
     }
 
+    /// <summary>One cell at the bottom, with a solid tower above it.</summary>
+    static GameObject WindTurbine()
+    {
+        string path = $"{PrefabDir}/WindTurbine.prefab";
+        Block<WindTurbineBlock>(path, "WindTurbine");
+        using (var e = new PrefabUtility.EditPrefabContentsScope(path))
+        {
+            CapsuleCollider tower = Ensure<CapsuleCollider>(e.prefabContentsRoot);
+            tower.center = new Vector3(0f, 2.7f, 0f);
+            tower.height = 5.3f;
+            tower.radius = 0.22f;
+        }
+        return AssetDatabase.LoadAssetAtPath<GameObject>(path);
+    }
+
+    /// <summary>Only the turbine's prefab and description, after a model change.</summary>
+    [MenuItem("FarmOS/Power/Rebuild Wind Turbine")]
+    static void RebuildWindTurbine()
+    {
+        AssetDatabase.ImportAsset(Art + "WindTurbine.fbx");
+        SetFishNetPostProcess(false);
+        try { WindTurbine(); }
+        finally { SetFishNetPostProcess(true); }
+        AssetDatabase.SaveAssets();
+    }
+
     static GameObject Dropped()
     {
         string path = $"{PrefabDir}/DroppedItem.prefab";
@@ -182,49 +206,6 @@ public static class PowerSystemSetup
         var so = new SerializedObject(nt);
         SerializedProperty p = so.FindProperty("_clientAuthoritative");
         if (p != null) { p.boolValue = false; so.ApplyModifiedPropertiesWithoutUndo(); }
-    }
-
-    // ── The engine window's Batteries button ──────────────────────────────────
-
-    static void PanelButton()
-    {
-        GameObject root = PrefabUtility.LoadPrefabContents(PanelPath);
-        try
-        {
-            var panel = root.GetComponent<PartSettingsPanel>();
-            Transform name = panel.fuelBox != null ? panel.fuelBox.transform.Find("Name") : null;
-            if (name != null) panel.fuelName = name.GetComponent<Text>();
-
-            if (panel.batteriesButton == null)
-            {
-                var b = new GameObject("Batteries", typeof(RectTransform), typeof(Image), typeof(Button));
-                var rt = (RectTransform)b.transform;
-                rt.SetParent(root.transform, false);
-                rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.anchoredPosition = new Vector2(-125f, -181f);
-                rt.sizeDelta = new Vector2(130f, 28f);
-                Image img = b.GetComponent<Image>();
-                img.sprite = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Art/UI/Shell/Rounded10.png");
-                img.type = Image.Type.Sliced;
-                img.color = new Color(0.98f, 0.78f, 0.25f);
-
-                var t = new GameObject("Text", typeof(RectTransform), typeof(Text));
-                var tr = (RectTransform)t.transform;
-                tr.SetParent(rt, false);
-                tr.anchorMin = Vector2.zero; tr.anchorMax = Vector2.one; tr.offsetMin = tr.offsetMax = Vector2.zero;
-                Text text = t.GetComponent<Text>();
-                text.font = panel.title.font;
-                text.text = "CELLS";
-                text.fontSize = 16;
-                text.fontStyle = FontStyle.Bold;
-                text.alignment = TextAnchor.MiddleCenter;
-                text.color = new Color(0.10f, 0.10f, 0.11f);
-                text.raycastTarget = false;
-                panel.batteriesButton = b.GetComponent<Button>();
-            }
-            PrefabUtility.SaveAsPrefabAsset(root, PanelPath);
-        }
-        finally { PrefabUtility.UnloadPrefabContents(root); }
     }
 
     // ── Items ─────────────────────────────────────────────────────────────────

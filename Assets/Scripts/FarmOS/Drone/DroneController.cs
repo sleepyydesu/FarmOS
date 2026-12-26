@@ -1107,8 +1107,12 @@ namespace FarmOS
         /// ("soil", "wheat", "ground", "water", "chest", ...); with
         /// <paramref name="pretty"/> a readable line for the info window.
         /// </summary>
-        public string DescribeBelow(bool pretty)
+        public string DescribeBelow(bool pretty) => DescribeBelow(pretty, out _);
+
+        /// <param name="farmTile">The farm tile below, when that is what it is.</param>
+        public string DescribeBelow(bool pretty, out FarmTileNet? farmTile)
         {
+            farmTile = null;
             if (IsHome) return pretty ? "Inside its pod" : "pod";
 
             Vector3 origin = (IsOwnedByLocal ? restPos : transform.position);
@@ -1129,6 +1133,7 @@ namespace FarmOS
             FarmManager fm = FarmManager.Instance;
             if (groundish && fm != null && fm.TryGetTile(tile, out FarmTileNet t))
             {
+                farmTile = t;
                 CropDefinition c = FarmManager.CropById(t.crop);
                 if (c == null) return pretty ? $"Tilled soil ({(t.wet ? "wet" : "dry")})" : "soil";
                 bool ripe = t.stage >= c.RipeStage;

@@ -57,6 +57,16 @@ public class ElectricEngineBlock : EngineBlock
 
     private void MirrorCharge() => internalFuel = Mathf.Min(Cells.Stored, internalFuelCapacity);
 
+    public override FuelSource Source
+    {
+        get
+        {
+            foreach (VehiclePart c in connections)
+                if (c is BatteryBlock battery && battery.Power.level > 0.0005f) return FuelSource.Wired;
+            return internalFuel > 0f ? FuelSource.Own : FuelSource.None;
+        }
+    }
+
     public override string CurrentFuelName
     {
         get

@@ -390,6 +390,19 @@ public class EngineBlock : VehiclePart, ISupplyHolder
         return fuelTankScratch;
     }
 
+    public enum FuelSource { None, Own, Wired }
+
+    /// <summary>Where the engine's energy comes from right now: a wired tank or Battery, its own, or nothing.</summary>
+    public virtual FuelSource Source
+    {
+        get
+        {
+            foreach (FluidTankGroup tank in FuelTanks())
+                if (tank.Fluid != null && tank.Fluid.isFuel && tank.Amount > 0.0001f) return FuelSource.Wired;
+            return internalFuel > 0f ? FuelSource.Own : FuelSource.None;
+        }
+    }
+
     /// <summary>Name of the fuel currently reaching this engine, for the F-menu.</summary>
     public virtual string CurrentFuelName
     {

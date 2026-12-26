@@ -139,10 +139,14 @@ public class GameHUD : MonoBehaviour
     {
         DayNightCycle sky = DayNightCycle.Instance;
         if (sky == null) return;
-        int minutes = Mathf.FloorToInt(sky.timeOfDay * 144f) * 10 % 1440;   // ten at a time: a day is only minutes long
+        int minutes = MinutesOfDay(sky);
         if (minutes == shownMinutes) return;
         shownMinutes = minutes;
         clockText.text = $"{minutes / 60:00}:{minutes % 60:00}";
-        clockIcon.sprite = minutes >= 360 && minutes < 1080 ? sun : moon;
+        clockIcon.sprite = IsDaytime(minutes) ? sun : moon;
     }
+
+    /// <summary>Ten at a time: a day is only minutes long.</summary>
+    public static int MinutesOfDay(DayNightCycle sky) => Mathf.FloorToInt(sky.timeOfDay * 144f) * 10 % 1440;
+    public static bool IsDaytime(int minutes) => minutes >= 360 && minutes < 1080;
 }

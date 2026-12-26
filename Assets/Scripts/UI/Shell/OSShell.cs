@@ -21,9 +21,6 @@ namespace FarmOS.Shell
         public BootScreen boot;
         public DesktopShell desktop;
 
-        [Header("Sprites used by runtime-built pieces")]
-        public Sprite noBatteryIcon;
-
         /// <summary>The shell, created hidden on first use and kept for the rest of the run.</summary>
         public static OSShell Ensure()
         {

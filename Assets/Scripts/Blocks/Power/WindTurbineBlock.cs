@@ -2,12 +2,19 @@
 //
 // Free power day and night, but the wind comes and goes: some minutes it gives
 // nearly nothing. The same wind blows over the whole world.
+//
+// It stands on one cell with a tower five cells above it.
 using UnityEngine;
 
 public class WindTurbineBlock : PowerBlock, IPowerSource
 {
     [Tooltip("Watts in the strongest wind.")]
     [Min(0f)] public float peakWatts = 16f;
+
+    public override int CellsAbove => 5;
+
+    protected override void OnEnable() { base.OnEnable(); Headroom.Add(this); }
+    protected override void OnDisable() { base.OnDisable(); Headroom.Remove(this); }
 
     /// <summary>Strength of the wind now, 0.1 to 1. Server clock; clients see it through PowerLink.level.</summary>
     public static float Wind01
@@ -26,5 +33,5 @@ public class WindTurbineBlock : PowerBlock, IPowerSource
     public void Deliver(float watts, float dt) { }
     public float ShownLevel => Wind01;
 
-    protected override float RotorSpeed => Power.level * 1.6f;
+    protected override float RotorSpeed => Power.level * 0.6f;
 }

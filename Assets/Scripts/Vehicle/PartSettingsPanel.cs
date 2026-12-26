@@ -23,18 +23,21 @@ public class PartSettingsPanel : MonoBehaviour
     public Text[] tickLabels;
     public RectTransform[] tickLines;
     public RectTransform tickArea;
-    public Text hint;
-    public Text status;
+    public StatChips status;
+    [Tooltip("On the slider; explains what the levels do.")]
+    public HoverTip sliderTip;
 
     [Header("Fuel (engines)")]
     public GameObject fuelBox;
     public RectTransform fuelFill;
     public Text fuelText;
-    [Tooltip("The word over the percentage: FUEL, or CHARGE on an electric engine.")]
-    public Text fuelName;
+    [Tooltip("A fuel drop, or a battery on an electric engine.")]
+    public Image fuelIcon;
     public Button closeButton;
     [Tooltip("Opens the engine's slots: fuel canisters, or cells in an electric engine.")]
     public Button batteriesButton;
+    public Text batteriesText;
+    public Image batteriesIcon;
 
     private VehiclePart part;
     private float lastSent = -10f;
@@ -96,16 +99,12 @@ public class PartSettingsPanel : MonoBehaviour
         title.text = name;
         icon.sprite = p.definition != null ? p.definition.icon : null;
         icon.enabled = icon.sprite != null;
-        hint.text = p is EngineBlock ? "Drag to adjust engine power" : "Drag to adjust stiffness";
+        sliderTip.text = p is EngineBlock ? "Drag to set the engine's power" : "Drag to set the stiffness. Higher is stiffer, 5 is the default.";
         fuelBox.SetActive(p is EngineBlock);
         bool electric = p is ElectricEngineBlock;
-        if (fuelName != null) fuelName.text = electric ? "Charge" : "Fuel";
-        if (batteriesButton != null)
-        {
-            batteriesButton.gameObject.SetActive(p is EngineBlock);
-            Text word = batteriesButton.GetComponentInChildren<Text>(true);
-            if (word != null) word.text = electric ? "Cells" : "Fuel cans";
-        }
+        fuelIcon.sprite = StatIcons.Of(electric ? Stat.Battery : Stat.Fuel);
+        batteriesText.text = electric ? "Cells" : "Cans";
+        StatChip.Centre(batteriesIcon, batteriesText, StatIcons.Of(electric ? Stat.Cell : Stat.Canister), 4f);
 
         slider.minValue = min;
         slider.maxValue = max;
@@ -157,7 +156,7 @@ public class PartSettingsPanel : MonoBehaviour
         level.text = LevelText(l);
     }
 
-    private string LevelText(int l) => part is EngineBlock && l == 0 ? "Off" : $"Level {l}";
+    private string LevelText(int l) => part is not EngineBlock ? $"Stiffness {l}" : l == 0 ? "Off" : $"Power {l}";
 
     private void Update()
     {
@@ -174,18 +173,17 @@ public class PartSettingsPanel : MonoBehaviour
             level.text = LevelText(Current());
         }
 
+        status.Begin();
         if (part is EngineBlock e)
         {
             fuelFill.anchorMax = new Vector2(1f, e.InternalFuel01);
             fuelText.text = $"{Mathf.RoundToInt(e.InternalFuel01 * 100f)}%";
-            status.text = e.IsOff ? "Off"
-                        : !e.ControlsAllow ? "Waiting for its switch"
-                        : !e.HasFuel && e.internalFuel <= 0f ? (e.BurnsFluid ? "Out of fuel" : "Out of charged cells")
-                        : (e.HasDriverSeat ? "Driven by a seat, " : "Running by itself, ") + "on " + e.CurrentFuelName;
+            if (e.IsOff) status.Add(Stat.Power, "Off", "Raise the slider to turn it on");
+            else if (!e.ControlsAllow) status.Add(Stat.Switch, "Off", "Waiting for its switch", Tone.Warn);
+            else if (e.HasDriverSeat) status.Add(Stat.Seat, "", "Driven from a seat", Tone.Good, StatIcons.Of(Stat.Check));
+            else status.Add(Stat.Run, "", "Runs by itself", Tone.Good);
+            ContainerUI.AddSource(status, e);
         }
-        else if (part is SuspensionBlock)
-        {
-            status.text = "Higher is stiffer. 5 is the default.";
-        }
+        status.End();
     }
 }

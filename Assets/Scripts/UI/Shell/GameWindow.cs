@@ -3,9 +3,9 @@
 //
 //   ENTERING A WORLD  The world loads behind a full-screen loading screen, which
 //                     then fades onto the running game.
-//   LAPTOP            The full-screen game shrinks into a framed, slightly darker
-//                     window with the laptop's top bar and dock around it. Closing
-//                     the laptop (or a click on the game) zooms back.
+//   LAPTOP            The full-screen game shrinks into a wooden frame on a desk,
+//                     with the clock and battery above and the app buttons below.
+//                     Closing the laptop (or a click on the game) zooms back.
 //
 // HOW THE GAME GETS INTO THE WINDOW
 // It isn't a screenshot or a render texture. Every game camera's viewport
@@ -34,8 +34,7 @@ namespace FarmOS.Shell
         public DesktopShell desktop;
         public RectTransform frame;            // stretch-anchored; offsets = inset
         public CanvasGroup frameGroup;
-        public RectTransform header;
-        public CanvasGroup headerGroup;
+        public CanvasGroup borderGroup;        // the wooden frame and the world's name
         public Text titleText;
         public RectTransform viewport;         // where the game is rendered
         public Image viewportDim;              // "a little darker" when framed; click = back to game
@@ -50,14 +49,13 @@ namespace FarmOS.Shell
         public Text worldLabel;
 
         [Header("Geometry (px at 1920×1080: left, bottom, right, top)")]
-        public Vector4 framedInset  = new Vector4(28f, 96f, 28f, 44f);
-        public float headerHeight = 36f;
+        public Vector4 framedInset  = new Vector4(44f, 140f, 44f, 106f);
 
         [Header("Feel")]
         public float revealSeconds = 0.35f;
         public float zoomSeconds = 0.5f;
-        [Range(0f, 1f)] public float framedDim = 0.3f;
-        public Color backdropColor = new Color(0.05f, 0.07f, 0.065f, 1f);
+        [Range(0f, 1f)] public float framedDim = 0.15f;
+        public Color backdropColor = new Color(0.498f, 0.302f, 0.161f, 1f);
 
         public State Current { get; private set; } = State.Hidden;
 
@@ -250,29 +248,26 @@ namespace FarmOS.Shell
         //  Animation helpers
         // ══════════════════════════════════════════════════════════════════
 
-        private IEnumerator Zoom(Vector4 fromInset, Vector4 toInset, float fromHeader, float toHeader,
+        private IEnumerator Zoom(Vector4 fromInset, Vector4 toInset, float fromBorder, float toBorder,
                                  float fromDim, float toDim, float fromChrome, float toChrome)
         {
             yield return ShellAnim.Tween(zoomSeconds, k =>
             {
-                SetGeometry(Vector4.LerpUnclamped(fromInset, toInset, k), Mathf.Lerp(fromHeader, toHeader, k));
+                SetGeometry(Vector4.LerpUnclamped(fromInset, toInset, k), Mathf.Lerp(fromBorder, toBorder, k));
                 viewportDim.color = new Color(0f, 0f, 0f, Mathf.Lerp(fromDim, toDim, k));
                 desktop.SetChromeAlpha(Mathf.Lerp(fromChrome, toChrome, k));
                 if (framedViewport) ApplyViewportToCameras();
             }, ShellAnim.EaseInOut);
         }
 
-        private void SetGeometry(Vector4 inset, float headerT)
+        private void SetGeometry(Vector4 inset, float border)
         {
             frame.offsetMin = new Vector2(inset.x, inset.y);
             frame.offsetMax = new Vector2(-inset.z, -inset.w);
-            float h = headerHeight * Mathf.Clamp01(headerT);
-            header.offsetMin = new Vector2(0f, -h);
-            viewport.offsetMax = new Vector2(0f, -h);
-            headerGroup.alpha = Mathf.Clamp01(headerT);
+            borderGroup.alpha = Mathf.Clamp01(border);
         }
 
-        /// <summary>Invisible AND click-through, so the hidden header can't block the desktop.</summary>
+        /// <summary>Invisible AND click-through, so the hidden frame can't block anything.</summary>
         private void HideFrame()
         {
             frameGroup.alpha = 0f;

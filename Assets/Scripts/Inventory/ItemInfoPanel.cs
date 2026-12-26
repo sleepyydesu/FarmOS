@@ -22,7 +22,7 @@ public class ItemInfoPanel : MonoBehaviour
     public Image categoryTag;
     public Text  categoryText;
     public Text  bodyText;
-    public Text  statsText;
+    public StatChips stats;
 
     private ItemDefinition shown;
     private int shownAmount;
@@ -79,35 +79,29 @@ public class ItemInfoPanel : MonoBehaviour
         categoryText.text = item.category.ToString();
         categoryTag.color = new Color(accent.r * 0.55f, accent.g * 0.55f, accent.b * 0.55f, 1f);
         bodyText.text = string.IsNullOrWhiteSpace(item.description) ? "No description yet." : item.description;
-        statsText.text = BuildStats(item, stack, creative);
+        ShowStats(item, stack, creative);
     }
 
     /// <summary>
     /// The properties worth knowing before you place the thing. A line that does not
     /// apply is left out: "Durability 0" reads as broken, not as not-applicable.
     /// </summary>
-    private static string BuildStats(ItemDefinition item, ItemStack stack, bool creative)
+    private void ShowStats(ItemDefinition item, ItemStack stack, bool creative)
     {
-        var sb = new System.Text.StringBuilder();
-        void Line(string name, string value)
-        {
-            if (sb.Length > 0) sb.Append('\n');
-            sb.Append("<color=#7A5230>").Append(name).Append("</color>  ").Append(value);
-        }
-
-        Line("Stack", creative ? $"up to {item.MaxStack}" : $"{stack.amount} of {item.MaxStack}");
-        Line("Weight", $"{item.EffectiveWeight:0.##} kg");
+        stats.Begin();
+        stats.Add(Stat.Stack, creative ? item.MaxStack.ToString() : $"{stack.amount} / {item.MaxStack}", "Stack size");
+        stats.Add(Stat.Weight, $"{item.EffectiveWeight:0.##} kg", "Weight");
 
         int dur = item.EffectiveDurability;
-        if (dur > 0) Line("Durability", dur.ToString());
-        else if (item.IsBlock && item.blockDurability == 0) Line("Durability", "can't break");
+        if (dur > 0) stats.Add(Stat.Shield, dur.ToString(), "Durability");
+        else if (item.IsBlock && item.blockDurability == 0) stats.Add(Stat.Shield, "Unbreakable", "Durability");
 
         float buoy = item.Buoyancy;
-        if (buoy > 0f) Line("Buoyancy", buoy >= 1f ? "floats" : $"{buoy * 100f:0}%");
-        if (item.axeTier > 0) Line("Axe tier", item.axeTier.ToString());
+        if (buoy > 0f) stats.Add(Stat.Float, $"{Mathf.Min(1f, buoy) * 100f:0}%", "How well it floats");
+        if (item.axeTier > 0) stats.Add(Stat.Axe, item.axeTier.ToString(), "Axe tier");
 
         BackpackTier? grants = BackpackUpgrades.TierGrantedBy(item);
-        if (grants != null) Line("Backpack", $"{BackpackUpgrades.SlotsFor(grants.Value)} slots");
-        return sb.ToString();
+        if (grants != null) stats.Add(Stat.Backpack, $"{BackpackUpgrades.SlotsFor(grants.Value)}", "Backpack slots");
+        stats.End();
     }
 }

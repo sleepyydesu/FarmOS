@@ -79,14 +79,14 @@ public class ContainerUI : MonoBehaviour
     private readonly List<InventorySlotUI> playerSlots = new();
 
     // Drone info (only shown when the window is a drone's cargo hold)
-    private const float InfoH = 92f;   // three lines
+    private const float InfoH = 98f;      // two rows of read-outs, for a drone that is out
+    private const float InfoRowH = 54f;   // one row
     private FarmOS.DroneController drone;
     /// <summary>The window is a Battery or an engine: the info lines are about its cells or fuel.</summary>
     private VehiclePart supply;
 
     // Battery (its own layout instead of the grid: Resources/UI/BatteryPanel.prefab)
     private const float BatteryPanelH = 300f;
-    private const float BatteryInfoH = 62f;   // two lines instead of three
     private BatteryPanel batteryPanel;
     private readonly List<InventorySlotUI> batterySlots = new();
     private readonly int[] batteryFull = new int[BatteryBlock.Columns];
@@ -155,7 +155,7 @@ public class ContainerUI : MonoBehaviour
         EnsureBatteryPanel();
 
         float podH = pod != null ? PodRowH : 0f;
-        float infoH = supply is BatteryBlock ? BatteryInfoH : drone != null || supply != null ? InfoH : 0f;
+        float infoH = supply != null ? InfoRowH : drone != null ? (pod != null ? InfoRowH : InfoH) : 0f;
         extraH = podH + infoH;
         view.podRow.gameObject.SetActive(pod != null);
         view.info.gameObject.SetActive(infoH > 0f);
@@ -298,26 +298,27 @@ public class ContainerUI : MonoBehaviour
 
         bool has = !pod.IsEmpty;
         ItemDefinition droneItem = FarmOS.ChargingDock.DroneItem();
-        view.podSlotIcon.enabled = has && droneItem != null && droneItem.icon != null;
+        view.podSlotIcon.enabled = droneItem != null && droneItem.icon != null;
         if (view.podSlotIcon.enabled) view.podSlotIcon.sprite = droneItem.icon;
-        view.podSlotHint.text = has ? "" : "Empty";
+        view.podSlotIcon.color = new Color(1f, 1f, 1f, has ? 1f : 0.28f);   // a ghost of what goes in
 
         view.nameField.interactable = has && drone != null && drone.IsOwnedByLocal;
         if (!view.nameField.isFocused) view.nameField.text = has && drone != null ? drone.droneName : "";
         ((Text)view.nameField.placeholder).text = has ? "Name this drone" : "No drone inside";
         view.pickUpButton.gameObject.SetActive(!has);
 
-        string port = pod.PortTargetName();
-        string line;
-        if (!string.IsNullOrEmpty(podMessage) && Time.unscaledTime < podMessageUntil)
-            line = $"<color=#A82A17>{podMessage}</color>";
-        else if (has)
-            line = (port != null ? $"<color=#7A5230>Port</color>  {port} connected" : "<color=#7A5230>Port</color>  <color=#8F4A00>nothing connected</color> · put a chest or item pipe on the blue port")
-                 + $"\n<color=#7A5230>Power</color>  {pod.PowerLine()}";
-        else
-            line = (port != null ? $"<color=#7A5230>Port</color>  {port} connected" : "<color=#7A5230>Port</color>  nothing connected")
-                 + $"\n<color=#7A5230>Power</color>  {pod.PowerLine()}";
-        view.podStatus.text = line;
+        bool message = !string.IsNullOrEmpty(podMessage) && Time.unscaledTime < podMessageUntil;
+        view.podStatus.text = message ? podMessage : "";
+        StatChips row = view.podChips;
+        row.Begin();
+        if (!message)
+        {
+            string port = pod.PortTargetName();
+            if (port == null) row.Add(Stat.Unplugged, "", "Nothing on the blue port. Put a chest or an item pipe there.", Tone.Warn, StatIcons.Of(Stat.Chest));
+            else row.Add(Stat.Check, "", $"{port} connected to the blue port", Tone.Good, StatIcons.Of(pod.PortContainer() != null ? Stat.Chest : Stat.Pipe));
+            if (pod.Block != null) PowerChips.AddNetwork(row, pod.Block);
+        }
+        row.End();
     }
 
     /// <summary>The drone read-out above its cargo grid. Battery and script are only known to the owner.</summary>
@@ -327,33 +328,49 @@ public class ContainerUI : MonoBehaviour
         if (supply != null) { RefreshSupplyInfo(); return; }
         if (drone == null) return;
 
-        bool mine = drone.IsOwnedByLocal;
-        string battery = mine
-            ? $"{drone.Energy:0.#} / {drone.MaxEnergy:0}" + (drone.IsCharging ? "  (charging)" : drone.IsHome ? "  (in its pod)" : "")
-            : "—";
+        StatChips row = view.infoChips;
+        row.Begin();
+        if (!drone.IsOwnedByLocal) row.Add(Stat.Cross, "Not yours", "This drone belongs to another player", Tone.Bad);
+        else
+        {
+            float left = drone.MaxEnergy > 0f ? drone.Energy / drone.MaxEnergy : 0f;
+            row.Add(drone.IsCharging ? Stat.Charging : Stat.Battery, $"{drone.Energy:0.#} / {drone.MaxEnergy:0}",
+                    drone.IsCharging ? "Battery, charging" : "Battery", drone.IsCharging ? Tone.Good : left <= 0.2f ? Tone.Bad : Tone.Plain);
 
-        string status;
-        if (!mine) status = "Belongs to another player";
-        else if (drone.IsRunning) status = $"Running {drone.RunningFileName}";
-        else if (drone.State == FarmOS.Scripting.ScriptState.Failed) status = "Stopped with an error";
-        else if (drone.State == FarmOS.Scripting.ScriptState.Finished) status = $"Finished {drone.RunningFileName}";
-        else status = "Idle, no script running";
-
-        Vector3 p = drone.RelativePosition;
-        Vector2Int tile = FarmGrid.WorldToTile(drone.transform.position);
+            if (drone.IsRunning) row.Add(Stat.Run, drone.RunningFileName, "Running this script", Tone.Good);
+            else if (drone.State == FarmOS.Scripting.ScriptState.Failed) row.Add(Stat.Warning, drone.RunningFileName, "Its script stopped with an error", Tone.Bad);
+            else if (drone.State == FarmOS.Scripting.ScriptState.Finished) row.Add(Stat.Check, drone.RunningFileName, "Finished this script");
+            else row.Add(Stat.Sleep, "", "No script running");
+        }
 
         int items = 0, used = 0;
         foreach (var s in contents.Values) if (s?.item != null) { items += s.amount; used++; }
+        row.Add(Stat.Box, $"{used} / {DroneCargo.Slots}", $"Cargo slots in use, {items} items in total", used >= DroneCargo.Slots ? Tone.Warn : Tone.Plain);
 
-        view.infoLeft.text =
-            $"<color=#7A5230>Battery</color>  {battery}\n" +
-            $"<color=#7A5230>Status</color>  {status}\n" +
-            $"<color=#7A5230>Below</color>  {drone.DescribeBelow(true)}";
+        if (!drone.IsHome)
+        {
+            Vector3 p = drone.RelativePosition;
+            row.Add(Stat.Pin, $"{p.x:0.#}, {p.y:0.#}, {p.z:0.#}", "Position, counted from its pod");
+        }
+        Vector2Int at = FarmGrid.WorldToTile(drone.transform.position);
+        row.Add(Stat.Tile, $"{at.x}, {at.y}", "Farm tile it is over");
 
-        view.infoRight.text =
-            $"<color=#7A5230>Position</color>  {p.x:0.#}, {p.y:0.#}, {p.z:0.#}  (from its pod)\n" +
-            $"<color=#7A5230>Farm tile</color>  {tile.x}, {tile.y}\n" +
-            $"<color=#7A5230>Cargo</color>  {items} items · {used}/{DroneCargo.Slots} slots";
+        string below = drone.DescribeBelow(true, out FarmTileNet? tile);
+        if (tile is FarmTileNet t)
+        {
+            CropDefinition crop = FarmManager.CropById(t.crop);
+            if (crop != null)
+            {
+                bool ripe = t.stage >= crop.RipeStage;
+                row.Add(Stat.Eye, $"{crop.cropName}  {t.stage + 1} / {crop.stages}", ripe ? "Below it, ripe and ready to harvest" : "Below it, still growing",
+                        ripe ? Tone.Good : Tone.Plain, ripe ? StatIcons.Of(Stat.Check) : null);
+            }
+            else row.Add(Stat.Eye, "Tilled", "Below: tilled soil with nothing planted");
+            row.Add(Stat.Drop, t.wet ? "Wet" : "Dry", "Is the soil below watered?", t.wet ? Tone.Good : Tone.Warn);
+        }
+        else if (drone.IsHome) row.Add(Stat.Eye, "", "In its pod", Tone.Plain, StatIcons.Of(Stat.Drone));
+        else row.Add(Stat.Eye, below, "What is right below it");
+        row.End();
     }
 
     // ── Battery and engines ───────────────────────────────────────────────────
@@ -399,27 +416,56 @@ public class ContainerUI : MonoBehaviour
         batteryPanel.Show(batteryFull, batteryInUse, AmountAt(0));
     }
 
-    /// <summary>The two info columns under the title. Counts come from the snapshot, the rest from the mirrored state.</summary>
+    /// <summary>The read-outs under the title. Counts come from the snapshot, the rest from the mirrored state.</summary>
     private void RefreshSupplyInfo()
     {
+        StatChips row = view.infoChips;
+        row.Begin();
         if (supply is BatteryBlock battery)
         {
             PowerLink p = battery.Power;
-            string now = p.watts < -0.5f ? $"<color=#2F6B14>Charging with {-p.watts:0} W</color>"
-                       : p.watts > 0.5f ? $"<color=#8F4A00>Giving {p.watts:0} W</color>"
-                       : p.level >= 0.999f ? "Full" : "Idle";
-            view.infoLeft.text = $"<color=#7A5230>Now</color>  {now}\n<color=#7A5230>Charged</color>  {p.level * 100f:0.#}% of 100 cells";
-            view.infoRight.text = PartMenuUI.NetworkLine(battery);
-        }
-        else if (supply is ElectricEngineBlock electric)
-        {
-            view.infoLeft.text = $"<color=#7A5230>Charged</color>  {AmountAt(0)}\n<color=#7A5230>In engine</color>  {batteryInUse[0] * 100f:0}% of a cell\n<color=#7A5230>Runs on</color>  {electric.CurrentFuelName}";
-            view.infoRight.text = $"Holds {CellStore.CellsPerColumn} cells. A charged cell turns empty when the\nengine opens it, and the engine keeps its energy.\nWired to a Battery, it uses that first.";
+            row.Add(Stat.Battery, $"{p.level * 100f:0.#}%", "How full all 100 cells are together", p.level <= 0.1f ? Tone.Bad : Tone.Plain);
+            if (p.watts < -0.5f) row.Add(Stat.Charging, $"+{-p.watts:0} W", "Charging with the power nobody else needs", Tone.Good);
+            else if (p.watts > 0.5f) row.Add(Stat.Bolt, $"-{p.watts:0} W", "Giving power to the machines", Tone.Warn);
+            else if (p.level >= 0.999f) row.Add(Stat.Check, "Full", "Every cell is charged", Tone.Good);
+            else row.Add(Stat.Sleep, "", "Not charging and not giving power");
+            PowerChips.AddNetwork(row, battery);
         }
         else if (supply is EngineBlock engine)
         {
-            view.infoLeft.text = $"<color=#7A5230>Canisters</color>  {AmountAt(0)} / {CanisterStore.Max}\n<color=#7A5230>Own tank</color>  {engine.InternalFuel01 * 100f:0}%\n<color=#7A5230>Runs on</color>  {engine.CurrentFuelName}";
-            view.infoRight.text = "Put Fuel Canisters in. The engine opens the\nnext one when its own tank runs dry.\nWired to a Fluid Tank, it uses that first.";
+            bool electric = supply is ElectricEngineBlock;
+            if (electric)
+            {
+                row.Add(Stat.Cell, $"{AmountAt(0)} / {CellStore.CellsPerColumn}", "Charged cells. The engine empties one when it opens it, and keeps the energy.");
+                row.Add(Stat.Battery, $"{batteryInUse[0] * 100f:0}%", "Left of the cell in use");
+            }
+            else
+            {
+                row.Add(Stat.Canister, $"{AmountAt(0)} / {CanisterStore.Max}", "Fuel Canisters. The engine opens the next one when its own tank is dry.");
+                row.Add(Stat.Fuel, $"{engine.InternalFuel01 * 100f:0}%", "The engine's own tank");
+            }
+            AddSource(row, engine);
+        }
+        row.End();
+    }
+
+    /// <summary>What an engine runs on right now: "tank > engine".</summary>
+    public static void AddSource(StatChips row, EngineBlock engine)
+    {
+        bool electric = engine is ElectricEngineBlock;
+        Sprite me = engine.definition != null ? engine.definition.icon : null;
+        switch (engine.Source)
+        {
+            case EngineBlock.FuelSource.Wired:
+                row.Add(electric ? Stat.BatteryBox : Stat.Tank, ">", electric ? "Runs on the wired Battery" : $"Runs on {engine.CurrentFuelName} from the wired tank", Tone.Good, me);
+                break;
+            case EngineBlock.FuelSource.Own:
+                row.Add(electric ? Stat.Cell : Stat.Canister, ">", electric ? "Runs on its own cells. Wire it to a Battery to use that first." : "Runs on its own fuel. Wire it to a Fluid Tank to use that first.", Tone.Good, me);
+                break;
+            default:
+                row.Add(Stat.Warning, "", electric ? "Out of charged cells. Put some in or wire it to a Battery." : "Out of fuel. Put Fuel Canisters in or wire it to a Fluid Tank.", Tone.Bad,
+                        StatIcons.Of(electric ? Stat.Cell : Stat.Canister));
+                break;
         }
     }
 

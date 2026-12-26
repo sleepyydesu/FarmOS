@@ -98,7 +98,10 @@ public class BlockHealth : NetworkBehaviour
         GameObject prop = item.heldPrefab != null ? item.heldPrefab : item.blockPrefab;
         if (prop == null) return;
 
-        GameObject drop = Instantiate(prop, transform.position + Vector3.up * 0.4f, Random.rotation);
+        // A tower topples over: it starts leaning far enough not to right itself.
+        Vector3 hinge = Quaternion.Euler(0f, Random.value * 360f, 0f) * Vector3.right;
+        Quaternion rotation = block.CellsAbove > 0 ? Quaternion.AngleAxis(25f, hinge) * transform.rotation : Random.rotation;
+        GameObject drop = Instantiate(prop, transform.position + Vector3.up * 0.4f, rotation);
         if (!drop.TryGetComponent<Rigidbody>(out var rb)) rb = drop.AddComponent<Rigidbody>();
         rb.AddForce(Vector3.up * 2f + Random.insideUnitSphere, ForceMode.VelocityChange);
 

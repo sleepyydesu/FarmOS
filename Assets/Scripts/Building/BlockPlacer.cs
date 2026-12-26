@@ -87,6 +87,11 @@ public class BlockPlacer : NetworkBehaviour
             Construct host = target;
             Vector3Int hostCell = cell;
 
+            // Clear of towers, and room above for a tall block.
+            Vector3 world = host != null ? host.CellToWorld(cell) : GridSnap.GridToWorld(cell);
+            Quaternion worldRot = host != null ? host.transform.rotation * localRotation : localRotation;
+            if (!Headroom.Fits(prefab, world, worldRot)) continue;
+
             // Open terrain: join whatever static construct we are touching, or
             // start a new one. This is where a base is born.
             if (host == null)

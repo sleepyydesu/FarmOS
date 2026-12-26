@@ -3,14 +3,14 @@
 //
 // Generates Assets/Resources/UI/OSShell.prefab: boot and sign-in, main menu, its
 // boards (Worlds, New world, Play together, Settings), the loading screen, the
-// pause board and the laptop. After that, everything is edited in prefab mode like
+// pause board and the laptop's screen. The laptop's apps are separate prefabs:
+// FarmOS ▸ UI ▸ Build Laptop Apps. After that, everything is edited in prefab mode like
 // any hand-made UI; this builder is only for starting over.
 //
 // Running it again REPLACES the prefab, so it asks first.
 //
-// TWO LOOKS. Everything is the cartoon farm look (wood boards, paper, chunky
-// buttons; art in Assets/Art/UI/Farm) except the laptop's top bar, dock and
-// framed game, which are still the plain dark ones.
+// Everything is the cartoon farm look: wood boards, paper, chunky buttons. The art
+// is in Assets/Art/UI/Farm.
 using System.IO;
 using FarmOS.OS;
 using FarmOS.Shell;
@@ -27,7 +27,7 @@ public static class OSShellBuilder
 
     // ── Farm look ───────────────────────────────────────────────────────────
     internal static Font title, body;
-    internal static Sprite farm, wood, paper, paperRow, field, pill, track, fill, rope, codeBox;
+    internal static Sprite farm, wood, paper, paperRow, field, pill, track, fill, fillRed, rope, codeBox, frameArt, deskArt;
 
     internal static readonly Color Ink      = FarmUI.Hex("#4A2A14");
     internal static readonly Color InkSoft  = FarmUI.Hex("#7A5230");
@@ -39,13 +39,8 @@ public static class OSShellBuilder
     internal static readonly Color Shade    = new Color(0.15f, 0.086f, 0.04f, 0.5f);
     internal static readonly Color DropEdge = new Color(0.157f, 0.078f, 0.031f, 0.34f);
 
-    // ── Laptop look ─────────────────────────────────────────────────────────
-    internal static Sprite r2, r6, r10, r14, circle, noBatteryIcon;
-    internal static readonly Color TopBarBg    = new Color(0f, 0f, 0f, 0.92f);
-    internal static readonly Color DockBg      = new Color(0.07f, 0.08f, 0.08f, 0.78f);
-    internal static readonly Color WindowBg    = FarmUI.Hex("#242729");
-    internal static readonly Color HeaderBg    = FarmUI.Hex("#2B2E30");
-    internal static readonly Color TextMain    = FarmUI.Hex("#EDEFF0");
+    // Plain shapes
+    internal static Sprite r2, r6, r14, circle;
 
     [MenuItem("FarmOS/UI/Build OS Shell")]
     private static void BuildFromMenu() => Build(confirmReplace: true);
@@ -64,7 +59,6 @@ public static class OSShellBuilder
         var os = rootGo.AddComponent<OSShell>();
         os.desktop = BuildDesktop(rootGo.transform);
         os.boot = BuildBoot(rootGo.transform);           // after desktop = drawn on top
-        os.noBatteryIcon = noBatteryIcon;
         os.boot.gameObject.SetActive(false);             // switched on by BootScreen.RunBoot
 
         PrefabUtility.SaveAsPrefabAsset(rootGo, ShellPrefabFile);
@@ -238,10 +232,10 @@ public static class OSShellBuilder
         BuildMenuScreen(rt, desk);
         desk.gameWindow = BuildGameWindow(rt, desk);
 
-        // Laptop: app windows, dock, top bar.
+        // Laptop: apps, their buttons, and the clock and battery on top.
         RectTransform windows = Stretch(R("Windows", rt));
-        windows.offsetMin = new Vector2(0f, 84f);    // above the dock
-        windows.offsetMax = new Vector2(0f, -32f);   // below the top bar
+        windows.offsetMin = new Vector2(0f, 132f);   // above the app buttons
+        windows.offsetMax = new Vector2(0f, -96f);   // below the clock and battery
         desk.windowLayer = windows;
         desk.windowLayerGroup = windows.gameObject.AddComponent<CanvasGroup>();
         BuildDock(rt, desk);
@@ -362,22 +356,41 @@ public static class OSShellBuilder
         gw.frameGroup.alpha = 0f;
         gw.frameGroup.blocksRaycasts = false;
 
-        RectTransform header = TopStrip(frame, "HeaderBar", gw.headerHeight);
-        Elevate(Img(header, HeaderBg, r14, raycast: true, onSelf: true).gameObject);
-        RectTransform square = R("SquareBottom", header);
-        square.anchorMin = Vector2.zero; square.anchorMax = new Vector2(1f, 0f); square.pivot = new Vector2(0.5f, 0f);
-        square.offsetMin = Vector2.zero; square.offsetMax = new Vector2(0f, 14f);
-        Img(square, HeaderBg, null, onSelf: true);
-        gw.header = header;
-        gw.headerGroup = header.gameObject.AddComponent<CanvasGroup>();
-        gw.titleText = Txt(header, "Title", "World", 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(gw.titleText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(600f, 24f));
+        // The desk around the game. The strips hang off the frame's edges, so they slide
+        // in from outside the screen as the game shrinks.
+        const float Out = 400f;
+        void Desk(string name, Vector2 min, Vector2 max, Vector2 offMin, Vector2 offMax)
+        {
+            RectTransform d = R(name, frame);
+            d.anchorMin = min; d.anchorMax = max;
+            d.offsetMin = offMin; d.offsetMax = offMax;
+            Img(d, Color.white, deskArt, raycast: true, onSelf: true).type = Image.Type.Tiled;
+        }
+        Desk("Desk Top", new Vector2(0f, 1f), Vector2.one, new Vector2(-Out, 0f), new Vector2(Out, 288f));
+        Desk("Desk Bottom", Vector2.zero, new Vector2(1f, 0f), new Vector2(-Out, -288f), new Vector2(Out, 0f));
+        Desk("Desk Left", Vector2.zero, new Vector2(0f, 1f), new Vector2(-Out, 0f), Vector2.zero);
+        Desk("Desk Right", new Vector2(1f, 0f), Vector2.one, Vector2.zero, new Vector2(Out, 0f));
 
         RectTransform viewport = Stretch(R("Viewport", frame));
         gw.viewport = viewport;
         gw.viewportDim = Img(viewport, new Color(0f, 0f, 0f, 0f), null, onSelf: true);
         gw.viewportButton = viewport.gameObject.AddComponent<Button>();
         gw.viewportButton.transition = Selectable.Transition.None;
+
+        // Wooden frame, with the world's name on a sign.
+        RectTransform border = Stretch(R("Border", frame), -22f);
+        gw.borderGroup = border.gameObject.AddComponent<CanvasGroup>();
+        gw.borderGroup.alpha = 0f;
+        gw.borderGroup.blocksRaycasts = false;
+        Image ring = Img(Stretch(R("Wood", border)), Color.white, frameArt, onSelf: true);
+        ring.fillCenter = false;
+        Drop(ring.gameObject, 8f);
+        RectTransform sign = Place(R("World Sign", border), new Vector2(0.5f, 1f), new Vector2(0f, 62f), new Vector2(480f, 78f));
+        Board(sign);
+        gw.titleText = Title(sign, "Title", "Green Valley", 36, 4f, Color.white);
+        Stretch(gw.titleText.rectTransform);
+        gw.titleText.rectTransform.offsetMin = new Vector2(26f, 14f); gw.titleText.rectTransform.offsetMax = new Vector2(-26f, -6f);
+        FitText(gw.titleText, 18);
 
         // Loading screen
         RectTransform loading = Stretch(R("Loading", viewport));
@@ -400,101 +413,64 @@ public static class OSShellBuilder
         return gw;
     }
 
-    // ── Laptop: top bar and dock ────────────────────────────────────────────
+    // ── Laptop: clock, battery and app buttons ──────────────────────────────
 
     internal static void BuildTopBar(Transform parent, DesktopShell desk)
     {
-        RectTransform bar = TopStrip(parent, "TopBar", 32f);
-        Img(bar, TopBarBg, null, raycast: true, onSelf: true);
+        RectTransform bar = TopStrip(parent, "TopBar", 84f);
         desk.topBarGroup = bar.gameObject.AddComponent<CanvasGroup>();
 
-        Text brand = Txt(bar, "Brand", LogoRichText(), 15, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
-        Place(brand.rectTransform, new Vector2(0f, 0.5f), new Vector2(16f, 0f), new Vector2(160f, 24f));
-        desk.clockText = Txt(bar, "Clock", "Dec 7  22:18", 15, TextMain, TextAnchor.MiddleCenter, FontStyle.Bold);
-        Place(desk.clockText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(240f, 24f));
-        BuildBattery(bar, desk);
+        Text brand = Title(bar, "Brand", "FarmOS", 50, 5f, Gold, TextAnchor.MiddleLeft);
+        Place(brand.rectTransform, new Vector2(0f, 1f), new Vector2(36f, -8f), new Vector2(240f, 64f));
+
+        desk.backButton = Chunky(bar, "Back", "Back to game", "Orange", 28, small: true);
+        Place((RectTransform)desk.backButton.transform, Vector2.one, new Vector2(-30f, -10f), new Vector2(236f, 60f));
+
+        RectTransform clock = Place(R("Clock", bar), Vector2.one, new Vector2(-282f, -8f), new Vector2(168f, 66f));
+        Board(clock);
+        desk.sunIcon = Icon("Sun"); desk.moonIcon = Icon("Moon");
+        desk.clockIcon = Img(Place(R("Icon", clock), new Vector2(0f, 0.5f), new Vector2(18f, 3f), new Vector2(38f, 38f)), Color.white, desk.sunIcon, onSelf: true);
+        desk.clockText = Title(clock, "Time", "14:20", 30, 3.2f, Color.white);
+        Stretch(desk.clockText.rectTransform).offsetMin = new Vector2(56f, 6f);
+
+        // Battery: a bar with a nub.
+        RectTransform cell = Place(R("Battery", bar), Vector2.one, new Vector2(-476f, -12f), new Vector2(196f, 54f));
+        RectTransform nub = Place(R("Nub", cell), new Vector2(1f, 0.5f), new Vector2(9f, 0f), new Vector2(16f, 24f));
+        Img(nub, Ink, r6, onSelf: true);
+        desk.batteryFill = Bar(cell, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(196f, 54f), out desk.batteryText);
+        desk.batteryText.fontSize = 24;
+        desk.batteryText.rectTransform.offsetMin = new Vector2(0f, 2f);
+        desk.batteryFillImage = desk.batteryFill.GetComponent<Image>();
+        desk.batteryFine = fill; desk.batteryLow = fillRed;
         bar.gameObject.SetActive(false);
     }
 
     internal static void BuildDock(Transform parent, DesktopShell desk)
     {
-        RectTransform dock = NewDock(parent, "Dock");
+        RectTransform dock = Place(R("Apps", parent), new Vector2(0.5f, 0f), new Vector2(0f, 16f), new Vector2(996f, 104f));
+        Board(dock);
         desk.gameDockGroup = dock.gameObject.AddComponent<CanvasGroup>();
-        desk.ideIcon      = DockIcon(dock, "FarmIDE", "</>", out desk.ideIndicator, 18);
-        desk.browserIcon  = DockIcon(dock, "FarmNet Browser", "NET", out desk.browserIndicator, 16);
-        desk.upgradesIcon = DockIcon(dock, "Upgrades", "▲", out desk.upgradesIndicator);
-        desk.terminalIcon = DockIcon(dock, "Terminal", ">_", out desk.terminalIndicator, 18);
+        desk.ideIcon      = AppButton(dock, 0, "Code",     "Code",    "Blue",   out desk.ideIndicator);
+        desk.browserIcon  = AppButton(dock, 1, "Manual",   "Book",    "Green",  out desk.browserIndicator);
+        desk.upgradesIcon = AppButton(dock, 2, "Upgrades", "Upgrade", "Orange", out desk.upgradesIndicator);
+        desk.terminalIcon = AppButton(dock, 3, "Terminal", "Prompt",  "Cream",  out desk.terminalIndicator);
         dock.gameObject.SetActive(false);
     }
 
-    /// <summary>macOS-style battery: "87%" then an outlined cell with a fill and a nub.</summary>
-    internal static void BuildBattery(Transform bar, DesktopShell desk)
+    private static Button AppButton(Transform dock, int i, string label, string icon, string colour, out GameObject openMark)
     {
-        RectTransform root = Place(R("Battery", bar), new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(160f, 24f));
+        Button b = Chunky(dock, label, label, colour, 30, small: true, inset: 80f);
+        Place((RectTransform)b.transform, new Vector2(0f, 0.5f), new Vector2(20f + i * 241f, 3f), new Vector2(233f, 68f));
+        ButtonIcon(b, icon, 22f, 46f, 4f);
+        b.transform.Find("Icon").GetComponent<Image>().preserveAspect = true;
 
-        RectTransform body = Place(R("Body", root), new Vector2(1f, 0.5f), new Vector2(-4f, 0f), new Vector2(26f, 13f));
-        Img(body, TextMain, r2, onSelf: true);
-        RectTransform inner = Stretch(R("Inner", body), 1.5f);
-        Img(inner, Color.black, r2, onSelf: true);
-        RectTransform cell = Stretch(R("Cell", inner), 1.5f);
-        RectTransform fill = R("Fill", cell);
-        fill.anchorMin = Vector2.zero; fill.anchorMax = new Vector2(0.8f, 1f);
-        fill.offsetMin = fill.offsetMax = Vector2.zero;
-        desk.batteryFillImage = Img(fill, TextMain, null, onSelf: true);
-        desk.batteryFill = fill;
-
-        RectTransform nub = Place(R("Nub", root), new Vector2(1f, 0.5f), new Vector2(-1f, 0f), new Vector2(2.5f, 5f));
-        Img(nub, TextMain, null, onSelf: true);
-
-        desk.batteryText = Txt(root, "Percent", "80%", 13, TextMain, TextAnchor.MiddleRight);
-        Place(desk.batteryText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-38f, 0f), new Vector2(120f, 20f));
-    }
-
-    internal static RectTransform NewDock(Transform parent, string name)
-    {
-        RectTransform dock = Place(R(name, parent), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(200f, 72f));
-        Img(dock, DockBg, r14, raycast: true, onSelf: true);
-        var hlg = dock.gameObject.AddComponent<HorizontalLayoutGroup>();
-        hlg.padding = new RectOffset(10, 10, 10, 10);
-        hlg.spacing = 10f;
-        hlg.childAlignment = TextAnchor.MiddleCenter;
-        hlg.childControlWidth = hlg.childControlHeight = false;
-        hlg.childForceExpandWidth = hlg.childForceExpandHeight = false;
-        dock.gameObject.AddComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
-        return dock;
-    }
-
-    internal static Button DockIcon(Transform dock, string label, string glyph, out Graphic indicator, int glyphSize = 26)
-    {
-        Button btn = Ghost(dock, "App_" + label, glyph, glyphSize, TextMain, out Text g);
-        g.fontStyle = FontStyle.Bold;
-        ((RectTransform)btn.transform).sizeDelta = new Vector2(52f, 52f);
-        Img(btn.transform, new Color(1f, 1f, 1f, 0.06f), r10).transform.SetAsFirstSibling();   // resting tile
-        Stretch((RectTransform)btn.transform.GetChild(0));
-        g.transform.SetAsLastSibling();
-
-        // "Open" dot under the icon, like macOS.
-        RectTransform dot = R("Indicator", btn.transform);
-        dot.anchorMin = dot.anchorMax = new Vector2(0.5f, 0f);
-        dot.pivot = new Vector2(0.5f, 0.5f);
-        dot.anchoredPosition = new Vector2(0f, -5f);
-        dot.sizeDelta = new Vector2(5f, 5f);
-        Image dotImg = Img(dot, FarmUI.Accent, circle, onSelf: true);
-        dotImg.enabled = false;
-        indicator = dotImg;
-
-        // Name above the icon on hover.
-        RectTransform tip = R("Tooltip", btn.transform);
-        tip.anchorMin = tip.anchorMax = new Vector2(0.5f, 1f);
-        tip.pivot = new Vector2(0.5f, 0f);
-        tip.anchoredPosition = new Vector2(0f, 18f);
-        tip.sizeDelta = new Vector2(150f, 30f);
-        Img(tip, WindowBg, r6, onSelf: true);
-        Text t = Txt(tip, "Label", label, 14, TextMain, TextAnchor.MiddleCenter);
-        Stretch(t.rectTransform);
-        tip.gameObject.SetActive(false);
-        btn.gameObject.AddComponent<ShellTooltip>().tooltip = tip.gameObject;
-        return btn;
+        // A gold dot on the corner while the app is open.
+        RectTransform dot = Place(R("Open", b.transform), Vector2.one, new Vector2(6f, 7f), new Vector2(26f, 26f));
+        Img(dot, Ink, circle, onSelf: true);
+        Img(Stretch(R("Gold", dot), 4.5f), Gold, circle, onSelf: true);
+        openMark = dot.gameObject;
+        openMark.SetActive(false);
+        return b;
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -842,7 +818,10 @@ public static class OSShellBuilder
         return b;
     }
 
-    internal static InputField Input(Transform parent, string name, string placeholder, bool password = false)
+    internal static InputField Input(Transform parent, string name, string placeholder, bool password = false) =>
+        Input<InputField>(parent, name, placeholder, password);
+
+    internal static T Input<T>(Transform parent, string name, string placeholder, bool password = false) where T : InputField
     {
         RectTransform rt = R(name, parent);
         Image bg = Img(rt, Color.white, field, raycast: true, onSelf: true);
@@ -857,7 +836,7 @@ public static class OSShellBuilder
         Stretch(txt.rectTransform);
         txt.supportRichText = false;
 
-        var f = rt.gameObject.AddComponent<InputField>();
+        var f = rt.gameObject.AddComponent<T>();
         f.targetGraphic = bg;
         f.transition = Selectable.Transition.None;
         f.textComponent = txt;
@@ -942,21 +921,15 @@ public static class OSShellBuilder
         fill     = Farm("Fill", 28);
         rope     = Farm("Rope", 16);
         codeBox  = Farm("CodeBox", 28);
+        fillRed  = Farm("FillRed", 28);
+        frameArt = Farm("Frame", 84);
+        deskArt  = Farm("Desk", 0);
 
         Directory.CreateDirectory(SpriteDir);
         r2     = RoundedSprite("Rounded2", 2);
         r6     = RoundedSprite("Rounded6", 6);
-        r10    = RoundedSprite("Rounded10", 10);
         r14    = RoundedSprite("Rounded14", 14);
         circle = CircleSprite("Circle", 128);
-        // No battery: battery outline + nub, struck through.
-        noBatteryIcon = IconSprite("NoBatteryIcon", 128, (x, y) =>
-        {
-            float b = RectStroke(x, y, 14f, 38f, 102f, 90f, 8f);
-            float nub = x >= 104f && x <= 114f && y >= 54f && y <= 74f ? 1f : 0f;
-            float slash = Segment(x, y, new Vector2(18f, 18f), new Vector2(110f, 110f), 9f);
-            return Mathf.Max(Mathf.Max(b, nub), slash);
-        });
     }
 
     /// <summary>Farm art is drawn at twice its on-screen size, so it stays sharp at 1440p and 4K.</summary>
@@ -978,11 +951,6 @@ public static class OSShellBuilder
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
         return go;
-    }
-
-    internal static string LogoRichText()
-    {
-        return "Farm<color=#" + ColorUtility.ToHtmlStringRGB(FarmUI.Accent) + ">OS</color>";
     }
 
     internal static RectTransform R(string name, Transform parent)
@@ -1037,7 +1005,7 @@ public static class OSShellBuilder
                             TextAnchor anchor = TextAnchor.MiddleLeft, FontStyle style = FontStyle.Normal)
     {
         var t = R(name, parent).gameObject.AddComponent<Text>();
-        t.font = FarmUI.UIFont;
+        t.font = body;
         t.fontSize = size;
         t.fontStyle = style;
         t.text = text;
@@ -1048,61 +1016,6 @@ public static class OSShellBuilder
         t.verticalOverflow = VerticalWrapMode.Overflow;
         t.raycastTarget = false;
         return t;
-    }
-
-    /// <summary>Transparent button that shows a faint highlight on hover.</summary>
-    internal static Button Ghost(Transform parent, string name, string label, int size, Color fg, out Text labelText)
-    {
-        RectTransform rt = R(name, parent);
-        Image img = Img(rt, Color.white, r6, raycast: true, onSelf: true);
-        var btn = rt.gameObject.AddComponent<Button>();
-        btn.targetGraphic = img;
-        ColorBlock c = btn.colors;
-        c.normalColor = new Color(1f, 1f, 1f, 0f);
-        c.highlightedColor = new Color(1f, 1f, 1f, 0.09f);
-        c.pressedColor = new Color(1f, 1f, 1f, 0.15f);
-        c.selectedColor = new Color(1f, 1f, 1f, 0f);
-        c.fadeDuration = 0.08f;
-        btn.colors = c;
-        img.canvasRenderer.SetColor(c.normalColor);   // no white flash before the first tint
-        labelText = Txt(rt, "Label", label, size, fg, TextAnchor.MiddleCenter);
-        Stretch(labelText.rectTransform);
-        return btn;
-    }
-
-    internal static void Elevate(GameObject go)
-    {
-        var s = go.AddComponent<Shadow>();
-        s.effectColor = new Color(0f, 0f, 0f, 0.45f);
-        s.effectDistance = new Vector2(0f, -6f);
-    }
-
-    /// <summary>Anti-aliased coverage of a rectangle outline (Chebyshev distance, so square corners).</summary>
-    internal static float RectStroke(float x, float y, float x0, float y0, float x1, float y1, float w)
-    {
-        float d = Mathf.Max(Mathf.Max(x0 - x, x - x1), Mathf.Max(y0 - y, y - y1));   // < 0 inside
-        return Mathf.Clamp01(Mathf.Min(d + w, -d) + 0.5f);
-    }
-
-    internal static float Segment(float x, float y, Vector2 a, Vector2 b, float w)
-    {
-        Vector2 p = new Vector2(x, y), ab = b - a;
-        float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
-        return Mathf.Clamp01(w * 0.5f - Vector2.Distance(p, a + ab * t) + 0.5f);
-    }
-
-    internal static Sprite IconSprite(string name, int size, System.Func<float, float, float> alpha)
-    {
-        string path = $"{SpriteDir}/{name}.png";
-        if (!File.Exists(path))
-        {
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-                tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha(x + 0.5f, y + 0.5f)));
-            WritePng(tex, path);
-        }
-        return ImportSprite(path, 0);
     }
 
     internal static Sprite RoundedSprite(string name, int radius)

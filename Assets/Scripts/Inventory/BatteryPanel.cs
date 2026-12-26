@@ -50,6 +50,6 @@ public class BatteryPanel : MonoBehaviour
                 boxes[c * BoxesPerColumn + b].color = Color.Lerp(off, on, Mathf.Clamp01(cells / CellsPerBox - b));
             percents[c].text = $"{Mathf.FloorToInt(level * 100f + 0.01f)}%";
         }
-        emptyCount.text = $"{empties} of {full.Length * CellStore.CellsPerColumn - charged}";
+        emptyCount.text = $"{empties} / {full.Length * CellStore.CellsPerColumn - charged}";
     }
 }

@@ -542,9 +542,13 @@ public class BuildingSystem : MonoBehaviour
         return chosen;
     }
 
-    /// <summary>Dictionary lookup — no physics query.</summary>
+    /// <summary>Lookups only — no physics query.</summary>
     bool IsCellFree(PlacementInfo info, Vector3Int cell)
     {
+        Vector3 world = info.mount != null ? info.position : GridSnap.CellToWorld(info, cell);
+        Quaternion rotation = PartSelected ? GetPartRotation(info) : info.rotation;
+        if (!Headroom.Fits(selectedPrefab, world, rotation)) return false;
+
         if (info.mount != null)
         {
             Construct child = info.mount.childConstruct;

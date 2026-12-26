@@ -1,9 +1,9 @@
-// FarmOS — FarmIDE: file tree + code editor + drone console.
+// FarmOS — the Code app: files, editor and drone console.
 // Write Python scripts, organise them in folders, and send them to a drone.
-using System.Collections;
+// The look is in Resources/UI/Laptop/Code.prefab.
+using System;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
@@ -11,344 +11,252 @@ namespace FarmOS.OS.Apps
 {
     public class CodeIDEApp : MonoBehaviour
     {
-        private static CodeIDEApp instance;
+        [Header("Files")]
+        public RectTransform fileList;
+        public FileRow rowTemplate;
+        public Button newFileButton, newFolderButton, renameButton, deleteButton;
 
-        public static void Open(FarmDesktop desktop)
-        {
-            if (instance != null) { instance.window.Restore(); return; }
-            FarmWindow win = desktop.CreateWindow("</>", "FarmIDE", new Vector2(1150f, 700f));
-            instance = win.Content.gameObject.AddComponent<CodeIDEApp>();
-            instance.window = win;
-            instance.Build();
-        }
+        [Header("Code")]
+        public CodeField editor;
+        public Text fileLabel;
+        public Button saveButton, runButton, stopButton;
+        public Button droneButton;          // steps through the drones you own
+        public Text droneLabel;
 
-        // ── State ───────────────────────────────────────────────────────
-        private FarmWindow window;
+        [Header("Console")]
+        public ChalkLog console;
+        public Button clearButton;
+        public Text statusLeft, statusMiddle, statusRight;
+
+        [Header("Question over the app (name a file, delete a file)")]
+        public GameObject prompt;
+        public Text promptTitle;
+        public InputField promptInput;
+        public Button promptOk, promptCancel;
+        public Text promptOkLabel;
+        [Tooltip("Shown instead of the name box when deleting.")]
+        public GameObject promptWarning;
+        public Sprite okSprite, deleteSprite;
+
         private readonly HashSet<string> expanded = new HashSet<string> { "/", "/scripts" };
+        private readonly List<FileRow> rows = new List<FileRow>();
         private string selectedPath = "/scripts/hello.py";
         private string openFile;
         private bool dirty;
-        private DroneController boundDrone;   // the device whose console we're wired to
-        private int deviceIndex;              // index into the local player's owned devices
-        private Text deviceLabel;
+        private DroneController boundDrone;   // the drone whose console we're listening to
+        private int droneIndex;               // index into the local player's drones
+        private Action<string> onPromptOk;
 
-        // UI refs
-        private RectTransform treeContent;
-        private ScrollRect treeScroll;
-        private InputField editor;
-        private Text consoleText;
-        private ScrollRect consoleScroll;
-        private Text statusLeft, statusMid, statusRight, fileLabel;
-        private readonly List<string> consoleLines = new List<string>();
-        private const int MaxConsoleLines = 250;
-        private GameObject modal;
+        private static VirtualFileSystem Files => VirtualFileSystem.Instance;
 
-        // ── Build ───────────────────────────────────────────────────────
-        private void Build()
+        private void Start()
         {
-            Transform c = window.Content;
-
-            // toolbar
-            RectTransform bar = FarmUI.Rect("Toolbar", c);
-            bar.anchorMin = new Vector2(0f, 1f);
-            bar.anchorMax = new Vector2(1f, 1f);
-            bar.pivot = new Vector2(0.5f, 1f);
-            bar.offsetMin = new Vector2(0f, -34f);
-            bar.offsetMax = Vector2.zero;
-
-            float x = 0f;
-            x = ToolButton(bar, "+ File", 74f, x, () => PromptCreate(false));
-            x = ToolButton(bar, "+ Folder", 88f, x, () => PromptCreate(true));
-            x = ToolButton(bar, "Rename", 84f, x, PromptRename);
-            x = ToolButton(bar, "Delete", 74f, x, DeleteSelected);
-            x += 10f;
-            x = ToolButton(bar, "Save", 64f, x, SaveOpenFile);
-            x += 10f;
-
-            Button run = FarmUI.TextButton(bar, "Run", "►  Run", 14, FarmUI.AccentDim, FarmUI.Text, RunOnDrone, 6);
-            FarmUI.Place((RectTransform)run.transform, new Vector2(0f, 0.5f), new Vector2(x, 0f), new Vector2(86f, 28f));
-            x += 92f;
-            Button stop = FarmUI.TextButton(bar, "Stop", "■  Stop", 14, new Color(0.45f, 0.2f, 0.2f), FarmUI.Text, StopDrone, 6);
-            FarmUI.Place((RectTransform)stop.transform, new Vector2(0f, 0.5f), new Vector2(x, 0f), new Vector2(86f, 28f));
-            x += 96f;
-
-            // device selector — cycles through drones the local player OWNS
-            Button device = FarmUI.TextButton(bar, "Device", "", 13,
-                new Color(1f, 1f, 1f, 0.06f), FarmUI.Text, CycleDevice, 6);
-            FarmUI.Place((RectTransform)device.transform, new Vector2(0f, 0.5f), new Vector2(x, 0f), new Vector2(168f, 28f));
-            deviceLabel = FarmUI.Label(device.transform, "L", "no device", 13, FarmUI.Accent, TextAnchor.MiddleCenter);
-            FarmUI.Fill((RectTransform)deviceLabel.transform);
-
-            fileLabel = FarmUI.Label(bar, "File", "", 13, FarmUI.TextMuted, TextAnchor.MiddleRight);
-            FarmUI.Place((RectTransform)fileLabel.transform, new Vector2(1f, 0.5f), new Vector2(-6f, 0f), new Vector2(420f, 20f));
-
-            // status bar
-            Image status = FarmUI.Panel(c, "Status", FarmUI.PanelBg, 6);
-            var statusRt = (RectTransform)status.transform;
-            statusRt.anchorMin = new Vector2(0f, 0f);
-            statusRt.anchorMax = new Vector2(1f, 0f);
-            statusRt.pivot = new Vector2(0.5f, 0f);
-            statusRt.offsetMin = Vector2.zero;
-            statusRt.offsetMax = new Vector2(0f, 24f);
-            statusLeft = FarmUI.Label(status.transform, "L", "Ln 1, Col 1", 12, FarmUI.TextMuted);
-            FarmUI.Place((RectTransform)statusLeft.transform, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(200f, 18f));
-            statusMid = FarmUI.Label(status.transform, "M", "idle", 12, FarmUI.TextMuted, TextAnchor.MiddleCenter);
-            FarmUI.Place((RectTransform)statusMid.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(300f, 18f));
-            statusRight = FarmUI.Label(status.transform, "R", "", 12, FarmUI.TextMuted, TextAnchor.MiddleRight);
-            FarmUI.Place((RectTransform)statusRight.transform, new Vector2(1f, 0.5f), new Vector2(-10f, 0f), new Vector2(320f, 18f));
-
-            // file tree (left)
-            (treeScroll, treeContent) = FarmUI.ScrollView(c, "Tree", FarmUI.PanelBg, 8);
-            var treeRt = (RectTransform)treeScroll.transform;
-            treeRt.anchorMin = new Vector2(0f, 0f);
-            treeRt.anchorMax = new Vector2(0f, 1f);
-            treeRt.pivot = new Vector2(0f, 1f);
-            treeRt.anchoredPosition = new Vector2(0f, -40f);
-            treeRt.offsetMin = new Vector2(0f, 30f);
-            treeRt.offsetMax = new Vector2(240f, -40f);
-            treeRt.sizeDelta = new Vector2(240f, treeRt.sizeDelta.y);
-
-            // console (bottom right)
-            (consoleScroll, _) = FarmUI.ScrollView(c, "Console", FarmUI.FieldBg, 8);
-            var conRt = (RectTransform)consoleScroll.transform;
-            conRt.anchorMin = new Vector2(0f, 0f);
-            conRt.anchorMax = new Vector2(1f, 0f);
-            conRt.pivot = new Vector2(0.5f, 0f);
-            conRt.offsetMin = new Vector2(248f, 30f);
-            conRt.offsetMax = new Vector2(0f, 185f);
-            consoleText = FarmUI.Label(consoleScroll.content, "Lines", "", 13, FarmUI.Text, TextAnchor.UpperLeft, FontStyle.Normal, mono: true);
-            consoleText.supportRichText = true;
-            var ctRt = (RectTransform)consoleText.transform;
-            ctRt.anchorMin = new Vector2(0f, 1f);
-            ctRt.anchorMax = new Vector2(1f, 1f);
-            ctRt.pivot = new Vector2(0.5f, 1f);
-            ctRt.offsetMin = new Vector2(10f, 0f);
-            ctRt.offsetMax = new Vector2(-10f, -6f);
-            consoleText.verticalOverflow = VerticalWrapMode.Overflow;
-            consoleText.horizontalOverflow = HorizontalWrapMode.Wrap;
-
-            Button clear = FarmUI.TextButton(conRt, "Clear", "clear", 11,
-                new Color(1f, 1f, 1f, 0.05f), FarmUI.TextMuted, ClearConsole, 4);
-            FarmUI.Place((RectTransform)clear.transform, new Vector2(1f, 1f), new Vector2(-6f, -5f), new Vector2(52f, 20f));
-
-            // editor (center/right)
-            editor = FarmUI.Input(c, "Editor", "# select a file on the left, or create one", 15, multiline: true, mono: true);
-            var edRt = (RectTransform)editor.transform;
-            edRt.anchorMin = new Vector2(0f, 0f);
-            edRt.anchorMax = new Vector2(1f, 1f);
-            edRt.offsetMin = new Vector2(248f, 193f);
-            edRt.offsetMax = new Vector2(0f, -40f);
+            newFileButton.onClick.AddListener(() => PromptCreate(false));
+            newFolderButton.onClick.AddListener(() => PromptCreate(true));
+            renameButton.onClick.AddListener(PromptRename);
+            deleteButton.onClick.AddListener(PromptDelete);
+            saveButton.onClick.AddListener(SaveOpenFile);
+            runButton.onClick.AddListener(RunOnDrone);
+            stopButton.onClick.AddListener(StopDrone);
+            droneButton.onClick.AddListener(NextDrone);
+            clearButton.onClick.AddListener(console.Clear);
+            promptOk.onClick.AddListener(ConfirmPrompt);
+            promptCancel.onClick.AddListener(ClosePrompt);
+            promptInput.onEndEdit.AddListener(_ => { if (EnterPressed) ConfirmPrompt(); });
+            promptInput.onValidateInput = FarmUI.SkipLaptopKey;
+            editor.onValidateInput = FarmUI.SkipLaptopKey;
             editor.onValueChanged.AddListener(_ => { dirty = true; UpdateFileLabel(); });
+            GetComponent<FarmWindow>().Closed += SaveOpenFile;
+            prompt.SetActive(false);
 
-            window.Closed += OnWindowClosed;
-
-            RefreshTree();
             OpenFile("/scripts/hello.py");
-            AppendConsole("FarmIDE ready. Press ►  Run to send the open file to your drone.", FarmUI.TextMuted);
+            RefreshFiles();
+            UpdateFileLabel();
+            console.Add("Ready. Press Run to send the open script to your drone.", FarmUI.ChalkMuted);
         }
 
-        private float ToolButton(RectTransform bar, string label, float width, float x, UnityEngine.Events.UnityAction fn)
-        {
-            Button b = FarmUI.TextButton(bar, label, label, 13, new Color(1f, 1f, 1f, 0.06f), FarmUI.Text, fn, 6);
-            FarmUI.Place((RectTransform)b.transform, new Vector2(0f, 0.5f), new Vector2(x, 0f), new Vector2(width, 28f));
-            return x + width + 6f;
-        }
+        private void OnDestroy() => UnbindDrone();
 
-        private void OnWindowClosed()
+        private static bool EnterPressed
         {
-            SaveOpenFile();
-            UnbindDrone();
-            instance = null;
-        }
-
-        // ── File tree ───────────────────────────────────────────────────
-        private void RefreshTree()
-        {
-            foreach (Transform child in treeContent) Destroy(child.gameObject);
-            float y = -6f;
-            BuildTreeLevel("/", 0, ref y);
-            treeContent.sizeDelta = new Vector2(0f, -y + 8f);
-        }
-
-        private void BuildTreeLevel(string folder, int depth, ref float y)
-        {
-            foreach ((string path, bool isFolder) in VirtualFileSystem.Instance.ListChildren(folder))
+            get
             {
-                AddTreeRow(path, isFolder, depth, ref y);
-                if (isFolder && expanded.Contains(path))
-                    BuildTreeLevel(path, depth + 1, ref y);
+                Keyboard kb = Keyboard.current;
+                return kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
             }
         }
 
-        private void AddTreeRow(string path, bool isFolder, int depth, ref float y)
+        // ── File list ───────────────────────────────────────────────────
+
+        private void RefreshFiles()
         {
-            bool selected = path == selectedPath;
-            Color bg = selected ? new Color(FarmUI.Accent.r, FarmUI.Accent.g, FarmUI.Accent.b, 0.16f)
-                                : new Color(1f, 1f, 1f, 0.015f);
-            Button row = FarmUI.TextButton(treeContent, "Row " + path, "", 13, bg, FarmUI.Text,
-                () => OnTreeRowClicked(path, isFolder), 5);
-            var rt = (RectTransform)row.transform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = new Vector2(0f, y);
-            rt.offsetMin = new Vector2(4f, y - 26f);
-            rt.offsetMax = new Vector2(-4f, y);
-
-            string arrow = isFolder ? (expanded.Contains(path) ? "▼" : "►") : "";
-            string glyph = isFolder ? arrow : "·";
-            Text g = FarmUI.Label(row.transform, "G", glyph, isFolder ? 10 : 16,
-                isFolder ? FarmUI.Amber : FarmUI.TextMuted, TextAnchor.MiddleCenter);
-            FarmUI.Place((RectTransform)g.transform, new Vector2(0f, 0.5f), new Vector2(8f + depth * 16f, 0f), new Vector2(16f, 18f));
-
-            string name = VirtualFileSystem.NameOf(path);
-            Color nameCol = isFolder ? FarmUI.Amber
-                           : (path == openFile ? FarmUI.Accent : FarmUI.Text);
-            Text n = FarmUI.Label(row.transform, "N", name, 13, nameCol);
-            FarmUI.Place((RectTransform)n.transform, new Vector2(0f, 0.5f), new Vector2(28f + depth * 16f, 0f), new Vector2(200f, 18f));
-
-            y -= 28f;
+            int used = 0;
+            AddLevel("/", 0, ref used);
+            for (int i = used; i < rows.Count; i++) rows[i].gameObject.SetActive(false);
         }
 
-        private void OnTreeRowClicked(string path, bool isFolder)
+        private void AddLevel(string folder, int depth, ref int used)
+        {
+            foreach ((string path, bool isFolder) in Files.ListChildren(folder))
+            {
+                if (used == rows.Count) rows.Add(Instantiate(rowTemplate, fileList, false));
+                FileRow row = rows[used++];
+                row.gameObject.SetActive(true);
+                row.name = path;
+                row.Bind(VirtualFileSystem.NameOf(path), isFolder, expanded.Contains(path), depth, path == selectedPath, path == openFile);
+                row.button.onClick.RemoveAllListeners();
+                row.button.onClick.AddListener(() => ClickRow(path, isFolder));
+                if (isFolder && expanded.Contains(path)) AddLevel(path, depth + 1, ref used);
+            }
+        }
+
+        private void ClickRow(string path, bool isFolder)
         {
             selectedPath = path;
-            if (isFolder)
-            {
-                if (!expanded.Add(path)) expanded.Remove(path);
-            }
-            else OpenFile(path);
-            RefreshTree();
+            if (!isFolder) OpenFile(path);
+            else if (!expanded.Add(path)) expanded.Remove(path);
+            RefreshFiles();
         }
 
-        // ── File ops ────────────────────────────────────────────────────
-        private string TargetFolderForCreate()
+        private string FolderForNew()
         {
-            if (selectedPath != null)
-            {
-                if (VirtualFileSystem.Instance.IsFolder(selectedPath)) return selectedPath;
-                if (VirtualFileSystem.Instance.IsFile(selectedPath)) return VirtualFileSystem.ParentOf(selectedPath);
-            }
+            if (selectedPath != null && Files.IsFolder(selectedPath)) return selectedPath;
+            if (selectedPath != null && Files.IsFile(selectedPath)) return VirtualFileSystem.ParentOf(selectedPath);
             return "/scripts";
         }
 
         private void PromptCreate(bool folder)
         {
-            string where = TargetFolderForCreate();
-            ShowModal(folder ? $"New folder in {where}" : $"New file in {where}",
-                      folder ? "my_folder" : "script.py",
-                      name =>
-                      {
-                          name = name.Trim();
-                          if (name.Length == 0 || name.Contains("/")) return;
-                          if (!folder && !name.Contains(".")) name += ".py";
-                          string path = (where == "/" ? "" : where) + "/" + name;
-                          bool ok = folder
-                              ? VirtualFileSystem.Instance.CreateFolder(path)
-                              : VirtualFileSystem.Instance.CreateFile(path, "# " + name + "\n");
-                          if (ok)
-                          {
-                              expanded.Add(where);
-                              selectedPath = path;
-                              if (!folder) OpenFile(path);
-                              RefreshTree();
-                          }
-                          else AppendConsole($"Couldn't create '{name}' — name already taken?", FarmUI.Red);
-                      });
+            string where = FolderForNew();
+            Ask(folder ? $"New folder in {where}" : $"New file in {where}", "Create", folder ? "my_folder" : "script.py", name =>
+            {
+                name = name.Trim();
+                if (name.Length == 0 || name.Contains("/")) return;
+                if (!folder && !name.Contains(".")) name += ".py";
+                string path = (where == "/" ? "" : where) + "/" + name;
+                bool ok = folder ? Files.CreateFolder(path) : Files.CreateFile(path, "# " + name + "\n");
+                if (!ok) { console.Add($"Couldn't create '{name}'. Is the name already taken?", FarmUI.ChalkRed); return; }
+                expanded.Add(where);
+                selectedPath = path;
+                if (!folder) OpenFile(path);
+                RefreshFiles();
+            });
         }
 
         private void PromptRename()
         {
             if (selectedPath == null || selectedPath == "/") return;
-            string current = VirtualFileSystem.NameOf(selectedPath);
-            ShowModal($"Rename '{current}'", current, name =>
+            string path = selectedPath, current = VirtualFileSystem.NameOf(path);
+            Ask($"Rename {current}", "Rename", current, name =>
             {
-                if (VirtualFileSystem.Instance.Rename(selectedPath, name))
-                {
-                    string parent = VirtualFileSystem.ParentOf(selectedPath);
-                    string moved = (parent == "/" ? "" : parent) + "/" + name.Trim();
-                    if (openFile == selectedPath) openFile = moved;
-                    selectedPath = moved;
-                    RefreshTree();
-                    UpdateFileLabel();
-                }
-                else AppendConsole("Rename failed — name in use or invalid.", FarmUI.Red);
-            });
-        }
-
-        private void DeleteSelected()
-        {
-            if (selectedPath == null || selectedPath == "/") return;
-            string doomed = selectedPath;
-            ShowModal($"Delete '{VirtualFileSystem.NameOf(doomed)}'? Type YES", "", answer =>
-            {
-                if (answer.Trim().ToUpperInvariant() != "YES") return;
-                if (openFile == doomed || (openFile != null && openFile.StartsWith(doomed + "/")))
-                {
-                    openFile = null;
-                    editor.SetTextWithoutNotify("");
-                    dirty = false;
-                }
-                VirtualFileSystem.Instance.Delete(doomed);
-                selectedPath = null;
-                RefreshTree();
+                if (!Files.Rename(path, name)) { console.Add("Couldn't rename it. That name is taken or not allowed.", FarmUI.ChalkRed); return; }
+                string parent = VirtualFileSystem.ParentOf(path);
+                string moved = (parent == "/" ? "" : parent) + "/" + name.Trim();
+                if (openFile == path) openFile = moved;
+                else if (openFile != null && openFile.StartsWith(path + "/")) openFile = moved + openFile.Substring(path.Length);
+                if (expanded.Remove(path)) expanded.Add(moved);
+                selectedPath = moved;
+                RefreshFiles();
                 UpdateFileLabel();
             });
         }
+
+        private void PromptDelete()
+        {
+            if (selectedPath == null || selectedPath == "/") return;
+            string doomed = selectedPath;
+            Ask($"Delete {VirtualFileSystem.NameOf(doomed)}?", "Delete", null, _ =>
+            {
+                if (openFile == doomed || (openFile != null && openFile.StartsWith(doomed + "/")))
+                {
+                    openFile = null;
+                    editor.Load("");
+                    dirty = false;
+                }
+                Files.Delete(doomed);
+                selectedPath = null;
+                RefreshFiles();
+                UpdateFileLabel();
+            });
+        }
+
+        // ── The open file ───────────────────────────────────────────────
 
         private void OpenFile(string path)
         {
             if (openFile == path) return;
             SaveOpenFile();
-            string content = VirtualFileSystem.Instance.ReadFile(path);
+            string content = Files.ReadFile(path);
             if (content == null) return;
             openFile = path;
-            editor.SetTextWithoutNotify(content);
+            editor.Load(SpacesOnly(content));
             dirty = false;
             UpdateFileLabel();
+        }
+
+        /// <summary>
+        /// The editor only writes spaces. Tab used to type a tab AND four spaces, so a file where
+        /// every indent is that pair gets one level for each. Any other tab counts as four spaces,
+        /// as it does when the script runs.
+        /// </summary>
+        private static string SpacesOnly(string code)
+        {
+            code = code.Replace("\r\n", "\n");
+            if (code.IndexOf('\t') < 0) return code;
+            string[] lines = code.Split('\n');
+            bool doubled = true;
+            foreach (string line in lines)
+            {
+                string pad = line.Substring(0, line.Length - line.TrimStart(' ', '\t').Length);
+                int tabs = pad.Split('\t').Length - 1;
+                if (line.Trim().Length > 0 && pad.Length - tabs != tabs * 4) doubled = false;
+            }
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string body = lines[i].TrimStart(' ', '\t');
+                string pad = lines[i].Substring(0, lines[i].Length - body.Length);
+                lines[i] = (doubled ? new string(' ', (pad.Split('\t').Length - 1) * 4) : pad) + body;
+            }
+            return string.Join("\n", lines).Replace("\t", "    ");
         }
 
         private void SaveOpenFile()
         {
             if (openFile == null || !dirty) return;
-            VirtualFileSystem.Instance.WriteFile(openFile, editor.text);
+            Files.WriteFile(openFile, editor.text);
             dirty = false;
             UpdateFileLabel();
         }
 
-        private void UpdateFileLabel()
-        {
-            fileLabel.text = openFile == null ? "no file open" : openFile + (dirty ? "  ●" : "");
-            fileLabel.color = dirty ? FarmUI.Amber : FarmUI.TextMuted;
-        }
+        private void UpdateFileLabel() =>
+            fileLabel.text = openFile == null ? "No file open" : openFile + (dirty ? "  (not saved)" : "");
 
-        // ── Devices ─────────────────────────────────────────────────────
-        private DroneController SelectedDevice()
+        // ── Drones ──────────────────────────────────────────────────────
+
+        private DroneController SelectedDrone()
         {
             var owned = DroneController.OwnedByLocal();
             if (owned.Count == 0) return null;
-            deviceIndex = ((deviceIndex % owned.Count) + owned.Count) % owned.Count;
-            return owned[deviceIndex];
+            droneIndex = (droneIndex % owned.Count + owned.Count) % owned.Count;
+            return owned[droneIndex];
         }
 
-        private void CycleDevice()
+        private void NextDrone()
         {
-            deviceIndex++;
-            DroneController d = SelectedDevice();
-            if (d != null)
-                AppendConsole($"Target device: {d.droneName}", FarmUI.TextMuted);
+            droneIndex++;
+            DroneController d = SelectedDrone();
+            if (d != null) console.Add($"Now using {d.droneName}", FarmUI.ChalkMuted);
         }
 
-        // ── Run / console ───────────────────────────────────────────────
         private void RunOnDrone()
         {
-            if (openFile == null) { AppendConsole("Open a script first.", FarmUI.Red); return; }
+            if (openFile == null) { console.Add("Open a script first.", FarmUI.ChalkRed); return; }
             SaveOpenFile();
 
-            DroneController drone = SelectedDevice();
+            DroneController drone = SelectedDrone();
             if (drone == null)
             {
-                AppendConsole("You don't own any drone in the world — place one from your hotbar first.", FarmUI.Red);
+                console.Add("You don't have a drone in this world yet. Put one in a Drone Pod first.", FarmUI.ChalkRed);
                 return;
             }
             BindDrone(drone);
@@ -358,7 +266,7 @@ namespace FarmOS.OS.Apps
         private void StopDrone()
         {
             // The picked drone, unless only the last one started is running.
-            DroneController drone = SelectedDevice();
+            DroneController drone = SelectedDrone();
             if (drone == null || !drone.IsRunning) drone = boundDrone;
             if (drone != null) drone.StopScript();
         }
@@ -377,148 +285,94 @@ namespace FarmOS.OS.Apps
             boundDrone = null;
         }
 
-        private void OnDroneConsole(string text, DroneController.ConsoleLineKind kind)
+        private void OnDroneConsole(string text, DroneController.ConsoleLineKind kind) => console.Add(text, kind switch
         {
-            Color col = FarmUI.Text;
-            switch (kind)
-            {
-                case DroneController.ConsoleLineKind.Info: col = FarmUI.Blue; break;
-                case DroneController.ConsoleLineKind.Error: col = FarmUI.Red; break;
-                case DroneController.ConsoleLineKind.Success: col = FarmUI.Accent; break;
-            }
-            AppendConsole(text, col);
+            DroneController.ConsoleLineKind.Info    => FarmUI.ChalkBlue,
+            DroneController.ConsoleLineKind.Error   => FarmUI.ChalkRed,
+            DroneController.ConsoleLineKind.Success => FarmUI.ChalkGreen,
+            _ => FarmUI.Chalk,
+        });
+
+        // ── Questions ───────────────────────────────────────────────────
+
+        /// <summary><paramref name="value"/> null = nothing to type: delete or not.</summary>
+        private void Ask(string title, string ok, string value, Action<string> onOk)
+        {
+            promptTitle.text = title;
+            promptOkLabel.text = ok;
+            promptInput.gameObject.SetActive(value != null);
+            promptWarning.SetActive(value == null);
+            ((Image)promptOk.targetGraphic).sprite = value != null ? okSprite : deleteSprite;
+            onPromptOk = onOk;
+            prompt.SetActive(true);
+            prompt.transform.SetAsLastSibling();
+            if (value == null) return;
+            promptInput.SetTextWithoutNotify(value);
+            promptInput.Select();
+            promptInput.ActivateInputField();
         }
 
-        private void AppendConsole(string line, Color color)
+        private void ConfirmPrompt()
         {
-            string hex = ColorUtility.ToHtmlStringRGB(color);
-            consoleLines.Add($"<color=#{hex}>{Escape(line)}</color>");
-            if (consoleLines.Count > MaxConsoleLines)
-                consoleLines.RemoveRange(0, consoleLines.Count - MaxConsoleLines);
-            consoleText.text = string.Join("\n", consoleLines);
-
-            // grow content + autoscroll
-            float h = consoleText.preferredHeight + 12f;
-            consoleScroll.content.sizeDelta = new Vector2(0f, Mathf.Max(h, 40f));
-            StartCoroutine(CoScrollToBottom());
+            Action<string> then = onPromptOk;
+            ClosePrompt();
+            then?.Invoke(promptInput.text);
         }
 
-        private static string Escape(string s) => s.Replace("<", "‹").Replace(">", "›");
-
-        private IEnumerator CoScrollToBottom()
+        private void ClosePrompt()
         {
-            yield return null;
-            if (consoleScroll != null) consoleScroll.verticalNormalizedPosition = 0f;
+            onPromptOk = null;
+            prompt.SetActive(false);
         }
 
-        private void ClearConsole()
-        {
-            consoleLines.Clear();
-            consoleText.text = "";
-        }
+        // ── Per frame ───────────────────────────────────────────────────
 
-        // ── Modal prompt ────────────────────────────────────────────────
-        private void ShowModal(string title, string initial, System.Action<string> onOk)
-        {
-            if (modal != null) Destroy(modal);
-
-            Image shade = FarmUI.Panel(window.Content, "ModalShade", new Color(0f, 0f, 0f, 0.45f));
-            FarmUI.Fill((RectTransform)shade.transform);
-            shade.raycastTarget = true;
-            modal = shade.gameObject;
-
-            Image box = FarmUI.Panel(shade.transform, "Box", FarmUI.TitleBar, 10);
-            FarmUI.Place((RectTransform)box.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(380f, 140f));
-
-            Text t = FarmUI.Label(box.transform, "Title", title, 14, FarmUI.Text, TextAnchor.MiddleLeft, FontStyle.Bold);
-            FarmUI.Place((RectTransform)t.transform, new Vector2(0f, 1f), new Vector2(14f, -12f), new Vector2(360f, 20f));
-
-            InputField input = FarmUI.Input(box.transform, "Name", "", 14, multiline: false, mono: true);
-            FarmUI.Place((RectTransform)input.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 0f), new Vector2(350f, 32f));
-            input.SetTextWithoutNotify(initial);
-
-            void Confirm()
-            {
-                string v = input.text;
-                Destroy(modal);
-                modal = null;
-                onOk?.Invoke(v);
-            }
-
-            Button ok = FarmUI.TextButton(box.transform, "OK", "OK", 13, FarmUI.AccentDim, FarmUI.Text, Confirm, 6);
-            FarmUI.Place((RectTransform)ok.transform, new Vector2(1f, 0f), new Vector2(-14f, 12f), new Vector2(74f, 28f));
-            Button cancel = FarmUI.TextButton(box.transform, "Cancel", "Cancel", 13,
-                new Color(1f, 1f, 1f, 0.06f), FarmUI.TextMuted,
-                () => { Destroy(modal); modal = null; }, 6);
-            FarmUI.Place((RectTransform)cancel.transform, new Vector2(1f, 0f), new Vector2(-96f, 12f), new Vector2(74f, 28f));
-
-            input.onEndEdit.AddListener(_ =>
-            {
-                var kb = Keyboard.current;
-                if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame))
-                    Confirm();
-            });
-            input.Select();
-            input.ActivateInputField();
-        }
-
-        // ── Per-frame ───────────────────────────────────────────────────
         private void Update()
         {
-            var kb = Keyboard.current;
+            if (dirty && !LaptopUI.IsOpen) SaveOpenFile();   // closing the laptop keeps your code
 
-            // Ctrl+S save
-            if (kb != null && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed) && kb.sKey.wasPressedThisFrame)
-                SaveOpenFile();
-
-            // Tab inside the editor = indent
-            if (kb != null && kb.tabKey.wasPressedThisFrame && editor.isFocused)
+            Keyboard kb = Keyboard.current;
+            if (kb != null && LaptopUI.IsOpen && !prompt.activeSelf && !LaptopBattery.IsDead)
             {
-                int caret = editor.caretPosition;
-                editor.text = editor.text.Insert(caret, "    ");
-                editor.caretPosition = caret + 4;
-                editor.selectionAnchorPosition = editor.caretPosition;
+                if (kb.ctrlKey.isPressed && kb.sKey.wasPressedThisFrame) SaveOpenFile();
+                if (kb.f5Key.wasPressedThisFrame) { if (kb.shiftKey.isPressed) StopDrone(); else RunOnDrone(); }
             }
 
-            // Ln / Col
-            if (editor.isFocused)
-            {
-                int caret = Mathf.Clamp(editor.caretPosition, 0, editor.text.Length);
-                int line = 1, col = 1;
-                for (int i = 0; i < caret; i++)
-                {
-                    if (editor.text[i] == '\n') { line++; col = 1; }
-                    else col++;
-                }
-                statusLeft.text = $"Ln {line}, Col {col}";
-            }
+            if (editor.isFocused) ShowCaretPosition();
+            ShowDroneStatus();
+        }
 
-            // device selector label + drone status
+        private void ShowCaretPosition()
+        {
+            int caret = Mathf.Clamp(editor.caretPosition, 0, editor.text.Length), line = 1, column = 1;
+            for (int i = 0; i < caret; i++)
+            {
+                if (editor.text[i] == '\n') { line++; column = 1; }
+                else column++;
+            }
+            Set(statusLeft, $"Line {line}, column {column}");
+        }
+
+        private void ShowDroneStatus()
+        {
             var owned = DroneController.OwnedByLocal();
-            DroneController d = SelectedDevice();
-
-            if (deviceLabel != null)
-                deviceLabel.text = d == null
-                    ? "no device"
-                    : (owned.Count > 1 ? $"{d.droneName}  ({deviceIndex % owned.Count + 1}/{owned.Count})" : d.droneName);
+            DroneController d = SelectedDrone();
+            Set(droneLabel, d == null ? "No drone" : owned.Count > 1 ? $"{d.droneName}  {droneIndex + 1}/{owned.Count}" : d.droneName);
 
             // A drone that carried on after loading was not started from here: listen to it too.
             if (d != null && d.IsRunning && (boundDrone == null || !boundDrone.IsRunning)) BindDrone(d);
             if (boundDrone != null && boundDrone.IsRunning && (d == null || !d.IsRunning)) d = boundDrone;   // show the running one
 
-            if (d != null)
+            if (d == null)
             {
-                string chg = d.IsCharging ? "  (charging)" : "";
-                statusRight.text = $"{d.droneName}   energy {d.energy:0}/{d.maxEnergy:0}{chg}";
-                string state = d.State.ToString().ToLowerInvariant();
-                statusMid.text = d.IsRunning ? $"running {d.RunningFileName}…" : state;
-                statusMid.color = d.IsRunning ? FarmUI.Accent : FarmUI.TextMuted;
+                Set(statusMiddle, "");
+                Set(statusRight, "No drone in this world");
+                return;
             }
-            else
-            {
-                statusRight.text = "no drone owned";
-                statusMid.text = "idle";
-            }
+            Set(statusMiddle, d.IsRunning ? $"Running {d.RunningFileName}" : d.State.ToString());
+            Set(statusRight, $"{d.droneName}: {d.energy:0} of {d.maxEnergy:0} energy{(d.IsCharging ? ", charging" : "")}");
         }
+
+        private static void Set(Text label, string value) { if (label.text != value) label.text = value; }
     }
 }

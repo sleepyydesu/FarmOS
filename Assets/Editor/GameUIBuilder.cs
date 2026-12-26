@@ -3,7 +3,8 @@
 //
 // Generates everything on screen while playing, in the cartoon farm look, as prefabs
 // in Assets/Resources/UI: Slot, InventoryUI (backpack, hotbar, item card),
-// ContainerWindow, BatteryPanel, GameHUD (clock, prompt, key hints), CombatHUD,
+// ContainerWindow, BatteryPanel, StatChip and HoverTip (the pictures that
+// stand in for words), GameHUD (clock, prompt, key hints), CombatHUD,
 // SeatControls, PartSettingsPanel and PartMenuPanel. Edit them in prefab mode
 // afterwards; running this again REPLACES them, so it asks first.
 //
@@ -38,6 +39,7 @@ public static class GameUIBuilder
     public static void BuildAll()
     {
         Load();
+        BuildStats();
         BuildSlot();
         BuildInventory();
         BuildContainer();
@@ -65,6 +67,91 @@ public static class GameUIBuilder
     {
         PrefabUtility.SaveAsPrefabAsset(root, Dir + name + ".prefab");
         Object.DestroyImmediate(root);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    //  Pictures instead of words
+    // ══════════════════════════════════════════════════════════════════════
+
+    private static StatChip chip;
+
+    private static Sprite ItemPicture(string name) => AssetDatabase.LoadAssetAtPath<Sprite>($"Assets/Resources/ItemIcons/Item_{name}.png");
+
+    private static Sprite StatPicture(Stat s) => s switch
+    {
+        Stat.Sun => Icon("Sun"),
+        Stat.Moon => Icon("Moon"),
+        Stat.Cell => ItemPicture("BatteryCharged"),
+        Stat.EmptyCell => ItemPicture("BatteryEmpty"),
+        Stat.Canister => ItemPicture("FuelCanister"),
+        Stat.Chest => ItemPicture("Chest"),
+        Stat.Pipe => ItemPicture("ItemPipe"),
+        Stat.Tank => ItemPicture("FluidTank"),
+        Stat.Connector => ItemPicture("ConnectorTool"),
+        Stat.Seat => ItemPicture("DriverSeat"),
+        Stat.Switch => ItemPicture("Switch"),
+        Stat.BatteryBox => ItemPicture("BatteryBox"),
+        Stat.Drone => ItemPicture("Drone"),
+        Stat.Axe => ItemPicture("WoodAxe"),
+        Stat.Backpack => ItemPicture("BackpackIron"),
+        _ => Farm("Stat" + s, 0),
+    };
+
+    private static void BuildStats()
+    {
+        var all = (Stat[])System.Enum.GetValues(typeof(Stat));
+        const string path = Dir + "StatIcons.asset";
+        var icons = AssetDatabase.LoadAssetAtPath<StatIcons>(path);
+        if (icons == null) AssetDatabase.CreateAsset(icons = ScriptableObject.CreateInstance<StatIcons>(), path);
+        icons.sprites = new Sprite[all.Length];
+        foreach (Stat s in all)
+        {
+            icons.sprites[(int)s] = StatPicture(s);
+            if (icons.sprites[(int)s] == null) Debug.LogWarning($"[GameUIBuilder] No picture for {s}.");
+        }
+        EditorUtility.SetDirty(icons);
+
+        RectTransform rt = Place(R("StatChip", null), TL, Vector2.zero, new Vector2(120f, 40f));
+        var c = rt.gameObject.AddComponent<StatChip>();
+        c.back = Img(rt, FarmUI.Hex("#F2D9A4"), r14, raycast: true, onSelf: true);
+        c.icon = StatImage(rt, "Icon", Left, c.iconSize);
+        c.label = Title(rt, "Value", "120 W", 22, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(c.label.rectTransform, Left, Vector2.zero, new Vector2(60f, 40f));
+        c.icon2 = StatImage(rt, "Second Icon", Left, c.iconSize);
+        c.tip = rt.gameObject.AddComponent<HoverTip>();
+        Save(rt.gameObject, "StatChip");
+        chip = AssetDatabase.LoadAssetAtPath<StatChip>(Dir + "StatChip.prefab");
+
+        GameObject root = HudCanvas("HoverTip", 60);
+        Object.DestroyImmediate(root.GetComponent<GraphicRaycaster>());
+        var b = root.AddComponent<HoverTipBubble>();
+        b.bubble = Place(R("Bubble", root.transform), Bottom, Vector2.zero, new Vector2(300f, 44f));
+        Img(b.bubble, Ink, r14, onSelf: true);
+        b.label = Wrapped(Body(b.bubble, "Text", "", 19, FarmUI.Hex("#FFF1D0"), TextAnchor.MiddleCenter));
+        Place(b.label.rectTransform, Mid, Vector2.zero, new Vector2(268f, 24f));
+        Save(root, "HoverTip");
+    }
+
+    private static Image StatImage(Transform parent, string name, Vector2 anchor, float size, Stat? stat = null)
+    {
+        Image i = Img(Place(R(name, parent), anchor, Vector2.zero, new Vector2(size, size)), Color.white, stat is Stat s ? StatPicture(s) : null, onSelf: true);
+        i.preserveAspect = true;
+        return i;
+    }
+
+    private static StatChips Chips(RectTransform r, float width, float scale = 1f, bool centred = false)
+    {
+        var s = r.gameObject.AddComponent<StatChips>();
+        s.chipPrefab = chip != null ? chip : AssetDatabase.LoadAssetAtPath<StatChip>(Dir + "StatChip.prefab");
+        s.maxWidth = width; s.scale = scale; s.centred = centred;
+        return s;
+    }
+
+    private static HoverTip Tip(Component on, string text = "")
+    {
+        var t = on.gameObject.AddComponent<HoverTip>();
+        t.text = text;
+        return t;
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -248,12 +335,11 @@ public static class GameUIBuilder
         info.bodyText.resizeTextForBestFit = true;
         info.bodyText.resizeTextMinSize = 13; info.bodyText.resizeTextMaxSize = 18;
         Stretch(info.bodyText.rectTransform);
-        info.bodyText.rectTransform.offsetMin = new Vector2(22f, 134f);
+        info.bodyText.rectTransform.offsetMin = new Vector2(22f, 98f);
         info.bodyText.rectTransform.offsetMax = new Vector2(-20f, -132f);
-        info.statsText = Body(box, "Stats", "", 18, Ink, TextAnchor.LowerLeft);
-        info.statsText.rectTransform.anchorMin = Vector2.zero; info.statsText.rectTransform.anchorMax = new Vector2(1f, 0f);
-        info.statsText.rectTransform.pivot = Bottom;
-        info.statsText.rectTransform.offsetMin = new Vector2(22f, 18f); info.statsText.rectTransform.offsetMax = new Vector2(-20f, 126f);
+        RectTransform st = Place(R("Stats", box), Vector2.zero, new Vector2(22f, 16f), new Vector2(292f, 72f));
+        info.stats = Chips(st, 292f, 0.8f);
+        info.stats.gap = 6f;
         box.gameObject.SetActive(false);
     }
 
@@ -295,17 +381,7 @@ public static class GameUIBuilder
 
         // Read-out
         w.info = Place(R("Read-out", sheet2), TL, new Vector2(24f, -w.sheetPad), new Vector2(areaW, 86f));
-        w.infoLeft = Body(w.info, "Left", "", 18, Ink, TextAnchor.UpperLeft);
-        w.infoRight = Body(w.info, "Right", "", 18, Ink, TextAnchor.UpperLeft);
-        foreach (Text t in new[] { w.infoLeft, w.infoRight })
-        {
-            bool left = t == w.infoLeft;
-            t.rectTransform.anchorMin = new Vector2(left ? 0f : 0.48f, 0f);
-            t.rectTransform.anchorMax = new Vector2(left ? 0.47f : 1f, 1f);
-            t.rectTransform.offsetMin = t.rectTransform.offsetMax = Vector2.zero;
-            t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            t.lineSpacing = 1.05f;
-        }
+        w.infoChips = Chips(w.info, areaW);
 
         // Drone pod
         w.podRow = Place(R("Pod", sheet2), TL, new Vector2(22f, -w.sheetPad), new Vector2(areaW, 122f));
@@ -313,8 +389,7 @@ public static class GameUIBuilder
         w.podSlot = Tint(ds.gameObject.AddComponent<Button>(), Img(ds, Color.white, slot, raycast: true, onSelf: true));
         w.podSlotIcon = Img(Stretch(R("Icon", ds), 12f), Color.white, null, onSelf: true);
         w.podSlotIcon.preserveAspect = true;
-        w.podSlotHint = Body(ds, "Hint", "Empty", 19, InkSoft, TextAnchor.MiddleCenter);
-        Stretch(w.podSlotHint.rectTransform);
+        Tip(ds, "The drone's place. Click it with a drone to put it in, or with an empty hand to take it out.");
         w.nameField = Input(w.podRow, "Name", "Name this drone");
         w.nameField.characterLimit = 24;
         Place((RectTransform)w.nameField.transform, TL, new Vector2(122f, -4f), new Vector2(400f, 54f));
@@ -322,6 +397,8 @@ public static class GameUIBuilder
         Place((RectTransform)w.pickUpButton.transform, TR, new Vector2(-BarSpace, -4f), new Vector2(190f, 54f));
         w.podStatus = Body(w.podRow, "Status", "", 18, Ink, TextAnchor.UpperLeft);
         Place(w.podStatus.rectTransform, TL, new Vector2(124f, -68f), new Vector2(720f, 52f));
+        w.podStatus.color = FarmUI.Hex("#A82A17");
+        w.podChips = Chips(Place(R("Read-outs", w.podRow), TL, new Vector2(122f, -68f), new Vector2(720f, 40f)), 720f);
 
         // Pipe access
         RectTransform acc = Place(R("Pipe Access", w.board), TR, new Vector2(-76f, -12f), new Vector2(500f, 54f));
@@ -330,15 +407,18 @@ public static class GameUIBuilder
         w.accessOn = ButtonSprite("Orange", true); w.accessOff = ButtonSprite("Cream", true);
         w.accessButtons = new Button[modes.Length];
         w.accessImages = new Image[modes.Length];
-        const float BW = 98f;
+        const float BW = 70f;
+        Stat[] modeIcons = { Stat.Auto, Stat.Out, Stat.In, Stat.Closed };
+        string[] modeTips = { "Auto: takes items in", "Push: sends its items out to the pipes", "Pull: takes items in", "Closed: cut off from the pipes" };
         for (int i = 0; i < modes.Length; i++)
         {
-            w.accessButtons[i] = Chunky(acc, "Mode " + modes[i], modes[i], "Cream", 21, small: true);
+            w.accessButtons[i] = Chunky(acc, "Mode " + modes[i], null, "Cream", 0, small: true);
+            StatImage(w.accessButtons[i].transform, "Icon", Mid, 32f, modeIcons[i]).rectTransform.anchoredPosition = new Vector2(0f, 3f);
+            Tip(w.accessButtons[i], modeTips[i]);
             Place((RectTransform)w.accessButtons[i].transform, Right, new Vector2(-(modes.Length - 1 - i) * (BW + 6f), 0f), new Vector2(BW, 50f));
             w.accessImages[i] = w.accessButtons[i].GetComponent<Image>();
         }
-        Text pipes = Title(acc, "Label", "Pipes", 25, 3f, Color.white, TextAnchor.MiddleRight);
-        Place(pipes.rectTransform, Right, new Vector2(-modes.Length * (BW + 6f) - 8f, 0f), new Vector2(100f, 40f));
+        StatImage(acc, "Pipes", Right, 46f, Stat.Pipe).rectTransform.anchoredPosition = new Vector2(-modes.Length * (BW + 6f) - 6f, 0f);
 
         w.closeButton = CloseButton(w.board);
 
@@ -378,8 +458,12 @@ public static class GameUIBuilder
 
         const float EX = 88f;
         p.emptyHolder = At("Empty Slot", EX, 0f, 96f, 96f);
-        p.emptyCount = Label(Body(rt, "Empty Count", "0 of 100", 20, InkSoft, TextAnchor.MiddleCenter), EX, 102f, 180f);
-        Label(Title(rt, "Empty Title", "Empty cells", 25, 0f, Ink), EX, 128f, 180f);
+        p.emptyCount = Label(Body(rt, "Empty Count", "0 / 100", 20, InkSoft, TextAnchor.MiddleCenter), EX, 102f, 180f);
+        Image emptyPic = StatImage(rt, "Empty Picture", corner, 52f, Stat.EmptyCell);
+        emptyPic.rectTransform.pivot = new Vector2(0.5f, 0f);
+        emptyPic.rectTransform.anchoredPosition = new Vector2(EX, 132f);
+        emptyPic.raycastTarget = true;
+        Tip(emptyPic, "Empty cells go here to be charged");
         RectTransform arrow = Picture(rt, "Arrow", "Arrow", corner, Vector2.zero, 52f, 45f);
         arrow.pivot = new Vector2(0.5f, 0f);
         arrow.anchoredPosition = new Vector2(186f, 26f);
@@ -635,15 +719,17 @@ public static class GameUIBuilder
         RectTransform ff = Stretch(R("Fill", Stretch(R("Area", well), 7f)));
         Img(ff, Color.white, fillOrange, onSelf: true);
         p.fuelFill = ff;
-        p.fuelName = Body(fuel, "Name", "Fuel", 20, InkSoft);
-        Place(p.fuelName.rectTransform, TL, new Vector2(74f, 0f), new Vector2(150f, 26f));
-        p.fuelText = Title(fuel, "Value", "70%", 32, 0f, Ink, TextAnchor.MiddleLeft);
-        Place(p.fuelText.rectTransform, TL, new Vector2(74f, -26f), new Vector2(150f, 38f));
-        p.batteriesButton = Chunky(fuel, "Slots", "Fuel cans", "Orange", 24, small: true);
+        p.fuelIcon = StatImage(fuel, "Icon", TL, 44f, Stat.Fuel);
+        p.fuelIcon.rectTransform.anchoredPosition = new Vector2(72f, -12f);
+        p.fuelText = Title(fuel, "Value", "70%", 34, 0f, Ink, TextAnchor.MiddleLeft);
+        Place(p.fuelText.rectTransform, TL, new Vector2(124f, -14f), new Vector2(110f, 40f));
+        p.batteriesButton = Chunky(fuel, "Slots", "Cans", "Orange", 24, small: true);
+        p.batteriesText = p.batteriesButton.GetComponentInChildren<Text>();
+        p.batteriesIcon = StatImage(p.batteriesButton.transform, "Icon", Mid, 40f, Stat.Canister);
         Place((RectTransform)p.batteriesButton.transform, TL, new Vector2(72f, -74f), new Vector2(160f, 56f));
 
         // Level
-        p.level = Title(sheet, "Level", "Level 3", 32, 0f, FarmUI.Hex("#8F4A00"));
+        p.level = Title(sheet, "Level", "Power 3", 32, 0f, FarmUI.Hex("#8F4A00"));
         Place(p.level.rectTransform, TL, new Vector2(300f, -30f), new Vector2(240f, 38f));
         RectTransform sl = Place(R("Slider", sheet), TL, new Vector2(352f, -80f), new Vector2(56f, 306f));
         Img(sl, Color.white, track, raycast: true, onSelf: true);
@@ -660,6 +746,7 @@ public static class GameUIBuilder
         slider.fillRect = sf; slider.handleRect = handle; slider.targetGraphic = hi;
         slider.minValue = 0; slider.maxValue = 5; slider.wholeNumbers = true; slider.value = 3;
         p.slider = slider;
+        p.sliderTip = Tip(sl);
 
         // Level marks: a pool of 11, laid out by the panel for the part it shows.
         RectTransform ticks = Place(R("Ticks", sheet), TL, new Vector2(436f, -106f), new Vector2(100f, 254f));
@@ -675,10 +762,7 @@ public static class GameUIBuilder
             Place(p.tickLabels[i].rectTransform, Left, new Vector2(24f, 0f), new Vector2(70f, 26f));
         }
 
-        p.hint = Title(sheet, "Hint", "Drag to adjust engine power", 26, 0f, Ink);
-        Place(p.hint.rectTransform, Bottom, new Vector2(0f, 58f), new Vector2(540f, 34f));
-        p.status = Body(sheet, "Status", "", 20, InkSoft, TextAnchor.MiddleCenter);
-        Place(p.status.rectTransform, Bottom, new Vector2(0f, 26f), new Vector2(540f, 28f));
+        p.status = Chips(Place(R("Status", sheet), Bottom, new Vector2(0f, 30f), new Vector2(540f, 48f)), 540f, 1.2f, centred: true);
         p.closeButton = CloseButton(rt);
         Save(rt.gameObject, "PartSettingsPanel");
     }
@@ -698,7 +782,10 @@ public static class GameUIBuilder
         Img(sheet, Color.white, paper, onSelf: true);
         Column(sheet, new RectOffset(26, 26, 26, 24), 16f);
 
-        p.info = Wrapped(Title(sheet, "Info", "", 25, 0f, Ink, TextAnchor.UpperLeft));
+        RectTransform ro = R("Read-outs", sheet);
+        Size(ro, 40f);
+        p.chips = Chips(ro, W - 60f - 52f);
+        p.chips.grows = ro.GetComponent<LayoutElement>();
 
         RectTransform bar = R("Level", sheet);
         Size(bar, 50f);
@@ -708,34 +795,36 @@ public static class GameUIBuilder
         Img(p.barFill, Color.white, fill, onSelf: true);
         p.barText = Title(bar, "Text", "", 24, 3f, Color.white);
         Stretch(p.barText.rectTransform);
+        p.barIcon = StatImage(bar, "Icon", Mid, 36f);
 
         RectTransform ch = R("Choices", sheet);
         Row(ch, 8f); Size(ch, 58f);
         p.choiceRow = ch.gameObject;
-        p.choiceLabel = Title(ch, "Label", "Flow", 26, 0f, Ink, TextAnchor.MiddleLeft);
-        p.choiceLabel.gameObject.AddComponent<LayoutElement>().preferredWidth = 84f;
         p.choiceOn = ButtonSprite("Orange", true); p.choiceOff = ButtonSprite("Cream", true);
-        p.choices = new Button[4]; p.choiceImages = new Image[4]; p.choiceTexts = new Text[4];
+        p.choices = new Button[4]; p.choiceImages = new Image[4]; p.choiceIcons = new Image[4]; p.choiceTips = new HoverTip[4];
         for (int i = 0; i < 4; i++)
         {
-            p.choices[i] = Chunky(ch, "Choice " + (i + 1), "Auto", "Cream", 23, small: true);
+            p.choices[i] = Chunky(ch, "Choice " + (i + 1), null, "Cream", 0, small: true);
             p.choices[i].gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             p.choiceImages[i] = p.choices[i].GetComponent<Image>();
-            p.choiceTexts[i] = p.choices[i].GetComponentInChildren<Text>();
+            p.choiceIcons[i] = StatImage(p.choices[i].transform, "Icon", Mid, 38f, Stat.Auto);
+            p.choiceIcons[i].rectTransform.anchoredPosition = new Vector2(0f, 3f);
+            p.choiceTips[i] = Tip(p.choices[i]);
         }
 
         RectTransform ac = R("Buttons", sheet);
         Row(ac, 14f); Size(ac, 72f);
         p.actionRow = ac.gameObject;
         p.actions = new Button[2]; p.actionTexts = new Text[2];
+        p.actionIcons = new Image[2]; p.actionTips = new HoverTip[2];
         for (int i = 0; i < 2; i++)
         {
             p.actions[i] = Chunky(ac, "Button " + (i + 1), "Turn on", i == 0 ? "Green" : "Orange", 28);
             p.actions[i].gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
             p.actionTexts[i] = p.actions[i].GetComponentInChildren<Text>();
+            p.actionIcons[i] = StatImage(p.actions[i].transform, "Icon", Mid, 38f);
+            p.actionTips[i] = Tip(p.actions[i]);
         }
-
-        p.note = Wrapped(Body(sheet, "Note", "", 19, InkSoft, TextAnchor.UpperLeft));
 
         p.icon = Picture(rt, "Icon", "Sun", TL, new Vector2(34f, -16f), 68f, 68f).GetComponent<Image>();
         p.title = Title(rt, "Title", "Fluid Tank", 44, 4.4f, Color.white, TextAnchor.MiddleLeft);
