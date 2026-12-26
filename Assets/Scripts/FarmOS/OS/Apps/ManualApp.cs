@@ -1,245 +1,97 @@
-// FarmOS — FarmNet browser: the in-game manual.
-// A tiny fake browser with pages covering the game, Python basics and the
-// drone API. Pages are simple block lists rendered into a scroll view.
+// FarmOS — the Manual app: chapters on the left, the page on the right.
+// Pages cover the game, Python basics and every drone command. Each is a short
+// list of blocks, shown by copying the templates in Resources/UI/Laptop/Manual.prefab.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace FarmOS.OS.Apps
 {
-    public class BrowserApp : MonoBehaviour
+    public class ManualApp : MonoBehaviour
     {
-        private static BrowserApp instance;
-
-        public static void Open(FarmDesktop desktop)
+        [Serializable]
+        public class Chapter
         {
-            if (instance != null) { instance.window.Restore(); return; }
-            FarmWindow win = desktop.CreateWindow("NET", "FarmNet Browser", new Vector2(940f, 660f));
-            instance = win.Content.gameObject.AddComponent<BrowserApp>();
-            instance.window = win;
-            win.Closed += () => instance = null;
-            instance.Build();
+            public string page;
+            public Button button;
+            public Image image;
         }
 
-        private FarmWindow window;
-        private RectTransform pageContent;
-        private ScrollRect pageScroll;
-        private Text addressText;
-        private readonly Stack<string> history = new Stack<string>();
+        public Chapter[] chapters;
+        public Sprite chapterSprite, chapterOpenSprite;
+        public ScrollRect scroll;
+        public RectTransform content;
+
+        [Header("Templates")]
+        public ManualBlock heading;
+        public ManualBlock subheading, paragraph, note, code, link;
+        public int codeSize = 19, smallestCodeSize = 12;
+
         private string currentPage;
 
         // ── Page model ──────────────────────────────────────────────────
-        private abstract class Block { }
-        private class H1 : Block { public string Text; }
-        private class H2 : Block { public string Text; }
-        private class P : Block { public string Text; }
-        private class CodeBlock : Block { public string Text; }
+        private abstract class Block { public string Text; }
+        private class H1 : Block { }
+        private class H2 : Block { }
+        private class P : Block { }
+        private class CodeBlock : Block { }
+        private class Note : Block { }
         private class LinkRow : Block { public string Label, Target; }
-        private class Note : Block { public string Text; }
-        private class LockedRow : Block { public string Title; }
 
-        // ── Build ───────────────────────────────────────────────────────
-        private void Build()
+        private void Start()
         {
-            Transform c = window.Content;
-
-            RectTransform bar = FarmUI.Rect("NavBar", c);
-            bar.anchorMin = new Vector2(0f, 1f);
-            bar.anchorMax = new Vector2(1f, 1f);
-            bar.pivot = new Vector2(0.5f, 1f);
-            bar.offsetMin = new Vector2(0f, -36f);
-            bar.offsetMax = Vector2.zero;
-
-            Button back = FarmUI.TextButton(bar, "Back", "◄", 14, new Color(1f, 1f, 1f, 0.06f), FarmUI.Text, GoBack, 6);
-            FarmUI.Place((RectTransform)back.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0f), new Vector2(36f, 28f));
-            Button home = FarmUI.TextButton(bar, "Home", "Home", 13, new Color(1f, 1f, 1f, 0.06f), FarmUI.Text, () => Navigate("home"), 6);
-            FarmUI.Place((RectTransform)home.transform, new Vector2(0f, 0.5f), new Vector2(42f, 0f), new Vector2(62f, 28f));
-
-            Image addr = FarmUI.Panel(bar, "Address", FarmUI.FieldBg, 6);
-            var addrRt = (RectTransform)addr.transform;
-            addrRt.anchorMin = new Vector2(0f, 0.5f);
-            addrRt.anchorMax = new Vector2(1f, 0.5f);
-            addrRt.pivot = new Vector2(0.5f, 0.5f);
-            addrRt.offsetMin = new Vector2(112f, -14f);
-            addrRt.offsetMax = new Vector2(0f, 14f);
-            addressText = FarmUI.Label(addr.transform, "Url", "farmnet://home", 13, FarmUI.TextMuted,
-                                       TextAnchor.MiddleLeft, FontStyle.Normal, mono: true);
-            FarmUI.Fill((RectTransform)addressText.transform, 8f);
-
-            (pageScroll, pageContent) = FarmUI.ScrollView(c, "Page", FarmUI.PanelBg, 8);
-            var pageRt = (RectTransform)pageScroll.transform;
-            pageRt.anchorMin = Vector2.zero;
-            pageRt.anchorMax = Vector2.one;
-            pageRt.offsetMin = Vector2.zero;
-            pageRt.offsetMax = new Vector2(0f, -42f);
-
-            // pages describe only what's unlocked — refresh when that changes
-            UnlockManager.Changed += OnUnlocksChanged;
-            window.Closed += () => UnlockManager.Changed -= OnUnlocksChanged;
-
-            Navigate("home");
+            foreach (Chapter c in chapters)
+            {
+                string page = c.page;
+                c.button.onClick.AddListener(() => Show(page));
+            }
+            UnlockManager.Changed += Refresh;   // pages say what's still locked
+            Show("home");
         }
 
-        private void OnUnlocksChanged()
+        private void OnDestroy() => UnlockManager.Changed -= Refresh;
+
+        private void Refresh()
         {
-            if (this != null && currentPage != null) Render(currentPage);
+            float at = scroll.verticalNormalizedPosition;
+            Show(currentPage);
+            scroll.verticalNormalizedPosition = at;
         }
 
-        private void GoBack()
-        {
-            if (history.Count == 0) return;
-            string prev = history.Pop();
-            Render(prev);
-        }
-
-        private void Navigate(string page)
-        {
-            if (currentPage != null && currentPage != page) history.Push(currentPage);
-            Render(page);
-        }
-
-        // ── Rendering ───────────────────────────────────────────────────
-        private void Render(string page)
+        public void Show(string page)
         {
             currentPage = page;
-            addressText.text = "farmnet://" + page;
+            foreach (Chapter c in chapters) c.image.sprite = c.page == page ? chapterOpenSprite : chapterSprite;
 
-            foreach (Transform child in pageContent) Destroy(child.gameObject);
-
-            float y = -18f;
+            foreach (Transform old in content)
+            {
+                old.gameObject.SetActive(false);   // out of the layout now; destroyed at the end of the frame
+                Destroy(old.gameObject);
+            }
             foreach (Block b in GetPage(page))
             {
-                switch (b)
+                ManualBlock template = b switch
                 {
-                    case H1 h:
-                        AddText(h.Text, 26, FarmUI.Text, FontStyle.Bold, ref y, 34f);
-                        AddRule(ref y);
-                        break;
-                    case H2 h:
-                        y -= 10f;
-                        AddText(h.Text, 18, FarmUI.Accent, FontStyle.Bold, ref y, 26f);
-                        break;
-                    case P p:
-                        AddPara(p.Text, FarmUI.Text, ref y);
-                        break;
-                    case Note n:
-                        AddPara("TIP:  " + n.Text, FarmUI.Amber, ref y);
-                        break;
-                    case CodeBlock code:
-                        AddCode(code.Text, ref y);
-                        break;
-                    case LinkRow link:
-                        AddLink(link, ref y);
-                        break;
-                    case LockedRow locked:
-                        AddLockedRow(locked, ref y);
-                        break;
-                }
+                    H1 _ => heading, H2 _ => subheading, Note _ => note, CodeBlock _ => code, LinkRow _ => link, _ => paragraph,
+                };
+                ManualBlock block = Instantiate(template, content, false);
+                block.gameObject.SetActive(true);
+                block.text.text = b is LinkRow l ? l.Label : b.Text;
+                if (b is LinkRow row) block.button.onClick.AddListener(() => Show(row.Target));
+                if (b is CodeBlock) FitCode(block.text);
             }
-            pageContent.sizeDelta = new Vector2(0f, -y + 24f);
-            pageScroll.verticalNormalizedPosition = 1f;
+            LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+            scroll.verticalNormalizedPosition = 1f;
         }
 
-        private void AddText(string text, int size, Color col, FontStyle style, ref float y, float height)
+        /// <summary>Code never wraps, so a wide block is drawn smaller to fit the page.</summary>
+        private void FitCode(Text t)
         {
-            Text t = FarmUI.Label(pageContent, "T", text, size, col, TextAnchor.UpperLeft, style);
-            var rt = (RectTransform)t.transform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.offsetMin = new Vector2(28f, y - height);
-            rt.offsetMax = new Vector2(-28f, y);
-            y -= height + 4f;
-        }
-
-        private void AddRule(ref float y)
-        {
-            Image line = FarmUI.Panel(pageContent, "Rule", FarmUI.Border);
-            var rt = (RectTransform)line.transform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.offsetMin = new Vector2(28f, y - 1f);
-            rt.offsetMax = new Vector2(-28f, y);
-            line.raycastTarget = false;
-            y -= 14f;
-        }
-
-        private void AddPara(string text, Color col, ref float y)
-        {
-            Text t = FarmUI.Label(pageContent, "P", text, 15, col, TextAnchor.UpperLeft);
-            t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            t.verticalOverflow = VerticalWrapMode.Overflow;
-            var rt = (RectTransform)t.transform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.offsetMin = new Vector2(28f, y - 10f);
-            rt.offsetMax = new Vector2(-28f, y);
-
-            // measure wrapped height
-            var gen = new TextGenerator();
-            var settings = t.GetGenerationSettings(new Vector2(830f, 0f));
-            float h = gen.GetPreferredHeight(text, settings) / t.pixelsPerUnit + 6f;
-            rt.offsetMin = new Vector2(28f, y - h);
-            y -= h + 10f;
-        }
-
-        private void AddCode(string code, ref float y)
-        {
-            int lines = code.Split('\n').Length;
-            float h = lines * 20f + 20f;
-
-            Image box = FarmUI.Panel(pageContent, "Code", FarmUI.FieldBg, 8);
-            var rt = (RectTransform)box.transform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.offsetMin = new Vector2(28f, y - h);
-            rt.offsetMax = new Vector2(-28f, y);
-            box.raycastTarget = false;
-
-            Text t = FarmUI.Label(box.transform, "T", code, 14, FarmUI.Hex("#A5D6A7"),
-                                  TextAnchor.UpperLeft, FontStyle.Normal, mono: true);
-            FarmUI.Fill((RectTransform)t.transform, 10f);
-            y -= h + 12f;
-        }
-
-        private void AddLink(LinkRow link, ref float y)
-        {
-            Button b = FarmUI.TextButton(pageContent, "Link", "", 15,
-                new Color(1f, 1f, 1f, 0.04f), FarmUI.Blue, () => Navigate(link.Target), 8);
-            var rt = (RectTransform)b.transform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.offsetMin = new Vector2(28f, y - 40f);
-            rt.offsetMax = new Vector2(-28f, y);
-
-            Text arrow = FarmUI.Label(b.transform, "A", "»", 16, FarmUI.Blue, TextAnchor.MiddleCenter, FontStyle.Bold);
-            FarmUI.Place((RectTransform)arrow.transform, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(24f, 22f));
-            Text label = FarmUI.Label(b.transform, "L", link.Label, 15, FarmUI.Blue);
-            FarmUI.Place((RectTransform)label.transform, new Vector2(0f, 0.5f), new Vector2(40f, 0f), new Vector2(700f, 22f));
-            y -= 46f;
-        }
-
-        private void AddLockedRow(LockedRow row, ref float y)
-        {
-            Image box = FarmUI.Panel(pageContent, "Locked", new Color(1f, 1f, 1f, 0.03f), 8);
-            var rt = (RectTransform)box.transform;
-            rt.anchorMin = new Vector2(0f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.offsetMin = new Vector2(28f, y - 40f);
-            rt.offsetMax = new Vector2(-28f, y);
-            box.raycastTarget = false;
-
-            Text t = FarmUI.Label(box.transform, "T",
-                $"[LOCKED]  {row.Title} — module not installed. Unlock it in the Upgrades app to read its documentation.",
-                14, FarmUI.TextMuted, TextAnchor.MiddleLeft, FontStyle.Italic);
-            FarmUI.Fill((RectTransform)t.transform, 10f);
-            y -= 46f;
+            float room = scroll.viewport.rect.width - 90f;
+            int widest = t.text.Split('\n').Max(line => line.Length);
+            t.fontSize = Mathf.Clamp(Mathf.FloorToInt(room / (Mathf.Max(1, widest) * 0.6f)), smallestCodeSize, codeSize);
         }
 
         // ── Content ─────────────────────────────────────────────────────
@@ -251,6 +103,8 @@ namespace FarmOS.OS.Apps
                 case "python-basics": return PagePythonBasics();
                 case "drone-api": return PageDroneApi();
                 case "energy": return PageEnergy();
+                case "shortcuts": return PageShortcuts();
+                case "power": return PagePower();
                 case "farming": return PageFarming();
                 case "drone-window": return PageDroneWindow();
                 case "defence": return PageDefence();
@@ -260,31 +114,59 @@ namespace FarmOS.OS.Apps
 
         private List<Block> PageHome() => new List<Block>
         {
-            new H1 { Text = "FarmNet — Field Manual" },
-            new P { Text = "Welcome, farmer. Your laptop can program every smart tool on the farm. Start with the guides below." },
-            new LinkRow { Label = "Getting started — your first drone flight", Target = "getting-started" },
-            new LinkRow { Label = "Python basics — variables, loops and functions", Target = "python-basics" },
-            new LinkRow { Label = "Drone API reference — every function", Target = "drone-api" },
-            new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
-            new LinkRow { Label = "Energy & batteries", Target = "energy" },
-            new LinkRow { Label = "Farming, sprinklers and harvester drones", Target = "farming" },
+            new H1 { Text = "Welcome, farmer" },
+            new P { Text = "Your laptop can program every smart tool on the farm. Pick a chapter on the left, or start with your first drone flight." },
+            new LinkRow { Label = "Your first drone flight", Target = "getting-started" },
             new LinkRow { Label = "Bots, raids and defending the farm", Target = "defence" },
-            new Note { Text = "Press Esc any time to go back to the game and watch your drone fly." },
+            new Note { Text = "Press ` or Esc any time to go back to the game and watch your drone fly." },
         };
 
         private List<Block> PageGettingStarted() => new List<Block>
         {
             new H1 { Text = "Getting started" },
-            new H2 { Text = "1. Open FarmIDE" },
-            new P { Text = "Open the FarmIDE app from the desktop or the FarmOS menu. On the left is your file tree — scripts live in the /scripts folder. Click hello.py to open it." },
+            new H2 { Text = "1. Open Code" },
+            new P { Text = "Press ` (above Tab) to open your laptop, then click Code at the bottom. On the left are your files; scripts live in the scripts folder. Click hello.py to open it." },
             new H2 { Text = "2. Read the script" },
             new P { Text = "A script is just a list of instructions, run from top to bottom. This one prints a greeting, flies the drone up and forward, then brings it back." },
             new CodeBlock { Text = "print(\"Hello, farm!\")\nmove(\"up\", 2)\nmove(\"forward\", 3)\nmove(\"back\", 3)\nmove(\"down\", 2)" },
             new H2 { Text = "3. Run it" },
-            new P { Text = "Press the Run button. The IDE saves your file, sends it to the drone, and everything the script prints appears in the console at the bottom. Press Esc to go back to the game and watch — the drone keeps following the script." },
+            new P { Text = "Press the Run button. It saves your file, sends it to the drone, and everything the script prints appears in the console at the bottom. Press Esc to go back to the game and watch — the drone keeps following the script." },
             new H2 { Text = "4. Break it (really)" },
             new P { Text = "Errors are normal. Try misspelling a direction — the console will tell you the line number and what went wrong. Fixing errors is 90% of programming." },
             new LinkRow { Label = "Next: Python basics", Target = "python-basics" },
+            new LinkRow { Label = "Keyboard shortcuts in Code", Target = "shortcuts" },
+        };
+
+        private List<Block> PageShortcuts() => new List<Block>
+        {
+            new H1 { Text = "Code shortcuts" },
+            new P { Text = "These work while you are typing in Code. The ones for lines work on every line you have selected." },
+            new H2 { Text = "Lines" },
+            new CodeBlock { Text =
+                "Tab                  indent by 4 spaces\n" +
+                "Shift + Tab          unindent\n" +
+                "Ctrl + /             comment or uncomment\n" +
+                "Alt + Up / Down      move the line up or down\n" +
+                "Shift + Alt + Down   copy the line below (or Ctrl + D)\n" +
+                "Shift + Alt + Up     copy the line above\n" +
+                "Ctrl + Shift + K     delete the line\n" +
+                "Ctrl + L             select the line\n" +
+                "Ctrl + Enter         new line below" },
+            new H2 { Text = "Editing" },
+            new CodeBlock { Text =
+                "Ctrl + Z             undo\n" +
+                "Ctrl + Y             redo (or Ctrl + Shift + Z)\n" +
+                "Ctrl + C / X / V     copy, cut, paste\n" +
+                "Ctrl + A             select everything\n" +
+                "Ctrl + Backspace     delete the word before the caret\n" +
+                "Ctrl + Left / Right  jump a word\n" +
+                "Home / End           start or end of the line" },
+            new P { Text = "Copy or cut with nothing selected takes the whole line." },
+            new H2 { Text = "Running" },
+            new CodeBlock { Text =
+                "F5                   run the script\n" +
+                "Shift + F5           stop it\n" +
+                "Ctrl + S             save" },
         };
 
         private List<Block> PagePythonBasics() => new List<Block>
@@ -307,7 +189,7 @@ namespace FarmOS.OS.Apps
             new H2 { Text = "Functions" },
             new P { Text = "def bundles steps under one name so you can reuse them:" },
             new CodeBlock { Text = "def zigzag():\n    move(\"forward\", 2)\n    move(\"right\", 2)\n\nfor i in range(3):\n    zigzag()" },
-            new LinkRow { Label = "Next: Drone API reference", Target = "drone-api" },
+            new LinkRow { Label = "Next: Drone commands", Target = "drone-api" },
         };
 
         // ── Drone reference ──────────────────────────────────────────────────
@@ -322,14 +204,14 @@ namespace FarmOS.OS.Apps
             b.Add(new H2 { Text = locked ? signature + "   [locked]" : signature });
             b.Add(new P { Text = what });
             if (example != null) b.Add(new CodeBlock { Text = example });
-            if (locked) b.Add(new Note { Text = $"Unlock \"{lockTitle}\" in FarmOS > Upgrades to use this." });
+            if (locked) b.Add(new Note { Text = $"Unlock \"{lockTitle}\" in Upgrades to use this." });
         }
 
         private List<Block> PageDroneApi()
         {
             var b = new List<Block>
             {
-                new H1 { Text = "Drone API — every function" },
+                new H1 { Text = "Drone commands" },
                 new P { Text = "Everything a drone can do from a script. Functions marked [locked] are part of an upgrade you haven't unlocked yet — calling one stops the script with an error that tells you which upgrade it needs." },
                 new H2 { Text = "Quick reference" },
                 new CodeBlock { Text =
@@ -415,7 +297,7 @@ namespace FarmOS.OS.Apps
                "Shows a speech bubble above the drone for a few seconds — every player can see it.",
                "say(\"field done!\")", "say", "Speaker Module");
             Fn(b, "print(...)",
-               "Writes to the FarmIDE console. Print early, print often — it's how you see what your code is doing.");
+               "Writes to the console in Code. Print early, print often — it's how you see what your code is doing.");
 
             b.Add(new H1 { Text = "Energy costs" });
             b.Add(new CodeBlock { Text =
@@ -460,6 +342,7 @@ namespace FarmOS.OS.Apps
             new P { Text = "Drones live in a Drone Pod. Place the pod from your hotbar; its orange port turns toward a chest beside it. Then right-click the pod while holding a drone to put the drone in. That pod is now the drone's home. Several drones can call one pod home, but only one fits inside at a time." },
             new P { Text = "Right-click (or F) the pod to open its window: the drone slot (click it to take the drone out — its hold must be empty — or drop a drone from your cursor onto it), the drone's name (click and type to rename), whether a chest is plugged into the port, and below that the drone's read-out and cargo hold. An empty pod can be picked up from its window." },
             new P { Text = "The roof folds back like a convertible's whenever the drone leaves or comes home. A script's first move() opens it and climbs out; home() flies back in. charge() and unload() only work inside." },
+            new Note { Text = "Leaving the world doesn't stop a script. A drone that was working when the world was saved carries on from the same spot when you load it. In multiplayer this is only for the host's drones." },
             new H1 { Text = "The drone window" },
             new P { Text = "Press F on a drone out in the field (from up to about 6 m away), or open its pod, to see what it is doing. Hold right-click on a drone to pick it up: it goes into your backpack with everything in its cargo hold, which is how you rescue one that ran flat. Put it back in a pod to use it again." },
             new P { Text = "The window shows:" },
@@ -475,7 +358,7 @@ namespace FarmOS.OS.Apps
             new H2 { Text = "The cargo hold" },
             new P { Text = "Under the read-out is the drone's cargo hold: 10 slots, and your backpack below it. It works exactly like a chest — click to pick up and place, right-click to split, Shift+click to move a whole stack across. Load seeds in here before running a script that calls plant(); harvest() fills it, and unload() (inside the pod) empties it into the chest on the pod's port." },
             new P { Text = "Press F, Tab or Esc to close. Pods, drones, their names and everything in their holds are saved with the world." },
-            new LinkRow { Label = "Drone API reference", Target = "drone-api" },
+            new LinkRow { Label = "Every drone command", Target = "drone-api" },
         };
 
         private List<Block> PageFarming() => new List<Block>
@@ -498,7 +381,7 @@ namespace FarmOS.OS.Apps
             new H2 { Text = "With a drone" },
             new P { Text = "Unlock the Harvester Arm in Upgrades. Farm tiles are 2 m wide, so a drone moves 2 to reach the next tile. Right-click the drone to load seeds into its cargo hold." },
             new CodeBlock { Text = "# harvest and replant a row of 5 tiles, then come back and unload\nfor i in range(5):\n    if ripe():\n        harvest()\n    if crop() == \"soil\":\n        plant(\"wheat\")\n    move(\"forward\", 2)\nmove(\"back\", 10)\nhome()\nunload()" },
-            new LinkRow { Label = "Drone API reference — every function", Target = "drone-api" },
+            new LinkRow { Label = "Every drone command", Target = "drone-api" },
             new LinkRow { Label = "The drone window & cargo hold", Target = "drone-window" },
         };
 
@@ -514,10 +397,10 @@ namespace FarmOS.OS.Apps
             new H2 { Text = "Potato Cannon" },
             new P { Text = "Shoots the potatoes in your backpack, one per shot. A potato that lands on an empty tilled bed is planted there, so you can sow a field from a distance. A body shot does 20 damage, a HEADSHOT does double. A bot has 100 health: three to the head or five to the body. Shooters have 70. Potatoes drop a little over distance, so aim slightly high at far bots. Or hold right-click to look down the sights: it zooms in and allows for the drop, so the potato lands on the crosshair. The crosshair turns gold for a headshot and red for a kill." },
             new H2 { Text = "Sawblade" },
-            new P { Text = "Goes on a Bearing. Wire an Engine to the bearing with the Connector and it spins up, cutting any bot that touches it. An engine with no driver seat wired runs by itself, which is what you want for a defence. Its own small tank runs dry in about half a minute: wire a Fluid Tank of diesel to it, or pour a Fuel Canister into the engine. The blade is solid, so things bump into it, but it goes straight through the trees it cuts." },
+            new P { Text = "Goes on a Bearing. Wire an Engine to the bearing with the Connector and it spins up, cutting any bot that touches it. An engine with no driver seat wired runs by itself, which is what you want for a defence. Its own small tank runs dry in about half a minute: wire a Fluid Tank of diesel to it, or pour a Fuel Canister into the engine. It also holds 20 spare canisters: press F on it, then Fuel cans. An Electric Engine does the same job on cells. The blade is solid, so things bump into it, but it goes straight through the trees it cuts." },
             new H2 { Text = "Switches & buttons" },
             new P { Text = "Wire a Switch or a Button to an engine and the engine only runs while it is on. Press F on it to work it by hand (hold F on a button). Wire it to a Driver Seat as well and, sitting in the seat, your hotbar turns into the seat's controls: keys 1 to 0, in the order you wired them. A switch flips on each press; a button is on while you hold its key. That is how a saw on a car gets its own on/off key." },
-            new CodeBlock { Text = "[Seat]--(wire)--[Switch]--(wire)--[Engine]--(wire)--[Bearing][Sawblade]   key 1 = saw on / off" },
+            new CodeBlock { Text = "[Seat]--(wire)--[Switch]--(wire)--[Engine]--(wire)--[Bearing][Sawblade]\n\nkey 1 = saw on / off" },
             new H2 { Text = "Fuel" },
             new P { Text = "A Fuel Canister holds 20 L of diesel. Hold it and click a Fluid Tank (any block of it) or an Engine to pour it in. A tank holds one fluid at a time, so it has to be empty or already hold diesel." },
             new H2 { Text = "Engine & suspension settings" },
@@ -527,9 +410,30 @@ namespace FarmOS.OS.Apps
             new LinkRow { Label = "Farming: growing potatoes", Target = "farming" },
         };
 
+        private List<Block> PagePower() => new List<Block>
+        {
+            new H1 { Text = "Power" },
+            new P { Text = "Vacuum pumps, drone pods and laptop chargers need power. At the middle of it all is the BATTERY: wire your power sources to it with the Connector tool, then wire the machines to it. Machines can also be wired to each other, one after the next. Like every wire, power wires only work between parts of the same build. If the build comes apart, the wires between the two pieces come out." },
+            new H2 { Text = "Making power" },
+            new P { Text = "SOLAR PANEL: up to 20 W at noon, less in the morning and evening, nothing at night. WIND TURBINE: up to 16 W, day and night, but the wind comes and goes. It is 6 blocks tall, so leave 5 free blocks above its base. DIESEL GENERATOR: 60 W whenever you want it. Pour a Fuel Canister in or wire a Fluid Tank to it. Press F on it to switch it off. All three can only be wired to a Battery." },
+            new H2 { Text = "Using power" },
+            new P { Text = "A pump needs 10 W, a drone pod 30 W while it charges a drone, a laptop charger 10 W for each laptop near it. A machine with nothing to do needs none. When there isn't enough for everyone, all the machines slow down by the same amount. Press F on any of them: the green arrow up is the power the network can make, the orange arrow down is what its machines need. Point at any picture in a window to see what it means." },
+            new H2 { Text = "Battery" },
+            new P { Text = "Machines get their power first. Everything they leave over charges the cells in the Battery. When the sources can't keep up, the charged cells make up the rest. That is how a farm on solar panels gets through the night." },
+            new P { Text = "Press F to open it. Put Empty Cells in the slot on the left (or shift-click them). The five bars all charge at the same time, two cells for every box that lights up. A cell stays in the slot on the left until it is full; then it turns into a Charged Cell in the slot under its bar. The Battery holds 100 cells in all, so the slot on the left has less room the more cells are charged." },
+            new P { Text = "Charged Cells are items: take them out and carry the power wherever you need it. If you pick the Battery up, its cells go into your inventory. What doesn't fit falls on the ground: walk over it to pick it up. If a bot smashes the Battery, everything in it falls out." },
+            new H2 { Text = "Electric Engine" },
+            new P { Text = "Works like the diesel engine: seat, bearings, switches and power levels are the same. It holds 20 cells, about a minute each at full throttle. Press F, then Cells, to put Charged Cells in and take the empty ones out. A cell turns empty as soon as the engine opens it; the engine keeps its energy and uses it up. Or wire it to a Battery in the same build and it uses that first." },
+            new H2 { Text = "Laptop Charger" },
+            new P { Text = "Stand within 5 m of one that has power and your laptop charges by itself." },
+            new CodeBlock { Text = "[Solar Panel]--(wire)--[Battery]--(wire)--[Drone Pod]\n[Wind Turbine]--(wire)----^   |\n                              +--(wire)--[Pump]--(wire)--[Laptop Charger]" },
+            new LinkRow { Label = "Energy & batteries of a drone", Target = "energy" },
+            new LinkRow { Label = "Back to the manual home", Target = "home" },
+        };
+
         private List<Block> PageEnergy()
         {
-            string tip = "The taskbar shows your drone's battery at all times.";
+            string tip = "Code shows your drone's energy at the bottom.";
             if (UnlockManager.IsUnlocked("move_vector"))
                 tip += " Diagonal moves with move(x, y, z) cover more ground per unit of energy than axis-by-axis flying.";
 
@@ -538,6 +442,8 @@ namespace FarmOS.OS.Apps
                 new H1 { Text = "Energy & batteries" },
                 new P { Text = "Every drone action draws from its battery: flying costs energy per meter, scanning costs a little per scan. If a command needs more energy than you have, the script stops with an error." },
                 new P { Text = "Drones do NOT recharge on their own — not even while idle. A drone charges only inside its Drone Pod, and only when its script calls charge(). The pad in the pod glows green while it charges. docked() tells your script whether it's inside." },
+                new P { Text = "The pod itself needs power: 30 W while a drone charges, nothing when idle. Wire it to a Battery. If the power goes out, charge() waits for it to come back." },
+                new LinkRow { Label = "Power: panels, generators and batteries", Target = "power" },
                 new H2 { Text = "A safe work loop" },
                 new CodeBlock { Text = "# work until low, then go home and refill\nwhile energy() > 30:\n    move(\"forward\", 2)\n    move(\"back\", 2)\n\nhome()      # back into the pod\ncharge()    # waits until full\nprint(\"fully charged!\", energy())" },
                 new Note { Text = tip },

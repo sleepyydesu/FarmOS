@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b6aaed856e8cd14d8fa29b0f7ba64fa, type: 3}
+  m_Name: Item_SolarPanel
+  m_EditorClassIdentifier: Assembly-CSharp::ItemDefinition
+  itemName: Solar Panel
+  description: 'Free power from sunrise to sunset: up to 20 W at noon, nothing at
+    night. Wire it to a Battery with the Connector.'
+  icon: {fileID: 21300000, guid: 759e8bf759bc9aa41a772a8cbfbe846d, type: 3}
+  category: 1
+  maxStack: 50
+  weight: 1
+  heldPrefab: {fileID: 0}
+  blockPrefab: {fileID: 2197203186508667735, guid: 7171f81f925830b43812bb71c5ab48f9, type: 3}
+  blockWeight: 12
+  buoyancy: 0
+  blockDurability: 100
+  deployablePrefab: {fileID: 0}
+  deployHoverHeight: 0.8
+  toolBehaviour: 0
+  plantsCrop: {fileID: 0}
+  wateringCanCapacity: 8
+  containsFluid: {fileID: 0}
+  fluidAmount: 20
+  toolDurability: 0
+  axeTier: 0
+  chopPower: 1
+  attackDamage: 0
+  attackInterval: 0.6
+  attackRange: 2.6
+  ammoItem: {fileID: 0}
+  projectileSpeed: 45
+  headshotMultiplier: 2

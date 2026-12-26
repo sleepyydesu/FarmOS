@@ -145,14 +145,35 @@ public class FluidManager : NetworkBehaviour
 
         if (nob.TryGetComponent(out EngineBlock engine))
         {
-            if (!fluid.isFuel) message = $"An engine can't burn {fluid.fluidName}";
-            else if (engine.internalFuelCapacity - engine.internalFuel < 0.05f) message = "The engine's own tank is full";
+            if (!engine.BurnsFluid) message = "An electric engine runs on charged cells. Press F on it to put some in";
+            else if (!fluid.isFuel) message = $"An engine can't burn {fluid.fluidName}";
+            // Its own tank holds one canister. Unless that is nearly dry, keep the canister as a spare.
+            else if (engine.internalFuelCapacity - engine.internalFuel < fluid.EnergyIn(amount) * 0.9f)
+            {
+                if (engine.Cans.Add(can, 1) > 0) message = $"The engine is full: it holds {CanisterStore.Max} canisters";
+                else
+                {
+                    if (!free) inv.ServerConsume(hotbar, 1);
+                    message = $"Put a canister in the engine ({engine.Cans.Count} of {CanisterStore.Max})";
+                }
+            }
             else
             {
                 engine.AddInternalFuel(fluid.EnergyIn(amount));
                 if (!free) inv.ServerConsume(hotbar, 1);
                 VehicleManager.Instance?.ServerBroadcastEngineFuel(engine);
                 message = $"Poured {amount:0} L of {fluid.fluidName} into the engine";
+            }
+        }
+        else if (nob.TryGetComponent(out DieselGeneratorBlock generator))
+        {
+            if (!fluid.isFuel) message = $"A generator can't burn {fluid.fluidName}";
+            else if (generator.fuelCapacity - generator.fuel < 0.5f) message = "The generator's tank is full";
+            else
+            {
+                generator.AddFuel(fluid.EnergyIn(amount));
+                if (!free) inv.ServerConsume(hotbar, 1);
+                message = $"Poured {amount:0} L of {fluid.fluidName} into the generator";
             }
         }
         else

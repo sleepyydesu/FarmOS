@@ -1,19 +1,17 @@
-// FarmOS — the laptop apps' host inside the OS shell.
+// FarmOS — the laptop's apps.
 //
-// The laptop used to be its own full-screen desktop (wallpaper, taskbar, start
-// menu) toggled with Tab. It is now the in-game mode of the OS shell (Esc),
-// so this class no longer builds any UI. It keeps the API the apps already use
-// (Ensure / CreateWindow / OpenApp / WindowLayer) and puts their windows in the
-// shell's window layer, and it owns the two laptop-only behaviours:
-//   • dock toggling per app (open → bring forward → minimise),
-//   • the laptop battery: drains while an app is on screen, and at 0 every app
-//     window gets a "Low battery" cover and can't be used.
+// The laptop (` in a world) is a view of the OS shell (DesktopShell). This class
+// opens the app prefabs in the shell's window layer:
+//   • a click on an app's button opens it, brings it forward, or minimises it if
+//     it's already in front,
+//   • a click anywhere in an app brings it forward,
+//   • the battery drains while an app is on screen; at 0 every app is covered by
+//     "Out of battery" and can't be used.
 using System.Collections.Generic;
-using FarmOS.OS.Apps;
 using FarmOS.Shell;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
-using UnityEngine.UI;
 
 namespace FarmOS.OS
 {
@@ -21,18 +19,15 @@ namespace FarmOS.OS
     {
         public static FarmDesktop Instance { get; private set; }
 
-        /// <summary>True while the in-game desktop is on screen.</summary>
-        public bool IsOpen => PauseMenu.IsOpen;
+        /// <summary>True while the laptop is on screen.</summary>
+        public bool IsOpen => PauseMenu.IsLaptopOpen;
 
-        public RectTransform WindowLayer => shell.desktop.windowLayer;
+        private const string PrefabFolder = "UI/Laptop/";   // under Resources
 
         private OSShell shell;
-        private readonly List<FarmWindow> windows = new List<FarmWindow>();
-        private readonly Dictionary<string, FarmWindow> byApp = new Dictionary<string, FarmWindow>();
-        private readonly Dictionary<FarmWindow, GameObject> batteryCovers = new Dictionary<FarmWindow, GameObject>();
-        private string openingApp;
+        private readonly Dictionary<string, FarmWindow> apps = new Dictionary<string, FarmWindow>();
+        private readonly List<RaycastResult> hits = new List<RaycastResult>();
 
-        // ── Bootstrapping ───────────────────────────────────────────────
         public static FarmDesktop Ensure()
         {
             if (Instance != null) return Instance;
@@ -47,10 +42,10 @@ namespace FarmOS.OS
         {
             Instance = this;
             shell = GetComponent<OSShell>();
-            DesktopShell.IsAppOpen = id => byApp.TryGetValue(id, out FarmWindow w) && w != null && !w.IsMinimized;
+            DesktopShell.IsAppOpen = id => apps.TryGetValue(id, out FarmWindow w) && w != null && !w.IsMinimized;
             DesktopShell.AppIdForWindow = go =>
             {
-                foreach (var pair in byApp)
+                foreach (var pair in apps)
                     if (pair.Value != null && pair.Value.gameObject == go) return pair.Key;
                 return null;
             };
@@ -64,74 +59,58 @@ namespace FarmOS.OS
         }
 
         // ── Apps ────────────────────────────────────────────────────────
-        public void OpenApp(string id)
+
+        /// <summary>"ide", "browser", "upgrades" or "terminal".</summary>
+        public FarmWindow OpenApp(string id)
         {
-            openingApp = id;
-            try
+            if (apps.TryGetValue(id, out FarmWindow open) && open != null) { open.Restore(); return open; }
+
+            string file = id switch { "ide" => "Code", "browser" => "Manual", "upgrades" => "Upgrades", "terminal" => "Terminal", _ => null };
+            var prefab = file != null ? Resources.Load<FarmWindow>(PrefabFolder + file) : null;
+            if (prefab == null)
             {
-                switch (id)
-                {
-                    case "ide": CodeIDEApp.Open(this); break;
-                    case "browser": BrowserApp.Open(this); break;
-                    case "upgrades": UpgradesApp.Open(this); break;
-                    case "terminal": TerminalApp.Open(this); break;
-                }
+                Debug.LogError($"[FarmDesktop] Missing Resources/{PrefabFolder}{file}.prefab. Run FarmOS ▸ UI ▸ Build Laptop Apps.");
+                return null;
             }
-            finally { openingApp = null; }
-        }
 
-        /// <summary>Dock click: open the app, bring it forward, or minimise it if it's already in front.</summary>
-        public void ToggleApp(string id)
-        {
-            if (!byApp.TryGetValue(id, out FarmWindow win) || win == null) { OpenApp(id); return; }
+            RectTransform layer = shell.desktop.windowLayer;
+            int others = layer.childCount;
+            FarmWindow win = Instantiate(prefab, layer, false);
+            win.name = file;
+            // A little to the side of the ones already open.
+            ((RectTransform)win.transform).anchoredPosition += new Vector2(others % 5 * 30f, -(others % 5) * 14f);
 
-            bool inFront = win.transform.GetSiblingIndex() == win.transform.parent.childCount - 1;
-            if (win.IsMinimized) win.Restore();
-            else if (inFront) win.ToggleMinimize();
-            else win.Focus();
-        }
-
-        public FarmWindow CreateWindow(string icon, string title, Vector2 size)
-        {
-            FarmWindow win = FarmWindow.Create(WindowLayer, icon, title, size);
-            windows.Add(win);
-
-            string app = openingApp;
-            if (app != null) byApp[app] = win;
-
-            win.Closed += () =>
-            {
-                windows.Remove(win);
-                batteryCovers.Remove(win);
-                if (app != null && byApp.TryGetValue(app, out FarmWindow w) && w == win) byApp.Remove(app);
-            };
-
-            batteryCovers[win] = BuildBatteryCover(win);
+            apps[id] = win;
+            win.Closed += () => { if (apps.TryGetValue(id, out FarmWindow w) && w == win) apps.Remove(id); };
             return win;
         }
 
-        /// <summary>Leaving a world: app windows hold references into it, so they go too.</summary>
-        public void CloseAllWindows()
+        public void ToggleApp(string id)
         {
-            foreach (FarmWindow w in windows.ToArray())
-                if (w != null) Destroy(w.gameObject);
-            windows.Clear();
-            byApp.Clear();
-            batteryCovers.Clear();
+            if (!apps.TryGetValue(id, out FarmWindow win) || win == null || win.IsMinimized) { OpenApp(id); return; }
+            if (win.transform.GetSiblingIndex() == win.transform.parent.childCount - 1) win.ToggleMinimize();
+            else win.Focus();
         }
 
-        // ── Laptop on/off (kept for old callers) ────────────────────────
-        public void Toggle() { if (IsOpen) Close(); else Open(); }
-        public void Open()   => PauseMenu.Instance?.SetOpen(true);
-        public void Close()  => PauseMenu.Instance?.SetOpen(false);
+        /// <summary>Leaving a world: apps hold references into it, so they go too.</summary>
+        public void CloseAllWindows()
+        {
+            foreach (FarmWindow w in apps.Values)
+                if (w != null) Destroy(w.gameObject);
+            apps.Clear();
+        }
 
-        // ── Battery ─────────────────────────────────────────────────────
+        // ── Per frame ───────────────────────────────────────────────────
+
         private void Update()
         {
             bool inUse = false;
             if (IsOpen)
-                foreach (FarmWindow w in windows)
+            {
+                foreach (FarmWindow w in apps.Values)
                     if (w != null && !w.IsMinimized) { inUse = true; break; }
+                FocusClicked();
+            }
 
             LaptopBattery.Tick(Time.unscaledDeltaTime, inUse && GameRules.Bool(GameRules.LaptopBatteryDrain));
 
@@ -139,51 +118,20 @@ namespace FarmOS.OS
                 LaptopBattery.Set(LaptopBattery.IsDead ? 1f : 0f);   // dev: toggle full / empty
 
             bool dead = LaptopBattery.IsDead;
-            foreach (var pair in batteryCovers)
-            {
-                GameObject cover = pair.Value;
-                if (cover == null) continue;
-                if (cover.activeSelf != dead) cover.SetActive(dead);
-                // Apps can add children after the cover was made; keep it on top.
-                Transform t = cover.transform;
-                if (dead && t.GetSiblingIndex() != t.parent.childCount - 1) t.SetAsLastSibling();
-            }
+            foreach (FarmWindow w in apps.Values)
+                if (w != null && w.batteryCover.activeSelf != dead) w.batteryCover.SetActive(dead);
         }
 
-        /// <summary>
-        /// The "Low battery" cover over a window's content. The header stays
-        /// uncovered so the window can still be moved and closed.
-        /// </summary>
-        private GameObject BuildBatteryCover(FarmWindow win)
+        /// <summary>Buttons and text boxes swallow clicks, so the board under the pointer is looked up here.</summary>
+        private void FocusClicked()
         {
-            RectTransform cover = FarmUI.Rect("LowBatteryCover", win.transform);
-            cover.anchorMin = Vector2.zero;
-            cover.anchorMax = Vector2.one;
-            cover.offsetMin = Vector2.zero;
-            cover.offsetMax = new Vector2(0f, -FarmWindow.HeaderHeight);
-            Image bg = cover.gameObject.AddComponent<Image>();
-            bg.color = FarmUI.WindowBg;
-            bg.raycastTarget = true;   // swallows clicks: the app can't be used
-
-            RectTransform icon = FarmUI.Rect("Icon", cover);
-            FarmUI.Place(icon, new Vector2(0.5f, 0.5f), new Vector2(0f, 46f), new Vector2(84f, 84f));
-            icon.pivot = new Vector2(0.5f, 0.5f);
-            Image iconImg = icon.gameObject.AddComponent<Image>();
-            iconImg.sprite = shell.noBatteryIcon;
-            iconImg.color = FarmUI.Red;
-            iconImg.preserveAspect = true;
-            iconImg.raycastTarget = false;
-
-            Text title = FarmUI.Label(cover, "Title", "Low battery", 22, FarmUI.Text, TextAnchor.MiddleCenter, FontStyle.Bold);
-            FarmUI.Place((RectTransform)title.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -20f), new Vector2(500f, 30f));
-            ((RectTransform)title.transform).pivot = new Vector2(0.5f, 0.5f);
-
-            Text body = FarmUI.Label(cover, "Body", "Charge your laptop to use this app.", 15, FarmUI.TextMuted, TextAnchor.MiddleCenter);
-            FarmUI.Place((RectTransform)body.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -52f), new Vector2(500f, 22f));
-            ((RectTransform)body.transform).pivot = new Vector2(0.5f, 0.5f);
-
-            cover.gameObject.SetActive(LaptopBattery.IsDead);
-            return cover.gameObject;
+            Mouse mouse = Mouse.current;
+            if (mouse == null || !mouse.leftButton.wasPressedThisFrame || EventSystem.current == null) return;
+            hits.Clear();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = mouse.position.ReadValue() }, hits);
+            if (hits.Count == 0) return;
+            var win = hits[0].gameObject.GetComponentInParent<FarmWindow>();
+            if (win != null) win.Focus();
         }
     }
 }

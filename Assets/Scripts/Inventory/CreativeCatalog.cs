@@ -71,7 +71,7 @@ public static class CreativeCatalog
     }
 
     /// <summary>Narrow the visible list by category tab and search text.</summary>
-    public static void Filter(ItemCategory? category, string search)
+    public static void Filter(ItemCategory[] categories, string search)
     {
         Build();
 
@@ -80,7 +80,7 @@ public static class CreativeCatalog
 
         foreach (ItemDefinition item in all)
         {
-            if (category != null && item.category != category) continue;
+            if (categories != null && System.Array.IndexOf(categories, item.category) < 0) continue;
 
             if (lower != null)
             {

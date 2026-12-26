@@ -1,7 +1,7 @@
 // Scripts/UI/Shell/ShellWindow.cs
 // A prebuilt desktop window: title bar (drag with ShellWindowDrag), close button,
-// fade/scale open and close. Unlike FarmOS.OS.FarmWindow (the in-game laptop's
-// runtime-created window), this one lives in the scene and is just shown/hidden.
+// fade/scale open and close. Unlike FarmOS.OS.FarmWindow (a laptop
+// app, created when it's opened), this one lives in the scene and is just shown/hidden.
 using System;
 using System.Collections;
 using UnityEngine;

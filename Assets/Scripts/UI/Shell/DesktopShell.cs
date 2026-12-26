@@ -1,21 +1,21 @@
 // Scripts/UI/Shell/DesktopShell.cs
-// The desktop, in two modes:
+// Every full-screen menu, in two modes:
 //
-//   MENU  — main menu. Wallpaper, Continue card, dock: Worlds / Multiplayer /
-//           Settings. Power menu: Log out, Shut down.
-//   GAME  — Esc in a world. The game zooms out into a framed, slightly darker
-//           window (GameWindow) and keeps running; dock: IDE / Browser /
-//           Upgrades | Settings; battery in the top bar. Power menu: Save
-//           world, Save & quit, Quit without saving.
+//   MENU  The main menu: the FarmOS sign, the big buttons and the account pill
+//         over the wallpaper world's picture.
+//   GAME  Hidden while playing. Then one of:
+//           Pause   (Esc) the wooden pause board over the game.
+//           Laptop  (`) the game shrinks into a wooden frame (GameWindow) and
+//                   keeps running; the apps open from the buttons below it.
 //
-// Entering a world also goes through GameWindow: the world loads inside a
-// window on the desktop, then zooms to full screen.
+// Worlds, New world, Play together and Settings are boards in boardLayer, used by
+// both the main menu and the pause board. Laptop app windows live in windowLayer.
 //
-// Pure presentation: every action is raised as an event. MainMenuManager
-// handles the menu ones, PauseMenu the game ones, FarmDesktop opens the apps.
+// Pure presentation: every action is raised as an event. MainMenuManager handles
+// the menu ones, PauseMenu the game ones, FarmDesktop opens the apps.
 //
-// The desktop stays ACTIVE when hidden (alpha 0, no raycasts) so laptop apps
-// whose windows live here keep updating while the player is in the game.
+// This object stays ACTIVE when hidden (alpha 0, no raycasts) so laptop apps keep
+// updating while the player is in the game.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -25,82 +25,69 @@ using UnityEngine.UI;
 namespace FarmOS.Shell
 {
     public enum ShellMode { Menu, Game }
+    public enum GameView { None, Pause, Laptop }
 
     public class DesktopShell : MonoBehaviour
     {
         public CanvasGroup group;
 
-        [Header("Top bar")]
-        public Text clockText;
-        public Text syncText;
-        public Button systemMenuButton;     // power icon
-        public GameObject batteryRoot;      // game mode only
-        public RectTransform batteryFill;   // anchorMax.x driven
-        public Image batteryFillImage;
-        public Text batteryText;
-
-        [Header("System menu")]
-        public RectTransform systemMenu;
-        public Button systemMenuBlocker;    // full-screen, closes the menu on outside click
-        public Text systemMenuName;
-        public Text systemMenuHint;
-        public float systemMenuHeightMenu = 190f;
-        public float systemMenuHeightGame = 284f;
-        [Space]
-        public GameObject menuModeRows;
-        public Button logOutButton;
-        public Text logOutLabel;
-        public Button shutDownButton;
-        [Space]
-        public GameObject gameModeRows;
-        public Button saveButton;
-        public Button saveAndQuitButton;
-        public Button quitButton;
-        public Text systemStatusText;
-
-        [Header("Background")]
-        public GameObject wallpaper;        // menu mode
+        [Header("Main menu")]
+        public GameObject menuScreen;
         public Image wallpaperImage;
+        public AspectRatioFitter wallpaperFitter;
         public ContinueWidget continueWidget;
-        public CanvasGroup continueGroup;
+        public Button worldsButton;
+        public Button togetherButton;
+        public Button settingsButton;
+        public Button quitGameButton;
+        public Button wallpaperButton;
+        [Space]
+        public Text accountName;
+        public Text accountStatus;
+        public Button accountButton;
+        public Text accountButtonLabel;
+        public Color syncedColor = new Color(0.18f, 0.42f, 0.08f);
+        public Color guestColor = new Color(0.48f, 0.32f, 0.19f);
 
-        [Header("Chrome (faded by the game window's zoom)")]
-        public CanvasGroup topBarGroup;
-        public CanvasGroup menuDockGroup;
-        public CanvasGroup gameDockGroup;
-
-        [Header("Game")]
-        public GameWindow gameWindow;
-
-        [Header("Dock (menu)")]
-        public GameObject menuDock;
-        public Button worldsIcon;
-        public Button multiplayerIcon;
-        public Button settingsIcon;
-        public Button wallpaperIcon;
-        public Graphic worldsIndicator;
-        public Graphic multiplayerIndicator;
-        public Graphic settingsIndicator;
-
-        [Header("Dock (game)")]
-        public GameObject gameDock;
-        public Button ideIcon;
-        public Button browserIcon;
-        public Button upgradesIcon;
-        public Button terminalIcon;
-        public Button gameSettingsIcon;
-        public Graphic ideIndicator;
-        public Graphic browserIndicator;
-        public Graphic upgradesIndicator;
-        public Graphic terminalIndicator;
-        public Graphic gameSettingsIndicator;
-
-        [Header("Windows")]
-        public RectTransform windowLayer;   // shell windows AND laptop app windows
+        [Header("Boards (main menu and pause)")]
+        public RectTransform boardLayer;
+        public CanvasGroup boardShade;      // dims what's behind an open board; click = close it
+        public Button boardShadeButton;
         public WorldsWindow worldsWindow;
         public NewWorldWindow newWorldWindow;
         public SettingsWindow settingsWindow;
         public MultiplayerWindow multiplayerWindow;
+
+        [Header("Pause")]
+        public PauseBoard pauseBoard;
+
+        [Header("Game")]
+        public GameWindow gameWindow;
+
+        [Header("Laptop")]
+        public CanvasGroup topBarGroup;
+        public Text clockText;              // the game's time of day
+        public Image clockIcon;
+        public Sprite sunIcon, moonIcon;
+        public RectTransform batteryFill;   // anchorMax.x driven
+        public Image batteryFillImage;
+        public Sprite batteryFine, batteryLow;
+        public Text batteryText;
+        public CanvasGroup gameDockGroup;
+        public Button ideIcon;
+        public Button browserIcon;
+        public Button upgradesIcon;
+        public Button terminalIcon;
+        [Tooltip("Shown on an app's button while it is open.")]
+        public GameObject ideIndicator;
+        public GameObject browserIndicator;
+        public GameObject upgradesIndicator;
+        public GameObject terminalIndicator;
+        public Button backButton;           // back to the game
+        public RectTransform windowLayer;   // the laptop apps' windows
+        public CanvasGroup windowLayerGroup;
+        [Tooltip("Windows tucking into the dock when the laptop closes.")]
+        public float tuckSeconds = 0.26f;
 
         // menu
         public event Action<string> PlayWorldRequested;
@@ -110,127 +97,115 @@ namespace FarmOS.Shell
         public event Action ShutDownRequested;
         public event Action WallpaperRequested;      // open the wallpaper world
         // game
-        public event Action<string> AppRequested;   // "ide", "browser", "upgrades"
+        public event Action<string> AppRequested;    // "ide", "browser", "upgrades", "terminal"
+        public event Action ResumeRequested;         // Resume, or a click on the framed game
         public event Action SaveRequested;
+        public event Action LaptopRequested;
         public event Action SaveAndQuitRequested;
         public event Action QuitRequested;
-        public event Action ReturnToGameRequested;   // click on the framed game
 
         public ShellMode Mode { get; private set; } = ShellMode.Menu;
+        public GameView View { get; private set; } = GameView.None;
         public bool IsVisible => group.alpha > 0.01f && group.blocksRaycasts;
-        public bool IsSystemMenuOpen => systemMenu.gameObject.activeSelf;
 
-        /// <summary>Lets the game dock show which apps are open. Set by FarmDesktop.</summary>
+        /// <summary>Lets the dock show which apps are open. Set by FarmDesktop.</summary>
         public static Func<string, bool> IsAppOpen = _ => false;
 
         /// <summary>Which app ("ide", "browser", "upgrades") a window belongs to, or null. Set by FarmDesktop.</summary>
         public static Func<GameObject, string> AppIdForWindow = _ => null;
 
-        [Header("Tuck into the dock (Esc back to the game)")]
-        public float tuckSeconds = 0.26f;
-
         private float nextClockUpdate;
-        private Coroutine fade;
         private bool enterGamePending;
-        private string pendingWorldName;
 
         private void Awake()
         {
-            systemMenuButton.onClick.AddListener(() => SetSystemMenu(!IsSystemMenuOpen));
-            systemMenuBlocker.onClick.AddListener(CloseSystemMenu);
+            worldsButton.onClick.AddListener(worldsWindow.Open);
+            togetherButton.onClick.AddListener(multiplayerWindow.Open);
+            settingsButton.onClick.AddListener(settingsWindow.Open);
+            quitGameButton.onClick.AddListener(() => ShutDownRequested?.Invoke());
+            wallpaperButton.onClick.AddListener(() => WallpaperRequested?.Invoke());
+            accountButton.onClick.AddListener(() => LogOutRequested?.Invoke());
 
-            logOutButton.onClick.AddListener(() => { CloseSystemMenu(); LogOutRequested?.Invoke(); });
-            shutDownButton.onClick.AddListener(() => { CloseSystemMenu(); ShutDownRequested?.Invoke(); });
-            saveButton.onClick.AddListener(() => SaveRequested?.Invoke());
-            saveAndQuitButton.onClick.AddListener(() => { CloseSystemMenu(); SaveAndQuitRequested?.Invoke(); });
-            quitButton.onClick.AddListener(() => { CloseSystemMenu(); QuitRequested?.Invoke(); });
+            worldsWindow.PlayRequested += slot => PlayWorldRequested?.Invoke(slot);
+            worldsWindow.NewWorldRequested += OpenNewWorld;
+            newWorldWindow.CreateRequested += (n, s, d, c) => CreateWorldRequested?.Invoke(n, s, d, c);
+            multiplayerWindow.HostRequested += OpenNewWorld;
+            multiplayerWindow.JoinRequested += ip => JoinRequested?.Invoke(ip);
+            boardShadeButton.onClick.AddListener(() => CloseTopBoard());
 
-            worldsIcon.onClick.AddListener(() => Toggle(worldsWindow.window, worldsWindow.Open));
-            multiplayerIcon.onClick.AddListener(() => Toggle(multiplayerWindow.window, multiplayerWindow.Open));
-            settingsIcon.onClick.AddListener(() => Toggle(settingsWindow.window, settingsWindow.Open));
-            gameSettingsIcon.onClick.AddListener(() => Toggle(settingsWindow.window, settingsWindow.Open));
-            if (wallpaperIcon != null) wallpaperIcon.onClick.AddListener(() => WallpaperRequested?.Invoke());
+            pauseBoard.resumeButton.onClick.AddListener(() => ResumeRequested?.Invoke());
+            pauseBoard.saveButton.onClick.AddListener(() => SaveRequested?.Invoke());
+            pauseBoard.laptopButton.onClick.AddListener(() => LaptopRequested?.Invoke());
+            pauseBoard.settingsButton.onClick.AddListener(settingsWindow.Open);
+            pauseBoard.saveAndQuitButton.onClick.AddListener(() => SaveAndQuitRequested?.Invoke());
+            pauseBoard.quitButton.onClick.AddListener(() => { if (pauseBoard.ConfirmQuit()) QuitRequested?.Invoke(); });
 
             ideIcon.onClick.AddListener(() => AppRequested?.Invoke("ide"));
             browserIcon.onClick.AddListener(() => AppRequested?.Invoke("browser"));
             upgradesIcon.onClick.AddListener(() => AppRequested?.Invoke("upgrades"));
-            if (terminalIcon != null) terminalIcon.onClick.AddListener(() => AppRequested?.Invoke("terminal"));
+            terminalIcon.onClick.AddListener(() => AppRequested?.Invoke("terminal"));
 
-            worldsWindow.PlayRequested += slot => PlayWorldRequested?.Invoke(slot);
-            worldsWindow.NewWorldRequested += newWorldWindow.Open;
-            newWorldWindow.CreateRequested += (n, s, d, c) => CreateWorldRequested?.Invoke(n, s, d, c);
-            multiplayerWindow.HostRequested += newWorldWindow.Open;
-            multiplayerWindow.JoinRequested += ip => JoinRequested?.Invoke(ip);
+            backButton.onClick.AddListener(() => ResumeRequested?.Invoke());
 
             gameWindow.Entered += OnGameWindowEntered;
-            gameWindow.GameClicked += () => ReturnToGameRequested?.Invoke();
+            gameWindow.GameClicked += () => ResumeRequested?.Invoke();
         }
 
-        /// <summary>Dock click: open the window, or close it if it's already up front.</summary>
-        private static void Toggle(ShellWindow window, Action open)
+        private void OpenNewWorld()
         {
-            if (window.IsOpen && window.transform.GetSiblingIndex() == window.transform.parent.childCount - 1)
-                window.Close();
-            else
-                open();
+            worldsWindow.window.Close();
+            multiplayerWindow.window.Close();
+            newWorldWindow.Open();
         }
 
-        // ── Menu mode ──────────────────────────────────────────────────────
+        // ── Main menu ──────────────────────────────────────────────────────
 
         public void Show(AuthSession session)
         {
             SetMode(ShellMode.Menu);
-            CloseAllShellWindows();
+            CloseAllBoards();
             ApplyWallpaper();
-            SetMenuBackgroundAlpha(1f);
-            SetChromeAlpha(1f);
 
             bool guest = session == null || session.IsGuest;
-            systemMenuName.text = guest ? "Guest" : session.Username;
-            systemMenuHint.text = guest ? "Worlds stay on this PC" : "Worlds back up to your account";
-            logOutLabel.text = guest ? "Sign in…" : "Log out";
-            syncText.text = guest ? "Not backed up" : "Synced";
-            syncText.color = guest ? FarmOS.OS.FarmUI.Amber : FarmOS.OS.FarmUI.TextMuted;
+            accountName.text = guest ? "Guest" : session.Username;
+            accountStatus.text = guest ? "Worlds stay on this PC" : "Worlds synced";
+            accountStatus.color = guest ? guestColor : syncedColor;
+            accountButtonLabel.text = guest ? "Sign in" : "Log out";
 
             RefreshContinue();
-            UpdateClock();
-            SetVisible(true, 0f);
+            SetVisible(true);
         }
 
-        Sprite defaultWallpaper;
-        bool haveDefaultWallpaper;
+        private Sprite defaultWallpaper;
 
         /// <summary>
-        /// Show the picture saved from the wallpaper world, or the built-in
-        /// wallpaper if the player hasn't saved one yet.
+        /// The picture saved from the wallpaper world, or the built-in farm if the
+        /// player hasn't saved one yet.
         /// </summary>
         public void ApplyWallpaper()
         {
-            if (wallpaperImage == null) return;
-            if (!haveDefaultWallpaper) { defaultWallpaper = wallpaperImage.sprite; haveDefaultWallpaper = true; }
-
+            if (defaultWallpaper == null) defaultWallpaper = wallpaperImage.sprite;
             Sprite snap = WallpaperSnapshot.Load();
-            wallpaperImage.sprite = snap != null ? snap : defaultWallpaper;
-            wallpaperImage.preserveAspect = false;
+            Sprite s = snap != null ? snap : defaultWallpaper;
+            wallpaperImage.sprite = s;
+            if (s != null) wallpaperFitter.aspectRatio = s.rect.width / Mathf.Max(1f, s.rect.height);
         }
 
         public void RefreshContinue()
         {
             SaveHeader recent = SaveSlots.MostRecent();
             continueWidget.Bind(recent,
-                resume: () => { if (recent != null) PlayWorldRequested?.Invoke(recent.slotId); },
-                newWorld: newWorldWindow.Open,
-                allWorlds: worldsWindow.Open);
+                resume: () => PlayWorldRequested?.Invoke(recent.slotId),
+                newWorld: OpenNewWorld);
         }
 
-        // ── Game mode ──────────────────────────────────────────────────────
+        // ── Entering a world ───────────────────────────────────────────────
 
-        /// <summary>The world starts loading inside a window on the desktop.</summary>
+        /// <summary>The loading screen covers the menu while the world loads behind it.</summary>
         public void BeginWorldLoad(string title, string subtitle)
         {
-            CloseAllShellWindows();
-            CloseSystemMenu();
-            SetVisible(true, 0f);
+            CloseAllBoards();
+            SetVisible(true);
             gameWindow.BeginLoading(title, subtitle);
         }
 
@@ -239,65 +214,85 @@ namespace FarmOS.Shell
             if (gameWindow.Current == GameWindow.State.Loading) gameWindow.Abort();
         }
 
+        /// <summary>The world is ready: take the menu away so the loading screen fades onto the game.</summary>
+        public void HideMenuScreen() => menuScreen.SetActive(false);
+
         /// <summary>
-        /// Called when a world starts (by PauseMenu, once the local player
-        /// exists): switch to game mode, hidden. If the world is still loading
-        /// in its window, this waits until the zoom-in has landed.
+        /// Called when a world starts (by PauseMenu, once the local player exists):
+        /// switch to game mode, hidden. If the loading screen is still up, this waits
+        /// until it has gone.
         /// </summary>
-        public void EnterGame(string worldName)
+        public void EnterGame()
         {
-            pendingWorldName = worldName;
             if (gameWindow.IsBusy) { enterGamePending = true; return; }
             ApplyEnterGame();
         }
 
         private void OnGameWindowEntered()
         {
-            SetMenuBackgroundAlpha(1f);
-            SetChromeAlpha(1f);
             if (enterGamePending) ApplyEnterGame();
-            else SetVisible(false, 0f);
+            else SetVisible(false);
         }
 
         private void ApplyEnterGame()
         {
             enterGamePending = false;
-            string worldName = pendingWorldName;
             SetMode(ShellMode.Game);
-            CloseAllShellWindows();
-            AuthSession s = AccountServices.Auth.Current;
-            systemMenuName.text = string.IsNullOrEmpty(worldName) ? "This world" : worldName;
-            systemMenuHint.text = s == null || s.IsGuest ? "Playing as guest" : $"Signed in as {s.Username}";
-            SetSystemStatus("");
-            SetVisible(false, 0f);
+            CloseAllBoards();
+            SetVisible(false);
         }
 
-        /// <summary>Esc: the game zooms out into its window on the desktop; open windows pop out of the dock.</summary>
-        public void ShowInGame()
+        // ── Pause ──────────────────────────────────────────────────────────
+
+        public void ShowPause(string title, string status)
         {
             if (gameWindow.IsBusy) return;
+            SetView(GameView.Pause);
+            pauseBoard.SetStatus(status);
+            SetVisible(true);
+            pauseBoard.Show(title);
+        }
+
+        public void HidePause()
+        {
+            if (View != GameView.Pause) return;
+            CloseAllBoards();
+            SetVisible(false);
+            SetView(GameView.None);
+        }
+
+        public void SetPauseStatus(string message) => pauseBoard.SetStatus(message);
+
+        // ── Laptop ─────────────────────────────────────────────────────────
+
+        /// <summary>The game zooms out into its window; open apps pop out of the dock.</summary>
+        public void ShowLaptop(string worldName)
+        {
+            if (gameWindow.IsBusy) return;
+            CloseAllBoards();
+            SetView(GameView.Laptop);
             UpdateClock();
             SetChromeAlpha(0f);
-            SetVisible(true, 0f);
+            SetVisible(true);
+            gameWindow.titleText.text = worldName;
             gameWindow.ZoomOut();
             StartCoroutine(CoTuck(toDock: false));
         }
 
-        /// <summary>Esc again: open windows tuck into their dock icons while the game zooms back to full screen.</summary>
-        public void HideInGame()
+        /// <summary>Open apps tuck into their dock icons while the game zooms back to full screen.</summary>
+        public void HideLaptop()
         {
-            if (gameWindow.IsBusy) return;
-            CloseSystemMenu();
+            if (gameWindow.IsBusy || View != GameView.Laptop) return;
             StartCoroutine(CoTuck(toDock: true));
             gameWindow.ZoomIn(() =>
             {
-                SetVisible(false, 0f);
-                SetChromeAlpha(1f);
-                RestoreTucked();   // back in place, ready for the next Esc
+                SetVisible(false);
+                RestoreTucked();   // back in place, ready for the next time
+                SetView(GameView.None);
             });
         }
 
-        // ── Tuck / untuck windows (a small macOS-style "minimise to dock") ──
+        // ── Tuck / untuck windows ──────────────────────────────────────────
 
         private struct Tucked
         {
@@ -313,7 +308,6 @@ namespace FarmOS.Shell
         {
             RestoreTucked();
 
-            // Every window that's actually on screen: shell windows and app windows.
             foreach (Transform child in windowLayer)
             {
                 if (!child.gameObject.activeInHierarchy) continue;
@@ -363,116 +357,108 @@ namespace FarmOS.Shell
 
         private Transform DockTargetFor(GameObject window)
         {
-            if (window == settingsWindow.gameObject) return gameSettingsIcon.transform;
             switch (AppIdForWindow(window))
             {
                 case "ide": return ideIcon.transform;
                 case "browser": return browserIcon.transform;
                 case "upgrades": return upgradesIcon.transform;
-                case "terminal" when terminalIcon != null: return terminalIcon.transform;
-                default: return gameDock.transform;
+                case "terminal": return terminalIcon.transform;
+                default: return gameDockGroup.transform;
             }
         }
 
-        /// <summary>Leaving a world: drop the game window and the desktop at once.</summary>
+        // ── Shared ─────────────────────────────────────────────────────────
+
+        /// <summary>Leaving a world: drop everything at once.</summary>
         public void LeaveGame()
         {
             enterGamePending = false;
+            StopAllCoroutines();
+            RestoreTucked();
             gameWindow.ResetToHidden();
+            CloseAllBoards();
+            SetView(GameView.None);
             HideInstant();
-        }
-
-        public void SetMenuBackgroundAlpha(float a)
-        {
-            Color c = wallpaperImage.color;
-            c.a = a;
-            wallpaperImage.color = c;
-            continueGroup.alpha = a;
         }
 
         public void SetChromeAlpha(float a)
         {
             topBarGroup.alpha = a;
-            menuDockGroup.alpha = a;
             gameDockGroup.alpha = a;
         }
 
-        public void SetSystemStatus(string message) => systemStatusText.text = message ?? "";
+        public void HideInstant() => SetVisible(false);
 
-        // ── Shared ─────────────────────────────────────────────────────────
-
-        public IEnumerator Hide()
+        /// <summary>Closes the board on top (Esc, or a click beside it). False if none was open.</summary>
+        public bool CloseTopBoard()
         {
-            SetVisible(false, 0.3f);
-            yield return ShellAnim.Wait(0.3f);
+            ShellWindow top = null;
+            foreach (ShellWindow w in Boards())
+                if (w.IsOpen && (top == null || w.transform.GetSiblingIndex() > top.transform.GetSiblingIndex())) top = w;
+            if (top == null) return false;
+            top.Close();
+            return true;
         }
 
-        public void HideInstant() => SetVisible(false, 0f);
+        private IEnumerable<ShellWindow> Boards()
+        {
+            yield return worldsWindow.window;
+            yield return newWorldWindow.window;
+            yield return settingsWindow.window;
+            yield return multiplayerWindow.window;
+        }
 
-        public void CloseSystemMenu() => SetSystemMenu(false);
+        private void CloseAllBoards()
+        {
+            foreach (ShellWindow w in Boards()) w.CloseInstant();
+            ShellAnim.SetVisible(boardShade, false);
+        }
 
         private void SetMode(ShellMode mode)
         {
             Mode = mode;
-            bool game = mode == ShellMode.Game;
-
-            wallpaper.SetActive(!game);   // in game mode the game itself is behind
-            continueWidget.gameObject.SetActive(!game);
-            menuDock.SetActive(!game);
-            gameDock.SetActive(game);
-            menuModeRows.SetActive(!game);
-            gameModeRows.SetActive(game);
-            batteryRoot.SetActive(game);
-            syncText.gameObject.SetActive(!game);
-            systemMenu.sizeDelta = new Vector2(systemMenu.sizeDelta.x, game ? systemMenuHeightGame : systemMenuHeightMenu);
-            CloseSystemMenu();
+            menuScreen.SetActive(mode == ShellMode.Menu);
+            SetView(GameView.None);
         }
 
-        private void CloseAllShellWindows()
+        private void SetView(GameView view)
         {
-            worldsWindow.window.CloseInstant();
-            newWorldWindow.window.CloseInstant();
-            settingsWindow.window.CloseInstant();
-            multiplayerWindow.window.CloseInstant();
+            View = view;
+            bool laptop = view == GameView.Laptop;
+            topBarGroup.gameObject.SetActive(laptop);
+            gameDockGroup.gameObject.SetActive(laptop);
+            ShellAnim.SetVisible(windowLayerGroup, laptop);
+            if (view != GameView.Pause) pauseBoard.Hide();
         }
 
-        private void SetVisible(bool visible, float seconds)
+        private void SetVisible(bool visible)
         {
             gameObject.SetActive(true);
-            group.interactable = group.blocksRaycasts = visible;
-            if (fade != null) StopCoroutine(fade);
-            if (seconds <= 0f) group.alpha = visible ? 1f : 0f;
-            else fade = StartCoroutine(ShellAnim.Fade(group, visible ? 1f : 0f, seconds));
-        }
-
-        private void SetSystemMenu(bool open)
-        {
-            systemMenu.gameObject.SetActive(open);
-            systemMenuBlocker.gameObject.SetActive(open);
-            if (open) systemMenu.SetAsLastSibling();
+            ShellAnim.SetVisible(group, visible);
         }
 
         private void Update()
         {
             if (!IsVisible) return;
 
-            if (Time.unscaledTime >= nextClockUpdate) UpdateClock();
+            bool boardOpen = false;
+            foreach (ShellWindow w in Boards()) boardOpen |= w.IsOpen;
+            boardShade.alpha = Mathf.MoveTowards(boardShade.alpha, boardOpen ? 1f : 0f, Time.unscaledDeltaTime * 7f);
+            boardShade.blocksRaycasts = boardShade.interactable = boardOpen;
 
             if (Mode == ShellMode.Menu)
             {
-                worldsIndicator.enabled      = worldsWindow.window.IsOpen || newWorldWindow.window.IsOpen;
-                multiplayerIndicator.enabled = multiplayerWindow.window.IsOpen;
-                settingsIndicator.enabled    = settingsWindow.window.IsOpen;
+                if (!gameWindow.IsBusy && boardOpen && UIEscape.TryConsume()) CloseTopBoard();
+                return;
             }
-            else
-            {
-                ideIndicator.enabled          = IsAppOpen("ide");
-                browserIndicator.enabled      = IsAppOpen("browser");
-                upgradesIndicator.enabled     = IsAppOpen("upgrades");
-                if (terminalIndicator != null) terminalIndicator.enabled = IsAppOpen("terminal");
-                gameSettingsIndicator.enabled = settingsWindow.window.IsOpen;
-                UpdateBattery();
-            }
+
+            if (View != GameView.Laptop) return;
+            if (Time.unscaledTime >= nextClockUpdate) UpdateClock();
+            ideIndicator.SetActive(IsAppOpen("ide"));
+            browserIndicator.SetActive(IsAppOpen("browser"));
+            upgradesIndicator.SetActive(IsAppOpen("upgrades"));
+            terminalIndicator.SetActive(IsAppOpen("terminal"));
+            UpdateBattery();
         }
 
         private void UpdateBattery()
@@ -481,18 +467,21 @@ namespace FarmOS.Shell
             Vector2 max = batteryFill.anchorMax;
             max.x = level;
             batteryFill.anchorMax = max;
-            batteryFillImage.color = level > 0.2f ? FarmOS.OS.FarmUI.Text
-                                   : level > 0f ? FarmOS.OS.FarmUI.Red
-                                   : new Color(0f, 0f, 0f, 0f);
+            batteryFillImage.sprite = level > 0.2f ? batteryFine : batteryLow;
+            batteryFillImage.enabled = level > 0.02f;
             batteryText.text = FarmOS.LaptopBattery.IsCharging
-                ? $"{FarmOS.LaptopBattery.Percent}%  charging"
+                ? $"Charging {FarmOS.LaptopBattery.Percent}%"
                 : $"{FarmOS.LaptopBattery.Percent}%";
         }
 
         private void UpdateClock()
         {
             nextClockUpdate = Time.unscaledTime + 1f;
-            clockText.text = DateTime.Now.ToString("MMM d  HH:mm");
+            DayNightCycle sky = DayNightCycle.Instance;
+            if (sky == null) return;
+            int minutes = GameHUD.MinutesOfDay(sky);
+            clockText.text = $"{minutes / 60:00}:{minutes % 60:00}";
+            clockIcon.sprite = GameHUD.IsDaytime(minutes) ? sunIcon : moonIcon;
         }
     }
 }

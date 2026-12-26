@@ -42,6 +42,7 @@ public static class GameRules
     public const string NaturalRegeneration = "naturalRegeneration";
     public const string DoCropGrowth        = "doCropGrowth";
     public const string LaptopBatteryDrain  = "laptopBatteryDrain";
+    public const string MachinesNeedPower   = "machinesNeedPower";
     public const string DayLength           = "dayLength";
 
     public static readonly RuleDef[] All =
@@ -52,6 +53,7 @@ public static class GameRules
         new RuleDef(NaturalRegeneration, true, "Players slowly heal when they haven't been hit."),
         new RuleDef(DoCropGrowth,        true, "Watered crops grow."),
         new RuleDef(LaptopBatteryDrain,  true, "The laptop battery drains while an app is open."),
+        new RuleDef(MachinesNeedPower,   true, "Pumps, drone pods and laptop chargers need power. false: they run for free."),
         new RuleDef(DayLength, 180, 30, 7200, "Real seconds in one full day."),
     };
 

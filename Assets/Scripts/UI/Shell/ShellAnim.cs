@@ -11,6 +11,12 @@ namespace FarmOS.Shell
     public static class ShellAnim
     {
         public static float EaseOutCubic(float t) { t = 1f - Mathf.Clamp01(t); return 1f - t * t * t; }
+        /// <summary>Overshoots a little, then settles.</summary>
+        public static float EaseOutBack(float t)
+        {
+            t = Mathf.Clamp01(t) - 1f;
+            return 1f + t * t * (2.7f * t + 1.7f);
+        }
         public static float EaseInOut(float t)    => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t));
 
         /// <summary>Calls <paramref name="step"/> with an eased 0..1 over <paramref name="duration"/>.</summary>

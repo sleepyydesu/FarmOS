@@ -22,7 +22,7 @@
 // transform.forward — that is deliberate, not an oversight.
 using UnityEngine;
 
-public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
+public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint, IPowerUser
 {
     [Header("Pump")]
     [Tooltip("Units per second drawn at full running speed.")]
@@ -39,6 +39,16 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
     [Tooltip("Fluid produced when the pump itself is below the world water line. " +
              "Set to your Water asset; leave null to disable open-water pumping.")]
     public FluidDefinition ambientWaterFluid;
+
+    [Header("Power")]
+    [Tooltip("Watts it needs while pumping. With less, it pumps slower.")]
+    [Min(0f)] public float watts = 10f;
+
+    public PowerLink Power { get; } = new();
+    public float WantedWatts => hasWork ? watts : 0f;
+
+    /// <summary>Server: there is something to pump and somewhere to put it.</summary>
+    private bool hasWork;
 
     [Header("State")]
     public bool running = true;
@@ -80,7 +90,7 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
     }
 
     public override bool CanConnectTo(VehiclePart other) =>
-        base.CanConnectTo(other) && other is FluidTankBlock;   // ports are tank blocks
+        base.CanConnectTo(other) && (other is FluidTankBlock || other is IPowerNode);   // ports are tank blocks
 
     // ── Pipe endpoint ─────────────────────────────────────────────────────────
     //
@@ -137,6 +147,7 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
     void FixedUpdate()
     {
         if (!IsServer) return;
+        hasWork = false;
         if (!running) { Status = "off"; return; }
 
         // A wired or adjacent tank takes priority; otherwise fill the buffer a
@@ -145,7 +156,9 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
         IFluidContainer dest = (IFluidContainer)Destination ?? pipeBuffer;
         if (dest == null) { Status = "no tank"; return; }
 
+        // Room is asked for at full speed; how much is drawn depends on the power.
         float budget = pumpRate * Time.fixedDeltaTime;
+        float speed = this.Speed();
 
         // A registered source first — rivers, puddles, oil deposits.
         IFluidSource source = FluidSourceRegistry.Nearest(transform.position, reach, onlyFluid);
@@ -158,7 +171,10 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
             float room = dest.Insert(fluid, budget, simulate: true);
             if (room <= 0.0001f) { Status = "tank full"; return; }
 
-            float drawn = source.DrawFluid(room);
+            hasWork = true;
+            if (speed <= 0.01f) { Status = "no power"; return; }
+
+            float drawn = source.DrawFluid(Mathf.Min(room, budget * speed));
             if (drawn > 0.0001f)
             {
                 dest.Insert(fluid, drawn, simulate: false);
@@ -173,7 +189,10 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
             float room = dest.Insert(ambientWaterFluid, budget, simulate: true);
             if (room <= 0.0001f) { Status = "tank full"; return; }
 
-            dest.Insert(ambientWaterFluid, room, simulate: false);
+            hasWork = true;
+            if (speed <= 0.01f) { Status = "no power"; return; }
+
+            dest.Insert(ambientWaterFluid, Mathf.Min(room, budget * speed), simulate: false);
             Status = "pumping water";
             return;
         }
@@ -294,7 +313,7 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
 
     private FluidDefinition VisualFluid()
     {
-        if (!running) return null;
+        if (!running || this.Speed() <= 0.01f) return null;
         if (pipeBuffer.Fluid != null) return pipeBuffer.Fluid;
         IFluidSource src = FluidSourceRegistry.Nearest(transform.position, reach, onlyFluid);
         if (src != null) return src.SourceFluid;
@@ -324,7 +343,7 @@ public class FluidPumpBlock : VehiclePart, IFluidPipeEndpoint
 
         if (!shownPumping) return;
 
-        if (impeller != null) impeller.Rotate(0f, 0f, 900f * Time.deltaTime, Space.Self);
+        if (impeller != null) impeller.Rotate(0f, 0f, 900f * this.Speed() * Time.deltaTime, Space.Self);
 
         // Bubbles run from the drum out the back toward the pipe.
         float len = TubeFront - TubeBack;

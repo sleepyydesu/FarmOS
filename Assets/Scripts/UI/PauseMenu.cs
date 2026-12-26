@@ -1,21 +1,20 @@
 // Scripts/UI/PauseMenu.cs
 //
-// The in-game desktop. Esc zooms the game out into a framed window on the OS
-// shell's desktop (GAME mode; see GameWindow): the world keeps running, the laptop apps
-// (IDE, Browser, Upgrades) open from the dock at the bottom, and Save /
-// Save & quit / Quit without saving live in the power menu (top right).
+// What Esc and ` do while a world is running.
 //
-// The class keeps its old name because input gates all over the game already
-// read PauseMenu.IsOpen ("is a full-screen menu up?"). It has no UI of its own
-// any more — the shell (OSShell prefab) is the UI.
+//   Esc  The pause board (Resume, Save world, Open laptop, Settings, Save and
+//        quit, Quit without saving) over the game. Playing alone, the world
+//        really stops; with anyone else connected it can't, so it keeps running.
+//   `    The laptop: the game zooms out into a framed window (GameWindow) and
+//        keeps running while you code, so you can watch your machines work.
 //
-// ESCAPE IS SHARED. ContainerUI closes itself on Escape, and the part menu and
-// the inventory are windows a player expects Escape to back out of before it
-// means "desktop". So the key closes the topmost thing first (HandleEscape).
+// It has no UI of its own; the shell (OSShell prefab) is the UI. The class name
+// and IsOpen ("is a full-screen menu up?") are read by input gates all over the
+// game. IsOpen covers both; IsLaptopOpen is just the laptop.
 //
-// TIME KEEPS RUNNING. The old pause menu froze Time.timeScale in solo play; the
-// desktop doesn't, because the point of it is watching your machines and drones
-// work behind the apps — the way the laptop behaved before.
+// ESCAPE IS SHARED. Chests, the part menu and the inventory close themselves on
+// Escape, and a player expects to back out of those first. So the key closes the
+// topmost thing first (HandleEscape).
 using FarmOS.OS;
 using FarmOS.Shell;
 using UnityEngine;
@@ -25,8 +24,10 @@ public class PauseMenu : MonoBehaviour
 {
     public static PauseMenu Instance { get; private set; }
 
-    /// <summary>True while the in-game desktop is on screen. Read by input gates.</summary>
+    /// <summary>True while the pause board or the laptop is up. Read by input gates.</summary>
     public static bool IsOpen { get; private set; }
+
+    public static bool IsLaptopOpen => LaptopUI.IsOpen;
 
     private const string MainMenuScene = "MainMenu";
 
@@ -81,13 +82,14 @@ public class PauseMenu : MonoBehaviour
         FarmDesktop.Ensure();
 
         desktop = shell.desktop;
-        desktop.EnterGame(SaveManager.Instance != null ? SaveManager.Instance.ActiveWorldName : null);
+        desktop.EnterGame();
         desktop.SaveRequested        += OnSave;
         desktop.SaveAndQuitRequested += OnSaveAndQuit;
         desktop.QuitRequested        += OnQuitWithoutSaving;
-        desktop.ReturnToGameRequested += OnReturnToGame;
+        desktop.ResumeRequested      += Close;
+        desktop.LaptopRequested      += OpenLaptop;
 
-        SetOpen(false);
+        SetState(false, false);
     }
 
     private void OnDestroy()
@@ -99,36 +101,35 @@ public class PauseMenu : MonoBehaviour
             desktop.SaveRequested        -= OnSave;
             desktop.SaveAndQuitRequested -= OnSaveAndQuit;
             desktop.QuitRequested        -= OnQuitWithoutSaving;
-            desktop.ReturnToGameRequested -= OnReturnToGame;
+            desktop.ResumeRequested      -= Close;
+            desktop.LaptopRequested      -= OpenLaptop;
             desktop.LeaveGame();
         }
 
         // App windows hold references into the world we're leaving.
         if (FarmDesktop.Instance != null) FarmDesktop.Instance.CloseAllWindows();
 
-        IsOpen = false;
-        LaptopUI.IsOpen = false;
+        SetState(false, false);
         SetHudVisible(true);
         Instance = null;
     }
 
     private void Update()
     {
-        // The player object going away means we left the world — the desktop
-        // session belongs to a world, not to the app.
+        // The player object going away means we left the world.
         if (PlayerInventory.LocalInstance == null) { Destroy(gameObject); return; }
 
         HandleEscape();
+        HandleLaptopKey();
+        SetFrozen(IsOpen && !IsLaptopOpen && PlayingAlone);   // every frame: someone may join while it's paused
 
-        // The HUD follows the desktop's actual visibility, so it comes back
-        // only once the zoom-in has finished (and stays hidden while loading).
+        // The HUD steps aside for the pause board, the laptop and the loading screen.
         bool hud = desktop == null || !desktop.IsVisible;
         if (hud != hudShown) { hudShown = hud; SetHudVisible(hud); }
     }
 
     /// <summary>
-    /// Escape closes the topmost thing. Only when nothing else is up does it
-    /// switch between the game and the desktop.
+    /// Escape closes the topmost thing. Only when nothing else is up does it pause.
     ///
     /// The inventory, container and part menu each close themselves on Escape
     /// (through UIEscape, so only one of us acts per press). While one of them
@@ -139,37 +140,87 @@ public class PauseMenu : MonoBehaviour
     {
         if (!UIEscape.PressedThisFrame) return;
         if (desktop.gameWindow.IsBusy) return;   // mid-load or mid-zoom
-
         if (ContainerUI.IsOpen || PartMenuUI.IsOpen || InventorySystem.IsInventoryOpen) return;
-
         if (!UIEscape.TryConsume()) return;      // a window took this press
 
-        if (IsOpen && desktop.IsSystemMenuOpen) { desktop.CloseSystemMenu(); return; }
+        if (IsOpen && desktop.CloseTopBoard()) return;   // Settings, over the pause board
+        if (IsOpen) Close();
+        else Pause();
+    }
 
-        SetOpen(!IsOpen);
+    /// <summary>
+    /// ` (the key above Tab) opens the laptop and closes it again. The laptop's text
+    /// boxes ignore that key (FarmUI.SkipLaptopKey), so it never lands in your code.
+    /// </summary>
+    private void HandleLaptopKey()
+    {
+        Keyboard kb = Keyboard.current;
+        if (kb == null || !kb.backquoteKey.wasPressedThisFrame || kb.shiftKey.isPressed || kb.ctrlKey.isPressed) return;
+        if (desktop.gameWindow.IsBusy) return;
+        if (IsLaptopOpen) { Close(); return; }
+        if (IsOpen) { OpenLaptop(); return; }   // from the pause board
+        if (ContainerUI.IsOpen || PartMenuUI.IsOpen || InventorySystem.IsInventoryOpen || InventorySystem.IsSearchFocused) return;
+        OpenLaptop();
     }
 
     // ══════════════════════════════════════════════════════════════════════════
     //  Open / close
     // ══════════════════════════════════════════════════════════════════════════
 
-    public void SetOpen(bool open)
+    public void Pause()
+    {
+        if (IsOpen || desktop.gameWindow.IsBusy) return;
+        SetState(true, false);
+        desktop.ShowPause(PlayingAlone ? "Paused" : "Menu", WorldName);
+    }
+
+    public void OpenLaptop()
+    {
+        if (IsLaptopOpen || desktop.gameWindow.IsBusy) return;
+        desktop.HidePause();
+        SetState(true, true);
+        desktop.ShowLaptop(WorldName);
+    }
+
+    /// <summary>Back to the game from whichever is open.</summary>
+    public void Close()
+    {
+        if (!IsOpen || desktop.gameWindow.IsBusy) return;
+        if (IsLaptopOpen) desktop.HideLaptop();
+        else desktop.HidePause();
+        SetState(false, false);
+    }
+
+    private static void SetState(bool open, bool laptop)
     {
         IsOpen = open;
-        LaptopUI.IsOpen = open;   // older code reads this as "laptop on screen"
-
-        if (desktop != null)
-        {
-            if (open) desktop.ShowInGame();
-            else      desktop.HideInGame();
-        }
-
+        LaptopUI.IsOpen = laptop;
+        if (!open || laptop) SetFrozen(false);
         UICursorState.Refresh();
     }
 
+    private static string WorldName =>
+        SaveManager.Instance != null && !string.IsNullOrEmpty(SaveManager.Instance.ActiveWorldName)
+            ? SaveManager.Instance.ActiveWorldName : "This world";
+
+    /// <summary>Hosting with nobody else connected.</summary>
+    private static bool PlayingAlone
+    {
+        get
+        {
+            var nm = FishNet.InstanceFinder.NetworkManager;
+            return nm != null && nm.IsServerStarted && nm.ServerManager.Clients.Count <= 1;
+        }
+    }
+
+    private static void SetFrozen(bool frozen)
+    {
+        float scale = frozen ? 0f : 1f;
+        if (Time.timeScale != scale) Time.timeScale = scale;
+    }
+
     /// <summary>
-    /// The hotbar sits exactly where the dock goes, so the game HUD steps aside
-    /// while the desktop is up (it's the inventory's canvas).
+    /// The game HUD is the inventory's canvas.
     /// </summary>
     private static void SetHudVisible(bool visible)
     {
@@ -179,17 +230,17 @@ public class PauseMenu : MonoBehaviour
     }
 
     // ══════════════════════════════════════════════════════════════════════════
-    //  Power menu actions
+    //  Pause board actions
     // ══════════════════════════════════════════════════════════════════════════
 
     private void OnSave()
     {
         SaveManager sm = SaveManager.Instance;
-        if (sm == null) { desktop.SetSystemStatus("No save session."); return; }
+        if (sm == null) { desktop.SetPauseStatus("No save session."); return; }
 
         if (!sm.CanSave)
         {
-            desktop.SetSystemStatus(FishNet.InstanceFinder.IsClientOnlyStarted
+            desktop.SetPauseStatus(FishNet.InstanceFinder.IsClientOnlyStarted
                 ? "Only the host can save this world."
                 : "Can't save right now.");
             return;
@@ -197,14 +248,14 @@ public class PauseMenu : MonoBehaviour
 
         bool ok = sm.SaveNow();
         if (ok && WallpaperWorld.IsActive) WallpaperSnapshot.Capture();
-        desktop.SetSystemStatus(ok ? sm.LastSaveSummary : "Save failed. See the log.");
+        desktop.SetPauseStatus(ok ? sm.LastSaveSummary : "Save failed. See the log.");
     }
 
     private void OnSaveAndQuit()
     {
         SaveManager sm = SaveManager.Instance;
 
-        // Saving the wallpaper world also updates the desktop background.
+        // Saving the wallpaper world also updates the main menu background.
         // Before LeaveWorld, while the world is still loaded.
         if (sm != null && sm.CanSave && WallpaperWorld.IsActive) WallpaperSnapshot.Capture();
 
@@ -223,12 +274,9 @@ public class PauseMenu : MonoBehaviour
         else UnityEngine.SceneManagement.SceneManager.LoadScene(MainMenuScene);
     }
 
-    private void OnReturnToGame() => SetOpen(false);   // clicked the framed game
-
     private void LeaveWorld()
     {
-        IsOpen = false;
-        LaptopUI.IsOpen = false;
+        SetState(false, false);
         if (desktop != null) desktop.LeaveGame();
     }
 }

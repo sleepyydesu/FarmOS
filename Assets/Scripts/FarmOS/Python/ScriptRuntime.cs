@@ -17,6 +17,7 @@ namespace FarmOS.Scripting
         private object result;
         private string error;
 
+        public bool IsDone => done.IsSet;
         public void Finish(object value) { result = value; done.Set(); }
         public void Fail(string message) { error = message; done.Set(); }
 
@@ -46,6 +47,7 @@ namespace FarmOS.Scripting
         private readonly ConcurrentQueue<string> output = new ConcurrentQueue<string>();
         private CancellationTokenSource cts;
         private Thread thread;
+        private volatile HostCall current;        // the call the script is waiting in
 
         public PyInterpreter Interpreter { get; private set; }
 
@@ -59,8 +61,12 @@ namespace FarmOS.Scripting
             Interpreter.RegisterHost(pyName, lockId, (args, line) =>
             {
                 var call = new HostCall { Name = pyName, Args = args, Line = line };
+                current = call;
                 calls.Enqueue(call);
-                return call.Await(cts.Token);
+                // While it waits, the script stands still: let Snapshot() look at it.
+                Monitor.Exit(Interpreter.RunLock);
+                try { return call.Await(cts.Token); }
+                finally { Monitor.Enter(Interpreter.RunLock); current = null; }
             });
         }
 
@@ -70,7 +76,8 @@ namespace FarmOS.Scripting
             Interpreter.Output = line => output.Enqueue(line);
         }
 
-        public void Start(string source)
+        /// <param name="state">From Snapshot(): carry on from there.</param>
+        public void Start(string source, byte[] state = null)
         {
             if (State == ScriptState.Running) return;
             cts = new CancellationTokenSource();
@@ -81,9 +88,10 @@ namespace FarmOS.Scripting
 
             thread = new Thread(() =>
             {
+                Monitor.Enter(Interpreter.RunLock);
                 try
                 {
-                    Interpreter.Run(source);
+                    Interpreter.Run(source, state);
                     State = ScriptState.Finished;
                 }
                 catch (OperationCanceledException)
@@ -101,7 +109,8 @@ namespace FarmOS.Scripting
                     ErrorText = "Internal error: " + ex.Message;
                     State = ScriptState.Failed;
                 }
-            })
+                finally { Monitor.Exit(Interpreter.RunLock); }
+            }, 4 * 1024 * 1024)
             { IsBackground = true, Name = "FarmOS Script" };
             thread.Start();
         }
@@ -112,6 +121,35 @@ namespace FarmOS.Scripting
             cts?.Cancel();
             // fail any call still waiting so nothing dangles
             while (calls.TryDequeue(out HostCall c)) c.Fail("stopped");
+        }
+
+        /// <summary>
+        /// Everything needed to carry this script on later: where it is in every
+        /// function, all its variables, and the call it is waiting in (which will be
+        /// made again). Main thread. Null if it isn't running or wouldn't hold still.
+        /// </summary>
+        public byte[] Snapshot(int timeoutMs = 250)
+        {
+            if (State != ScriptState.Running) return null;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Interpreter.PauseRequested = true;
+            try
+            {
+                while (watch.ElapsedMilliseconds < timeoutMs && State == ScriptState.Running)
+                {
+                    if (!Monitor.TryEnter(Interpreter.RunLock, 5)) continue;
+                    try
+                    {
+                        // A call that is done but not picked up yet: give the script a moment to take it.
+                        HostCall c = current;
+                        if ((c == null || !c.IsDone) && Interpreter.HasPlace) return Interpreter.WriteState();
+                    }
+                    finally { Monitor.Exit(Interpreter.RunLock); }
+                    Thread.Sleep(1);
+                }
+                return null;
+            }
+            finally { Interpreter.PauseRequested = false; }
         }
 
         public bool IsAlive => thread != null && thread.IsAlive;

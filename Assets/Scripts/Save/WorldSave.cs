@@ -32,8 +32,10 @@ public sealed class WorldSave
     /// v3 added <see cref="farmTiles"/> — tilled soil and the crops on it.
     /// v4 added <see cref="deployables"/> — drones (with their cargo) and charging docks.
     /// v5 added <see cref="allowCheats"/>, <see cref="ops"/> and <see cref="gameRules"/>.
+    /// v6 added each drone's name, home pod and running script (before, the pod was lost).
+    /// v7 added the point each drone's position() measures from.
     /// </summary>
-    public const int Version = 5;
+    public const int Version = 7;
 
     // ── Identity / meta (written UNCOMPRESSED so the menu can list worlds) ────
     public string     worldName  = "New World";
@@ -159,6 +161,12 @@ public sealed class SavedDeployable
     /// <summary>Drones: world position of its home pod (pods are blocks, saved with the constructs).</summary>
     public bool hasPod;
     public Vector3 podPosition;
+    /// <summary>What the drone's position() measures from. Null in saves before v7.</summary>
+    public Vector3? origin;
+    /// <summary>Drones: the running script and where it is (DroneController.SaveScript); null = none.</summary>
+    public byte[] script;
+    /// <summary>From a save older than v6, which didn't store the pod.</summary>
+    public bool podUnknown;
 }
 
 /// <summary>One tilled farm tile (FarmGrid coordinates).</summary>

@@ -20,7 +20,7 @@
 // Plus the object counts that explain those numbers: rigidbodies (physics
 // cost), colliders, constructs, renderers.
 //
-// F3 toggles the readout. F4 dumps one detailed report to the console.
+// F3 toggles the readout (hidden at first). F4 dumps one detailed report to the console.
 // A report is also logged automatically about ten seconds after a world
 // finishes generating, so a single play session is enough to diagnose from.
 //
@@ -43,7 +43,7 @@ public class PerfProbe : MonoBehaviour
     private int   sampleHead;
     private int   samplesTaken;
 
-    private bool showHud = true;
+    private bool showHud;   // F3 shows it
     private bool autoReported;
     private float worldReadyAt = -1f;
 

@@ -3,7 +3,17 @@ using System.Collections.Generic;
 
 namespace FarmOS.Scripting
 {
-    public abstract class Node { public int Line; }
+    public abstract class Node
+    {
+        public int Line;
+
+        /// <summary>
+        /// Numbered in the order the parser makes them, so the same source always
+        /// gives the same numbers: that is how a saved script finds its place again.
+        /// </summary>
+        public readonly int Id = NextId++;
+        [System.ThreadStatic] internal static int NextId;
+    }
 
     // ── Expressions ─────────────────────────────────────────────────────
     public abstract class Expr : Node { }

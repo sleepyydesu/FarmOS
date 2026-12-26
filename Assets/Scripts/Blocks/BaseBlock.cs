@@ -35,6 +35,12 @@ public abstract class BaseBlock : MonoBehaviour
     public virtual bool OccupiesGridCell => true;
 
     /// <summary>
+    /// Cells straight above this one that its model stands in, for blocks taller
+    /// than one cell. They are kept clear for building; see Headroom.
+    /// </summary>
+    public virtual int CellsAbove => 0;
+
+    /// <summary>
     /// Whether this block's collision is provided by the construct's merged
     /// box colliders. True for ordinary structural blocks — which is nearly all
     /// of them, and the reason a big base costs a handful of colliders instead

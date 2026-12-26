@@ -69,6 +69,7 @@ public static class SaveCodec
         WriteFarm(body, save);
         WriteDeployables(body, save);
         WriteAdmin(body, save);
+        WriteDrones(body, save);
 
         byte[] compressed = body.ToCompressed();
 
@@ -419,6 +420,32 @@ public static class SaveCodec
         }
     }
 
+    // ── Drones (v6): one entry per deployable, same order ─────────────────────
+    private static void WriteDrones(SaveWriter w, WorldSave s)
+    {
+        foreach (SavedDeployable d in s.deployables)
+        {
+            w.String(d.name ?? "");
+            w.Bool(d.hasPod);
+            if (d.hasPod) { w.Vec3(d.podPosition); w.Bool(d.housed); }
+            w.Vec3(d.origin ?? d.position);
+            w.Bytes(d.script);
+        }
+    }
+
+    private static void ReadDrones(SaveReader r, WorldSave s, int version)
+    {
+        foreach (SavedDeployable d in s.deployables)
+        {
+            d.name = r.String();
+            d.hasPod = r.Bool();
+            if (d.hasPod) { d.podPosition = r.Vec3(); d.housed = r.Bool(); }
+            if (version >= 7) d.origin = r.Vec3();
+            byte[] script = r.Bytes();
+            d.script = script.Length > 0 ? script : null;
+        }
+    }
+
     private static void WriteAdmin(SaveWriter w, WorldSave s)
     {
         w.Bool(s.allowCheats);
@@ -534,6 +561,8 @@ public static class SaveCodec
         if (version >= 3) ReadFarm(body, save);
         if (version >= 4) ReadDeployables(body, save);
         if (version >= 5) ReadAdmin(body, save);
+        if (version >= 6) ReadDrones(body, save, version);
+        else foreach (SavedDeployable d in save.deployables) d.podUnknown = true;
 
         return save;
     }

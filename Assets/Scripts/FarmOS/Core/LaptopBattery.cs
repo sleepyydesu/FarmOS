@@ -3,9 +3,9 @@
 // while they're open on the desktop; at 0 they're covered by a "Low battery"
 // overlay and can't be used. System things (Settings, Save, Quit) never need it.
 //
-// CHARGING: there is no power system yet. A charger block (or anything else
-// that should top the laptop up) sets IsCharging = true while it's connected.
-// Until that exists, F9 refills it in the editor and development builds.
+// CHARGING: standing near a Laptop Charger that has power. The charger calls
+// OfferCharge every frame the player is in range (LaptopChargerBlock). F9 still
+// refills it in the editor and development builds.
 //
 // Not saved with the world yet — every session starts full.
 using UnityEngine;
@@ -17,8 +17,17 @@ namespace FarmOS
         /// <summary>Charge, 0..1.</summary>
         public static float Level01 { get; private set; } = 1f;
 
-        /// <summary>Set by whatever is charging the laptop.</summary>
-        public static bool IsCharging { get; set; }
+        private static float offered, offeredUntil;
+
+        /// <summary>A charger in range has power.</summary>
+        public static bool IsCharging => Time.unscaledTime < offeredUntil;
+
+        /// <summary>Called every frame by a charger in range. <paramref name="speed01"/>: 1 = full speed.</summary>
+        public static void OfferCharge(float speed01)
+        {
+            offered = IsCharging ? Mathf.Max(offered, speed01) : speed01;
+            if (speed01 >= offered) offeredUntil = Time.unscaledTime + 0.25f;
+        }
 
         /// <summary>Seconds of app use from full to empty.</summary>
         public static float SecondsOfUse = 30f * 60f;
@@ -33,7 +42,7 @@ namespace FarmOS
         public static void Tick(float dt, bool inUse)
         {
             if (IsCharging)
-                Level01 = Mathf.Min(1f, Level01 + dt / Mathf.Max(1f, SecondsToCharge));
+                Level01 = Mathf.Min(1f, Level01 + offered * dt / Mathf.Max(1f, SecondsToCharge));
             else if (inUse)
                 Level01 = Mathf.Max(0f, Level01 - dt / Mathf.Max(1f, SecondsOfUse));
         }

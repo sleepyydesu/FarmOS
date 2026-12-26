@@ -18,8 +18,6 @@ public class FarmToolController : MonoBehaviour
     public float reach = 7f;
 
     private Vector2Int lastActed = new(int.MinValue, int.MinValue);
-    private string toast;
-    private float toastUntil;
     private bool subscribed;
 
     // what the HUD shows this frame
@@ -133,10 +131,12 @@ public class FarmToolController : MonoBehaviour
         if (subscribed && FarmManager.Instance != null) FarmManager.Instance.Feedback -= ShowToast;
     }
 
+    // After Update has decided the line, whichever way it returned.
+    private void LateUpdate() => GameHUD.SetToolLines(hudLine);
+
     private void ShowToast(string text)
     {
-        toast = text;
-        toastUntil = Time.time + 2.5f;
+        GameHUD.Toast(text, 2.5f);
     }
 
     private static string Describe(FarmTileNet t)
@@ -169,35 +169,5 @@ public class FarmToolController : MonoBehaviour
 
         water = hit.collider.gameObject.layer == LayerMask.NameToLayer("Water") || FarmGrid.IsWaterAt(hit.point);
         return true;
-    }
-
-    // ── HUD ──────────────────────────────────────────────────────────────────
-    private GUIStyle style;
-
-    private void OnGUI()
-    {
-        bool showToast = toast != null && Time.time < toastUntil;
-        if (hudLine == null && !showToast) return;
-
-        style ??= new GUIStyle(GUI.skin.label)
-        {
-            alignment = TextAnchor.UpperCenter,
-            fontSize = 15,
-            fontStyle = FontStyle.Bold,
-            wordWrap = true,
-        };
-
-        float w = 420f;
-        float x = (Screen.width - w) * 0.5f;
-        float y = Screen.height * 0.5f + 26f;
-
-        string text = hudLine ?? "";
-        if (showToast) text = (text.Length > 0 ? text + "\n" : "") + toast;
-
-        var r = new Rect(x, y, w, 90f);
-        style.normal.textColor = new Color(0f, 0f, 0f, 0.75f);
-        GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), text, style);
-        style.normal.textColor = showToast && hudLine == null ? new Color(1f, 0.85f, 0.4f) : Color.white;
-        GUI.Label(r, text, style);
     }
 }

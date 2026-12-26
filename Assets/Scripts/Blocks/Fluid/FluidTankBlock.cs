@@ -84,7 +84,7 @@ public class FluidTankBlock : MultiblockBlock
 
     public override bool CanConnectTo(VehiclePart other) =>
         base.CanConnectTo(other) &&
-        (other is EngineBlock || other is FluidPortBlock || other is FluidPumpBlock);
+        (other is EngineBlock || other is FluidPortBlock || other is FluidPumpBlock || other is DieselGeneratorBlock);
 
     public override void OnPlaced()
     {

@@ -9,6 +9,7 @@
 // FarmOS ▸ Setup Vehicle System editor menu). Mirrors BlockPlacer's pattern:
 // clients call ServerRpcs, the server validates, applies, and replicates
 // state changes to all clients via ObserversRpcs.
+using System.Collections.Generic;
 using FishNet.Connection;
 using FishNet.Object;
 using UnityEngine;
@@ -102,10 +103,55 @@ public class VehicleManager : NetworkBehaviour
         if (a == null || b == null || a == b) return;
         if (a.IsConnectedTo(b)) return;
 
+        // The rules changed since some worlds were saved (solar panel to solar panel).
+        if (!a.CanConnectTo(b) || !b.CanConnectTo(a)) return;
+
         a.AddConnection(b);
 
         if (TryGetNob(a, out var na) && TryGetNob(b, out var nb))
             ObserversApplyConnect(na, nb);
+    }
+
+    // ── Wires whose two ends have come apart ──────────────────────────────────
+
+    private float nextWireCheck;
+    private HashSet<(VehiclePart, VehiclePart)> looseBefore = new(), looseNow = new();
+
+    /// <summary>
+    /// Server, twice a second: a wire only exists inside one creation, so when a
+    /// block is removed, a bearing breaks or a piece is smashed off, the wires
+    /// between the two halves come out. A wire has to be loose on two checks in
+    /// a row, so a build that is being re-sorted for a moment keeps its wiring.
+    /// Fluid port to fluid port is the docking link between two vehicles and stays.
+    /// </summary>
+    private void Update()
+    {
+        if (!IsServerInitialized || Time.time < nextWireCheck || WorldDeltas.Restoring) return;
+        nextWireCheck = Time.time + 0.5f;
+
+        looseNow.Clear();
+        foreach (VehiclePart p in VehiclePart.All)
+        {
+            if (p == null || p.construct == null) continue;
+            foreach (VehiclePart c in p.connections)
+            {
+                if (c == null || c.construct == null || c.construct == p.construct || looseNow.Contains((c, p))) continue;
+                if (p is FluidPortBlock && c is FluidPortBlock) continue;
+                if (!VehiclePart.SameCreation(p, c)) looseNow.Add((p, c));
+            }
+        }
+        foreach (var (a, b) in looseNow)
+            if (looseBefore.Contains((a, b)) || looseBefore.Contains((b, a))) ServerDisconnect(a, b);
+        (looseBefore, looseNow) = (looseNow, looseBefore);
+    }
+
+    /// <summary>Server: cut one wire.</summary>
+    [Server]
+    public void ServerDisconnect(VehiclePart a, VehiclePart b)
+    {
+        if (a == null || b == null || !a.IsConnectedTo(b)) return;
+        a.RemoveConnection(b);
+        if (TryGetNob(a, out var na) && TryGetNob(b, out var nb)) ObserversApplyDisconnect(na, nb);
     }
 
     [ObserversRpc(ExcludeServer = true)]
@@ -260,7 +306,7 @@ public class VehicleManager : NetworkBehaviour
     [ServerRpc(RequireOwnership = false)]
     private void RpcRequestRefillEngine(NetworkObject engineNob, NetworkConnection conn = null)
     {
-        if (engineNob == null || !engineNob.TryGetComponent(out EngineBlock engine)) return;
+        if (engineNob == null || !engineNob.TryGetComponent(out EngineBlock engine) || !engine.BurnsFluid) return;
 
         // Placeholder: free refill. Later: this should cost fuel from a tank.
         engine.AddInternalFuel(engine.internalFuelCapacity);

@@ -1,14 +1,12 @@
 // Scripts/Vehicle/PartMenuUI.cs
 //
 // F-menu for vehicle parts (opened by PlayerInteraction):
-//   • Engine, Suspension → PartSettingsPanel (a real UI prefab with a level slider)
-//   • Fluid tank  → contents, size of the merged box, glass toggle, fill/drain
-//   • Fluid port  → flow mode, what it is bolted to, dock status
-//   • Fluid pump  → on/off and what it is currently drawing
+//   • Engine, Suspension → PartSettingsPanel (a level slider)
+//   • Fluid tank, valve, pump and the power blocks → PartMenuPanel
 //
-// Uses OnGUI as a stand-in until real UI exists. All changes go through
-// VehicleManager ServerRpcs. Lives on the BuildingSystem GameObject (added by
-// the FarmOS ▸ Vehicles ▸ Setup Vehicle System menu).
+// Both are prefabs on the gameplay canvas; this decides which one opens, when it
+// closes, and what the second one says. Changes go through the managers' requests.
+// Lives on the BuildingSystem GameObject.
 using UnityEngine;
 
 public class PartMenuUI : MonoBehaviour
@@ -18,7 +16,14 @@ public class PartMenuUI : MonoBehaviour
 
     private VehiclePart target;
     private int openedFrame;
-    private bool usesPanel;
+    private bool usesSlider;
+
+    // In the order of FluidPortBlock.PortMode.
+    private static readonly Stat[] ModeIcons = { Stat.Auto, Stat.Out, Stat.In, Stat.Closed };
+    private static readonly string[] ModeTips =
+    {
+        "Auto: the fuller side fills the other", "Push: only sends fluid out", "Pull: only takes fluid in", "Closed",
+    };
 
     void Awake() => Instance = this;
 
@@ -27,7 +32,11 @@ public class PartMenuUI : MonoBehaviour
         if (part == null) return;
         target = part;
         openedFrame = Time.frameCount;
-        usesPanel = PartSettingsPanel.Instance != null && PartSettingsPanel.Instance.Show(part);
+        usesSlider = PartSettingsPanel.Instance != null && PartSettingsPanel.Instance.Show(part);
+        if (usesSlider || PartMenuPanel.Instance == null) return;
+
+        PartMenuPanel.Instance.Show(NameOf(part), part.definition != null ? part.definition.icon : null);
+        Fill();
     }
 
     /// <summary>Frame the menu last closed (see ContainerUI.LastClosedFrame).</summary>
@@ -36,28 +45,29 @@ public class PartMenuUI : MonoBehaviour
     public void Close()
     {
         if (target != null) LastClosedFrame = Time.frameCount;
-        if (usesPanel) PartSettingsPanel.Instance?.Hide();
-        usesPanel = false;
+        if (usesSlider) PartSettingsPanel.Instance?.Hide();
+        else PartMenuPanel.Instance?.Hide();
+        usesSlider = false;
         target = null;
     }
 
     void Update()
     {
-        if (target == null) return;
-
-        // part destroyed or player walked away
-        if (target == null || Vector3.Distance(
-                target.transform.position, CameraPos()) > 8f)
+        if (target == null)
         {
-            Close();
+            // The part was destroyed under an open menu.
+            if (!ReferenceEquals(target, null)) Close();
             return;
         }
 
-        // F or Esc closes (skip the frame it was opened on — same F press)
+        if (Vector3.Distance(target.transform.position, CameraPos()) > 8f) { Close(); return; }
+
+        // F or Esc closes (skip the frame it was opened on: same F press)
         bool interact = InputManager.Instance != null && InputManager.Instance.InteractPressed;
         bool escape = Time.frameCount != openedFrame && UIEscape.TryConsume();
-        if (Time.frameCount != openedFrame && (interact || escape))
-            Close();
+        if (Time.frameCount != openedFrame && (interact || escape)) { Close(); return; }
+
+        if (!usesSlider && PartMenuPanel.Instance != null && Time.frameCount % 6 == 0) Fill();
     }
 
     static Vector3 CameraPos()
@@ -66,190 +76,120 @@ public class PartMenuUI : MonoBehaviour
         return cam != null ? cam.transform.position : Vector3.zero;
     }
 
-    // ── Placeholder IMGUI window ──────────────────────────────────────────────
+    public static string NameOf(BaseBlock block) =>
+        block.definition != null && !string.IsNullOrEmpty(block.definition.itemName)
+            ? block.definition.itemName : block.name.Replace("(Clone)", "");
 
-    void OnGUI()
+    // ── What the board says ───────────────────────────────────────────────────
+
+    private void Fill()
     {
-        if (target == null || usesPanel) return;
-
-        int w = 340;
-        int h = target switch
-        {
-            EngineBlock => 210,
-            FluidPortBlock => 300,
-            FluidTankBlock => 250,
-            FluidPumpBlock => 170,
-            _ => 140,
-        };
-        Rect rect = new((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-        GUI.Box(rect, GUIContent.none);
-
-        GUILayout.BeginArea(new Rect(rect.x + 12, rect.y + 10, w - 24, h - 20));
-
+        PartMenuPanel p = PartMenuPanel.Instance;
         switch (target)
         {
-            // FluidPortBlock derives from FluidTankBlock, so it has to be
-            // matched FIRST — a type switch takes the first arm that fits, and
-            // the tank arm fits a port perfectly well.
-            case EngineBlock engine: DrawEngine(engine); break;
-            case FluidPortBlock port: DrawPort(port); break;
-            case FluidTankBlock tank: DrawTank(tank); break;
-            case FluidPumpBlock pump: DrawPump(pump); break;
-            default:
-                GUILayout.Label(target.name);
-                break;
+            // A valve IS a tank block, so it has to be matched first.
+            case FluidPortBlock port: Port(p, port); break;
+            case FluidTankBlock tank: Tank(p, tank); break;
+            case FluidPumpBlock pump: Pump(p, pump); break;
+            case PowerBlock power: Power(p, power); break;
+            default: p.Begin(); break;
         }
-
-        GUILayout.FlexibleSpace();
-        if (GUILayout.Button("Close (F)")) Close();
-        GUILayout.EndArea();
+        p.End();
     }
 
-    void DrawEngine(EngineBlock engine)
+    private static void Contents(PartMenuPanel p, FluidTankGroup g)
     {
-        GUILayout.Label("<b>Engine</b>  —  power level  (0 = off)", RichLabel());
-        GUILayout.Space(4);
-
-        GUILayout.BeginHorizontal();
-        for (int lvl = EngineBlock.MinPowerLevel; lvl <= EngineBlock.MaxPowerLevel; lvl++)
-        {
-            bool current = engine.powerLevel == lvl;
-            string label = lvl == 0 ? "OFF" : lvl.ToString();
-            GUI.enabled = !current;
-            if (GUILayout.Button(current ? $"[{label}]" : label, GUILayout.Height(28)))
-                VehicleManager.Instance?.RequestSetEnginePower(engine, lvl);
-            GUI.enabled = true;
-        }
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(4);
-        GUILayout.Label(engine.IsOff
-            ? "<b>OFF</b>"
-            : $"Power x{engine.PowerMultiplier:0.00}" +
-              (engine.HasDriverSeat ? "   —   driven by seat" : "   —   free-running (bearings)") +
-              (engine.HasFuel ? "" : "   —   NO FUEL"), RichLabel());
-
-        GUILayout.Space(6);
-        GUILayout.Label($"Burning: {engine.CurrentFuelName}");
-        GUILayout.Label($"Onboard reserve: {engine.internalFuel:0.0} / {engine.internalFuelCapacity:0}");
-        DrawBar(engine.InternalFuel01);
-
-        GUILayout.Space(4);
-        if (GUILayout.Button("Refill engine (free for now)", GUILayout.Height(24)))
-            VehicleManager.Instance?.RequestRefillEngine(engine);
+        FluidDefinition f = g.Fluid;
+        p.Bar(g.Fill01(), f != null && f.isFuel ? Stat.Fuel : Stat.Drop, $"{(f != null ? f.fluidName : "Empty")}  {g.Amount:0} / {g.Capacity:0}");
     }
 
-    /// <summary>Crude red-to-green fill bar.</summary>
-    static void DrawBar(float fill01)
-    {
-        Rect bar = GUILayoutUtility.GetRect(0, 14, GUILayout.ExpandWidth(true));
-        GUI.Box(bar, GUIContent.none);
-        Rect fill = new(bar.x + 1, bar.y + 1, (bar.width - 2) * Mathf.Clamp01(fill01), bar.height - 2);
-        GUI.color = Color.Lerp(Color.red, Color.green, Mathf.Clamp01(fill01));
-        GUI.DrawTexture(fill, Texture2D.whiteTexture);
-        GUI.color = Color.white;
-    }
+    private static void AddSize(PartMenuPanel p, FluidTankGroup g) =>
+        p.chips.Add(Stat.Tank, $"{g.size.x} x {g.size.y} x {g.size.z}", g.IsMerged ? $"Tank size, {g.members.Count} blocks joined" : "Tank size, one block");
 
-    // ── Fluid tank ────────────────────────────────────────────────────────────
-
-    void DrawTank(FluidTankBlock block)
+    private static void Tank(PartMenuPanel p, FluidTankBlock block)
     {
         FluidTankGroup g = block.Tank;
-        if (g == null) { GUILayout.Label("Tank (not resolved yet)"); return; }
+        p.Begin();
+        if (g == null) { p.chips.Add(Stat.Sleep, "", "Getting ready"); return; }
 
-        GUILayout.Label($"<b>Fluid Tank</b>  —  {g.size.x}x{g.size.y}x{g.size.z}" +
-                        (g.IsMerged ? $"  ({g.members.Count} blocks merged)" : ""), RichLabel());
-        GUILayout.Space(4);
-
-        FluidDefinition f = g.Fluid;
-        GUILayout.Label(f != null
-            ? $"{f.fluidName}: {g.Amount:0} / {g.Capacity:0}"
-            : $"Empty  —  capacity {g.Capacity:0}");
-        DrawBar(g.Fill01());
-
-        GUILayout.Space(6);
-        GUILayout.Label(g.GlassCovered
-            ? "Panels <b>closed</b>  —  crouch + F on the tank to open"
-            : "Panels <b>open</b>  —  crouch + F on the tank to close", RichLabel());
-
-        GUILayout.Space(4);
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Fill (free for now)", GUILayout.Height(26)))
-            FluidManager.Instance?.RequestFill(block, f != null ? f : FluidManager.Instance.debugFillFluid);
-        if (GUILayout.Button("Drain", GUILayout.Height(26)))
-            FluidManager.Instance?.RequestDrain(block);
-        GUILayout.EndHorizontal();
+        AddSize(p, g);
+        p.chips.Add(g.GlassCovered ? Stat.Shut : Stat.Eye, "Crouch + F",
+                    g.GlassCovered ? "The panels are closed. Crouch and press F on the tank to open them."
+                                   : "The panels are open. Crouch and press F on the tank to close them.");
+        Contents(p, g);
+        p.Action(Stat.Fill, "Fill", () => FluidManager.Instance?.RequestFill(block, g.Fluid != null ? g.Fluid : FluidManager.Instance.debugFillFluid), "Free for now");
+        p.Action(Stat.Drain, "Drain", () => FluidManager.Instance?.RequestDrain(block));
     }
 
-    // ── Fluid port ────────────────────────────────────────────────────────────
-
-    void DrawPort(FluidPortBlock port)
+    private static void Port(PartMenuPanel p, FluidPortBlock port)
     {
-        GUILayout.Label("<b>Fluid Valve</b>", RichLabel());
-        GUILayout.Space(4);
-
-        // A port IS a tank block, so it always has a tank: the merged box it is
-        // part of. There is no "which tank does this serve" to get wrong.
         FluidTankGroup g = port.ServedTank;
-        if (g != null)
-        {
-            FluidDefinition f = g.Fluid;
-            GUILayout.Label($"Tank {g.size.x}x{g.size.y}x{g.size.z}  —  " +
-                            (f != null ? $"{f.fluidName} {g.Amount:0} / {g.Capacity:0}"
-                                       : $"empty, capacity {g.Capacity:0}"));
-            DrawBar(g.Fill01());
-        }
+        p.Begin();
+        if (g != null) AddSize(p, g);
+        else p.chips.Add(Stat.Warning, "", "Not on a tank", Tone.Bad, StatIcons.Of(Stat.Tank));
 
-        GUILayout.Space(6);
-        GUILayout.Label("Flow");
-        GUILayout.BeginHorizontal();
-        foreach (FluidPortBlock.PortMode m in System.Enum.GetValues(typeof(FluidPortBlock.PortMode)))
-        {
-            bool current = port.mode == m;
-            GUI.enabled = !current;
-            if (GUILayout.Button(current ? $"[{m}]" : m.ToString(), GUILayout.Height(24)))
-                FluidManager.Instance?.RequestSetPortMode(port, m);
-            GUI.enabled = true;
-        }
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(4);
-        FluidPortBlock partner = port.Partner;
-        if (partner == null)
-        {
-            GUILayout.Label("Not linked. Wire it to another valve with the Connector tool " +
-                            "and the vehicle will dock itself.");
-        }
+        if (port.Partner == null)
+            p.chips.Add(Stat.Unplugged, "", "Not linked. Wire it to another valve with the Connector Tool and the vehicle docks by itself.", Tone.Warn, StatIcons.Of(Stat.Connector));
         else
-        {
-            FluidDock.Phase? phase = FluidDock.StatusOf(port);
-            GUILayout.Label(phase switch
+            switch (FluidDock.StatusOf(port))
             {
-                FluidDock.Phase.Docked => "<b>Docked</b> — transferring",
-                FluidDock.Phase.Approaching => "Lining up…",
-                FluidDock.Phase.Blocked => "<b>Blocked</b> — park closer or clear the way",
-                _ => "Linked, out of range",
-            }, RichLabel());
+                case FluidDock.Phase.Docked: p.chips.Add(Stat.Dock, "", "Docked, moving fluid", Tone.Good, StatIcons.Of(Stat.Check)); break;
+                case FluidDock.Phase.Approaching: p.chips.Add(Stat.Dock, "...", "Lining up with the other valve"); break;
+                case FluidDock.Phase.Blocked: p.chips.Add(Stat.Dock, "", "Blocked: park closer or clear the way", Tone.Bad, StatIcons.Of(Stat.Warning)); break;
+                default: p.chips.Add(Stat.Dock, "Too far", "Linked, but the other valve is out of range", Tone.Warn, StatIcons.Of(Stat.Range)); break;
+            }
+        if (g != null) Contents(p, g);
+        p.Choices(ModeIcons, ModeTips, (int)port.mode, i => FluidManager.Instance?.RequestSetPortMode(port, (FluidPortBlock.PortMode)i));
+    }
+
+    private static void Pump(PartMenuPanel p, FluidPumpBlock pump)
+    {
+        p.Begin();
+        string says = pump.Status;
+        if (!pump.running) p.chips.Add(Stat.Power, "Off", "Switched off");
+        else if (says.StartsWith("pumping")) p.chips.Add(Stat.Drop, "", "Now " + says, Tone.Good, StatIcons.Of(Stat.Check));
+        else if (says == "tank full") p.chips.Add(Stat.Tank, "", "The tank is full", Tone.Good, StatIcons.Of(Stat.Check));
+        else if (says == "no tank") p.chips.Add(Stat.Tank, "", "No tank to pump into", Tone.Bad, StatIcons.Of(Stat.Cross));
+        else if (says == "no source") p.chips.Add(Stat.Drop, "", "Nothing to pump within its reach", Tone.Bad, StatIcons.Of(Stat.Cross));
+        else if (says != "no power") p.chips.Add(Stat.Sleep, "", "Nothing to do yet");   // no power: the network says so
+        PowerChips.AddNetwork(p.chips, pump);
+        p.chips.Add(Stat.Speed, $"{pump.pumpRate:0} / s", "How much it moves each second at full power");
+        p.chips.Add(Stat.Range, $"{pump.reach:0} m", "How far it reaches for something to pump");
+        p.Action(Stat.Power, pump.running ? "Turn off" : "Turn on", () => FluidManager.Instance?.RequestSetPumpRunning(pump, !pump.running));
+    }
+
+    private static void Power(PartMenuPanel p, PowerBlock block)
+    {
+        PowerLink link = block.Power;
+        p.Begin();
+        switch (block)
+        {
+            case SolarPanelBlock sun:
+                Makes(p, sun.peakWatts * link.level, sun.peakWatts, "Power it can make in this light");
+                p.Bar(link.level, link.level <= 0f ? Stat.Moon : Stat.Sun, $"{link.level * 100f:0}%");
+                break;
+            case WindTurbineBlock wind:
+                Makes(p, wind.peakWatts * link.level, wind.peakWatts, "Power it can make in this wind");
+                p.Bar(link.level, Stat.Wind, $"{link.level * 100f:0}%");
+                break;
+            case DieselGeneratorBlock gen:
+                if (!link.on) p.chips.Add(Stat.Power, "Off", "Switched off");
+                else if (link.level <= 0f) p.chips.Add(Stat.Warning, "", "Out of diesel. Pour in a Fuel Canister or wire a tank.", Tone.Bad, StatIcons.Of(Stat.Canister));
+                else if (link.watts > 0.5f) Makes(p, link.watts, gen.peakWatts, "Power it is making now");
+                else p.chips.Add(Stat.Sleep, "", "Ready. Nothing needs its power right now.");
+                p.Bar(link.level, Stat.Fuel, $"{link.level * gen.fuelCapacity:0.#} / {gen.fuelCapacity:0} L");
+                p.Action(Stat.Power, link.on ? "Turn off" : "Turn on", () => PowerManager.Instance?.RequestSetRunning(gen, !gen.Power.on));
+                break;
+            case LaptopChargerBlock charger:
+                p.chips.Add(Stat.Range, $"{charger.range:0} m", "Stand this close to charge your laptop");
+                bool charging = FarmOS.LaptopBattery.IsCharging && FarmOS.LaptopBattery.Percent < 100;
+                if (charging) p.chips.Add(Stat.Charging, "", "Charging your laptop", Tone.Good, StatIcons.Of(Stat.Laptop));
+                p.Bar(FarmOS.LaptopBattery.Level01, Stat.Laptop, $"{FarmOS.LaptopBattery.Percent}%");
+                break;
         }
+        PowerChips.AddNetwork(p.chips, block);
     }
 
-    // ── Fluid pump ────────────────────────────────────────────────────────────
-
-    void DrawPump(FluidPumpBlock pump)
-    {
-        GUILayout.Label("<b>Vacuum Pump</b>", RichLabel());
-        GUILayout.Space(4);
-        GUILayout.Label($"Status: {pump.Status}");
-        GUILayout.Label($"Rate: {pump.pumpRate:0}/s   Reach: {pump.reach:0}m");
-
-        GUILayout.Space(6);
-        if (GUILayout.Button(pump.running ? "Turn off" : "Turn on", GUILayout.Height(26)))
-            FluidManager.Instance?.RequestSetPumpRunning(pump, !pump.running);
-    }
-
-    static GUIStyle RichLabel()
-    {
-        var style = new GUIStyle(GUI.skin.label) { richText = true };
-        return style;
-    }
+    private static void Makes(PartMenuPanel p, float now, float most, string tip) =>
+        p.chips.Add(Stat.Bolt, $"{now:0.#} / {most:0} W", tip, now > 0.05f ? Tone.Good : Tone.Warn);
 }

@@ -375,13 +375,15 @@ public static class WorldCapture
                 var saved = new SavedDeployable
                 {
                     itemId = droneId,
-                    position = d.transform.position,
+                    script = d.SaveScript(),   // first: the rest has to match where it stopped
+                    position = d.RestPosition,
                     yaw = d.transform.eulerAngles.y,
                     energy = d.Energy,
                     name = d.CustomName,
                     hasPod = d.HomePod != null,
                     podPosition = d.HomePod != null ? d.HomePod.transform.position : Vector3.zero,
                     housed = d.IsHome,
+                    origin = d.Origin,
                 };
                 DroneCargo cargo = d.GetComponent<DroneCargo>();
                 if (cargo != null && cargo.TotalItems > 0)

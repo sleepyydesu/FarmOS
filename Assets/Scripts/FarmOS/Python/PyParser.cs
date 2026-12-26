@@ -10,12 +10,20 @@ namespace FarmOS.Scripting
 
         public PyParser(List<Token> tokens) { toks = tokens; }
 
-        public static List<Stmt> Parse(string source)
+        public static List<Stmt> Parse(string source) => Parse(source, out _);
+
+        /// <param name="defs">Every def in the source, by its node id.</param>
+        public static List<Stmt> Parse(string source, out Dictionary<int, FuncDefStmt> defs)
         {
+            Node.NextId = 0;
             var lexer = new PyLexer(source);
             var parser = new PyParser(lexer.Tokenize());
-            return parser.ParseProgram();
+            List<Stmt> program = parser.ParseProgram();
+            defs = parser.defs;
+            return program;
         }
+
+        private readonly Dictionary<int, FuncDefStmt> defs = new Dictionary<int, FuncDefStmt>();
 
         // ────────────────────────────────────────────────────────────────
         private Token Cur => toks[pos];
@@ -210,6 +218,7 @@ namespace FarmOS.Scripting
             }
             ExpectOp(")");
             node.Body = ParseBlock();
+            defs[node.Id] = node;
             return node;
         }
 
